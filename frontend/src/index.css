@@ -4,6 +4,36 @@
 
 @layer base {
   body {
-    @apply m-0 bg-dhs-bg text-[#2e2e2e] font-sans overflow-x-hidden;
+    @apply m-0 bg-dhs-bg font-sans text-[#2e2e2e] overflow-x-hidden;
+  }
+}
+
+/* Capture & Print mode visibility rules for PDF/PNG export */
+body.cap .nocap,
+body.cap .ctl-input {
+  display: none !important;
+}
+body.cap .ctl-print {
+  display: inline !important;
+}
+body.cap .dhs-rep-hide {
+  display: none !important;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .nocap,
+  .ctl-input {
+    display: none !important;
+  }
+  .ctl-print {
+    display: inline !important;
+  }
+  .page {
+    box-shadow: none !important;
+    margin: 0 !important;
+    page-break-after: always;
   }
 }

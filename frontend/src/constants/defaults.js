@@ -8,6 +8,19 @@ export const ACCOUNT_MANAGERS = [
   { name: "Amit Gaurav", email: "Amit.Gaurav@dhscloudservices.com" },
 ];
 
+export const VM_HOST_OPTIONS = [
+  "Tally Server",
+  "Busy Server",
+  "ERP Server",
+  "App Server",
+  "Database Server",
+  "Web Server",
+  "Backup Server",
+  "Active Directory / DC",
+  "Production VM",
+  "Staging / Test VM",
+];
+
 export const OS_GROUPS = [
   {
     label: "Windows Server",
@@ -65,7 +78,11 @@ export const RAM_OPTIONS = [
   "128 GB",
 ];
 
-export const DRIVE_LETTERS = ["C:", "D:", "E:", "F:", "G:", "H:", "/ (Root)", "/data"];
+export const DRIVE_LETTERS = [
+  "A:", "B:", "C:", "D:", "E:", "F:", "G:", "H:", "I:", "J:", "K:", "L:", "M:", "N:", "O:", "P:", "Q:", "R:", "S:", "T:", "U:", "V:", "W:", "X:", "Y:", "Z:",
+  "/ (Root)",
+  "/data",
+];
 
 export const BACKUP_PRESETS = [
   "Daily Backup\nRetention: 6Hrs / 7 Days",
@@ -125,6 +142,7 @@ export function createEmptyVm() {
   return {
     id: `vm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     hostName: "",
+    hostNameOther: "",
     os: "",
     osOther: "",
     publicIp: "",
@@ -133,7 +151,7 @@ export function createEmptyVm() {
     cpuOther: "",
     ram: "",
     ramOther: "",
-    drives: [{ letter: "C:", size: "100", unit: "GB" }],
+    drives: [{ letter: "C:", size: "", unit: "GB" }],
     customerId: "",
     firewallPorts: DEFAULT_FIREWALL_PORTS,
     countriesAllowed: "India",
@@ -155,7 +173,7 @@ export function createInitialReport() {
     shareToken: "",
     shareRevoked: false,
     shareSections: {
-      customer: true,
+      customer: false,
       vms: false,
       security: false,
       acceptance: false,
@@ -179,7 +197,14 @@ export function createInitialReport() {
     security: {
       antivirus: "Yes",
       monitoring: "Enabled",
-      backupPolicy: "Daily Backup\nRetention: 6Hrs / 7 Days",
+      backupPolicy:
+        "Daily backup: 3 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00\nRetention: 7 days (21 restore points)",
+      backupSchedule: {
+        retentionDays: 7,
+        copiesPerDay: 3,
+        startHour: 0,
+        intervalHours: 6,
+      },
       firewallProtection: "Shared Firewall",
       rdpSshAccess: "Enabled",
       sslAddons: "No",
@@ -205,4 +230,55 @@ export function calcTotalStorage(drives = []) {
   if (totalGb >= 1024 && totalGb % 1024 === 0) return `${totalGb / 1024} TB`;
   if (totalGb >= 1024) return `${(totalGb / 1024).toFixed(2)} TB (${Math.round(totalGb)} GB)`;
   return `${Math.round(totalGb)} GB`;
+}
+
+
+export const BACKUP_RETENTION_DAYS = [
+  ...Array.from({ length: 30 }, (_, i) => i + 1),
+  45,
+  60,
+  90,
+  120,
+  180,
+  365,
+];
+
+export const BACKUP_COPIES_PER_DAY = Array.from({ length: 24 }, (_, i) => i + 1);
+export const BACKUP_START_HOURS = Array.from({ length: 24 }, (_, i) => i);
+
+export function getValidBackupIntervals(copiesPerDay) {
+  if (copiesPerDay <= 1) return [];
+  const all = Array.from({ length: 23 }, (_, i) => i + 1);
+  return all.filter((h) => (copiesPerDay - 1) * h < 24);
+}
+
+export function getBestBackupInterval(copiesPerDay) {
+  if (copiesPerDay <= 1) return 0;
+  const valid = getValidBackupIntervals(copiesPerDay);
+  const ideal = 24 / copiesPerDay;
+  let best = valid[0] || 1;
+  valid.forEach((h) => {
+    if (h <= ideal) best = h;
+  });
+  return best;
+}
+
+export function formatHourWindow(hour) {
+  const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
+  return `${pad(hour % 24)}:00 to ${pad((hour + 1) % 24)}:00`;
+}
+
+export function formatBackupPolicy({ retentionDays, copiesPerDay, startHour, intervalHours }) {
+  const times = [];
+  for (let i = 0; i < copiesPerDay; i++) {
+    const h = (startHour + i * (copiesPerDay > 1 ? intervalHours : 0)) % 24;
+    times.push(formatHourWindow(h));
+  }
+  const restorePoints = copiesPerDay * retentionDays;
+  return (
+    `Daily backup: ${copiesPerDay} ${copiesPerDay === 1 ? "copy" : "copies"} per day` +
+    (copiesPerDay > 1 ? `, every ${intervalHours} ${intervalHours === 1 ? "hour" : "hours"}` : "") +
+    `\nBackup time: ${times.join(", ")}` +
+    `\nRetention: ${retentionDays} ${retentionDays === 1 ? "day" : "days"} (${restorePoints} restore points)`
+  );
 }
