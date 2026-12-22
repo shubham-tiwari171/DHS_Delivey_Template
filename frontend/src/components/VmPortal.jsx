@@ -12,7 +12,8 @@ import {
   EXPIRY_OPTIONS,
   OS_GROUPS,
   RAM_OPTIONS,
-  VM_HOST_OPTIONS,
+  ALL_COUNTRIES,
+  VM_HOST_PREFIXES,
   calcTotalStorage,
   createEmptyVm,
   createInitialReport,
@@ -26,8 +27,6 @@ import AdminPanel from "./AdminPanel";
 import { exportRecordsToCsv, simpleHash } from "../utils/storage";
 import { validateReport } from "../utils/validation";
 import { exportPagesToPdf, exportPagesToPng, exportPagesToZip } from "../utils/exportPdf";
-
-const COUNTRY_PRESETS = ["India", "USA", "UK", "UAE", "Singapore", "All Countries"];
 
 const DOS_LIST = [
   "Keep your OS and software updated regularly.",
@@ -84,7 +83,7 @@ const CLS_INPUT =
 const CLS_SELECT =
   "ctl-input max-w-full cursor-pointer rounded-md border border-dhs-border bg-white px-2 py-1 text-[13px] font-semibold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]";
 const CLS_TEXTAREA =
-  "w-full resize-y rounded border border-transparent bg-transparent px-1.5 py-1 text-[13.5px] leading-relaxed text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
+  "w-full resize-none overflow-hidden rounded border border-transparent bg-transparent px-1.5 py-1 text-[13.5px] leading-snug text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
 const CLS_SMALL_BTN =
   "nocap shrink-0 rounded border border-[#d9d2d0] bg-white px-2.5 py-1 text-xs font-semibold text-dhs-dark hover:bg-gray-50";
 
@@ -115,10 +114,18 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     watermarkOpacity: 8,
   });
 
-  // === Header Menu State ===
+  // === Header Menu & Local Excel Auto-Log State ===
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dlSubOpen, setDlSubOpen] = useState(false);
   const [mobOpen, setMobOpen] = useState(false);
+  const [excelFileName, setExcelFileName] = useState("");
+  const excelHandleRef = useRef(null);
   const headerRef = useRef(null);
+
+  // === Countries Multi-Select Dropdown State ===
+  const [openCountryVmIdx, setOpenCountryVmIdx] = useState(null);
+  const [countrySearch, setCountrySearch] = useState("");
+  const countryDropdownRef = useRef(null);
 
   // === Modal Visibility ===
   const [showDashboard, setShowDashboard] = useState(false);
@@ -171,6 +178,23 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
+
+  // Close Countries dropdown on page scroll or outside click
+  useEffect(() => {
+    if (openCountryVmIdx === null) return;
+    const handlePageScroll = () => setOpenCountryVmIdx(null);
+    const handleClickOutside = (e) => {
+      if (countryDropdownRef.current && !countryDropdownRef.current.contains(e.target)) {
+        setOpenCountryVmIdx(null);
+      }
+    };
+    window.addEventListener("scroll", handlePageScroll, { passive: true });
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      window.removeEventListener("scroll", handlePageScroll);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [openCountryVmIdx]);
 
   // Sync signature canvas when signatureDataUrl changes
   useEffect(() => {
@@ -548,6 +572,91 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     }
   };
 
+  const buildCsvText = (list) => {
+    const headers = [
+      "Record ID", "Status", "Delivery Date", "Customer Name", "Customer Contact",
+      "Customer Email", "Account Manager", "Account Manager Email", "Order / Ref No.",
+      "Ticket ID", "VM / Host Name", "Operating System", "Public IP", "Private IP",
+      "CPU / RAM / Storage", "DHS Representative",
+    ];
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [headers.map(esc).join(",")];
+    (list || []).forEach((rec) => {
+      const c = rec.customer || {};
+      const am = c.accountManager === "Other" ? c.accountManagerOther : c.accountManager;
+      const amEmail = c.accountManagerEmail === "Other" ? c.accountManagerEmailOther : c.accountManagerEmail;
+      (rec.vms?.length ? rec.vms : [{}]).forEach((vm) => {
+        const os = vm.os === "Other" ? vm.osOther : vm.os;
+        const cpu = vm.cpu === "Other" ? vm.cpuOther : vm.cpu;
+        const ram = vm.ram === "Other" ? vm.ramOther : vm.ram;
+        const storage = calcTotalStorage(vm.drives);
+        rows.push([
+          rec.id || rec.recordId, rec.status || "DRAFT", c.deliveryDate || "",
+          `${c.title || ""} ${c.name || ""}`.trim(), c.contact || "", c.email || "",
+          am || "", amEmail || "", c.orderRef || "", c.ticketId || "",
+          vm.hostName || "", os || "", vm.publicIp || "", vm.privateIp || "",
+          [cpu, ram, storage].filter(Boolean).join(" / "),
+          rec.acceptance?.representativeName || "",
+        ].map(esc).join(","));
+      });
+    });
+    return rows.join("\n");
+  };
+
+  const writeCsvToLinkedFile = async (list) => {
+    if (!excelHandleRef.current) return false;
+    try {
+      const writable = await excelHandleRef.current.createWritable();
+      await writable.write(buildCsvText(list));
+      await writable.close();
+      notify(`Updated local Excel: ${excelFileName}`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleLinkExistingExcel = async () => {
+    if (!window.showOpenFilePicker) {
+      notify("Browser does not support direct local file linking. Use Chrome/Edge.", "warn");
+      return;
+    }
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        types: [{ description: "Excel CSV", accept: { "text/csv": [".csv"] } }],
+        multiple: false,
+      });
+      excelHandleRef.current = handle;
+      setExcelFileName(handle.name);
+      notify(`Linked local Excel: ${handle.name}`);
+    } catch {
+      // user cancelled
+    }
+  };
+
+  const handleCreateMasterExcel = async () => {
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: `DHS-Master-VM-Log-${new Date().toISOString().slice(0, 10)}.csv`,
+          types: [{ description: "Excel CSV", accept: { "text/csv": [".csv"] } }],
+        });
+        excelHandleRef.current = handle;
+        setExcelFileName(handle.name);
+        const writable = await handle.createWritable();
+        await writable.write(buildCsvText(records));
+        await writable.close();
+        notify(`Created & linked master Excel: ${handle.name}`);
+        return;
+      } catch {
+        // user cancelled
+        return;
+      }
+    }
+    exportRecordsToCsv(records);
+    notify("Downloaded Master Excel (.csv)!");
+  };
+
   const postExportActions = async (wasPdf) => {
     if (wasPdf) {
       try {
@@ -557,7 +666,8 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
         await vmApi.clearDraft().catch(() => {});
         setIsDirty(false);
         if (options.autoExcelOnPdf) {
-          exportRecordsToCsv(updatedList);
+          const wroteLocal = await writeCsvToLinkedFile(updatedList);
+          if (!wroteLocal) exportRecordsToCsv(updatedList);
         }
       } catch {
         // non-blocking
@@ -694,7 +804,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
   // === Helper: Section Wrapper Classes ===
   const sectionWrapCls = (secKey) => {
-    const base = "overflow-hidden rounded-xl border border-dhs-border bg-white";
+    const base = "rounded-xl border border-dhs-border bg-white";
     if (!isSalesMode) return base;
     return isSectionLocked(secKey)
       ? `${base} opacity-75 pointer-events-none select-none`
@@ -1107,85 +1217,150 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
               <div className="relative">
                 <button
                   type="button"
-                  className="rounded-lg bg-dhs-red px-3 py-1.5 text-xs font-bold text-white shadow transition hover:bg-dhs-redHover"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#383b4a] bg-[#242630] px-3 py-1.5 text-xs font-bold text-white shadow transition hover:border-dhs-red hover:bg-[#2c2f3d]"
                   onClick={() => {
                     setMobOpen(false);
                     setMenuOpen((v) => !v);
                   }}
                 >
-                  {exporting ? "Exporting..." : "Download ▾"}
+                  <span>⚙</span>
+                  <span>{exporting ? "Exporting..." : "Features ▾"}</span>
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 top-[calc(100%+8px)] z-[300] flex w-72 flex-col gap-2.5 rounded-xl border border-[#2d303d] bg-[#16171d] p-3.5 shadow-2xl">
-                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-gray-400">
-                      Export Report
+                  <div className="absolute right-0 top-[calc(100%+8px)] z-[300] flex w-[310px] flex-col gap-3 rounded-xl border border-[#2d303d] bg-[#16171d] p-4 shadow-2xl">
+                    {/* EXPORT / DOWNLOAD */}
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
+                      EXPORT / DOWNLOAD
                     </div>
-                    <div className="flex flex-col gap-1.5">
-                      {[
-                        ["PDF (Password Protected)", () => runPdfExport(true)],
-                        ["PDF (No Password)", () => runPdfExport(false)],
-                        ["PNG Images in ZIP", () => runZipExport()],
-                        ["PNG Images (Individual)", () => runPngExport()],
-                        ["Print / Save as PDF", () => window.print()],
-                      ].map(([label, fn]) => (
-                        <button
-                          key={label}
-                          type="button"
-                          disabled={exporting}
-                          className="w-full rounded-md border border-[#323544] bg-[#1e2029] px-3 py-1.5 text-left text-xs font-semibold text-gray-100 transition hover:border-dhs-red hover:bg-dhs-red/20 disabled:opacity-50"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            fn();
-                          }}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                    <div>
+                      <button
+                        type="button"
+                        disabled={exporting}
+                        className="flex w-full items-center justify-between rounded-lg bg-dhs-red px-4 py-2.5 text-sm font-extrabold text-white shadow transition hover:bg-dhs-redHover disabled:opacity-50"
+                        onClick={() => setDlSubOpen((v) => !v)}
+                      >
+                        <span>{exporting ? "Exporting..." : "Download ▾"}</span>
+                      </button>
+
+                      {dlSubOpen && (
+                        <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[#2c2f3d] bg-[#1c1e26] p-2">
+                          {[
+                            ["PDF (Password Protected)", () => runPdfExport(true)],
+                            ["PDF (No Password)", () => runPdfExport(false)],
+                            ["PNG Images in ZIP", () => runZipExport()],
+                            ["PNG Images (Individual)", () => runPngExport()],
+                            ["Print / Save as PDF", () => window.print()],
+                          ].map(([label, fn]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              disabled={exporting}
+                              className="w-full rounded-md px-3 py-1.5 text-left text-xs font-semibold text-gray-100 transition hover:bg-dhs-red/25"
+                              onClick={() => {
+                                setDlSubOpen(false);
+                                setMenuOpen(false);
+                                fn();
+                              }}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="h-px bg-[#2e2e36]" />
-                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-gray-400">
-                      Workflow &amp; Display
-                    </div>
 
-                    {[
-                      ["autoExcelOnPdf", "Auto-export Excel CSV on PDF download"],
-                      ["autoResetAfterDownload", "Reset automatically after download"],
-                      ["hidePasswords", "Hide passwords in downloaded file"],
-                      ["hideRepIfEmpty", "Hide DHS Rep box if empty in export"],
-                      ["showWatermark", "Show logo watermark"],
-                    ].map(([key, label]) => (
-                      <label
-                        key={key}
-                        className="flex cursor-pointer items-center gap-2 text-xs text-gray-200"
-                      >
+                    {/* REPORT FEATURES */}
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
+                      REPORT FEATURES
+                    </div>
+                    <div className="flex flex-col gap-2.5">
+                      {[
+                        ["autoResetAfterDownload", "Reset automatically after download"],
+                        ["hidePasswords", "Hide passwords in downloaded file"],
+                        ["showWatermark", "Show logo watermark"],
+                        ["hideRepIfEmpty", "Hide DHS Rep box if empty in export"],
+                      ].map(([key, label]) => (
+                        <label
+                          key={key}
+                          className="flex cursor-pointer items-center gap-2.5 text-[13px] text-gray-200"
+                        >
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-blue-500"
+                            checked={options[key]}
+                            onChange={(e) =>
+                              setOptions((o) => ({ ...o, [key]: e.target.checked }))
+                            }
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+
+                      <label className="flex items-center gap-2.5 text-[13px] text-gray-200">
+                        <span className="leading-tight">
+                          Watermark
+                          <br />
+                          transparency
+                        </span>
                         <input
-                          type="checkbox"
-                          className="accent-dhs-red"
-                          checked={options[key]}
+                          type="range"
+                          min="0"
+                          max="30"
+                          className="flex-1 accent-dhs-red"
+                          value={options.watermarkOpacity}
                           onChange={(e) =>
-                            setOptions((o) => ({ ...o, [key]: e.target.checked }))
+                            setOptions((o) => ({ ...o, watermarkOpacity: Number(e.target.value) }))
                           }
                         />
-                        <span>{label}</span>
+                        <span className="w-9 text-right text-xs font-extrabold">
+                          {options.watermarkOpacity}%
+                        </span>
                       </label>
-                    ))}
+                    </div>
 
-                    <label className="flex items-center gap-2 text-xs text-gray-200">
-                      <span>Watermark</span>
+                    <div className="h-px bg-[#2e2e36]" />
+
+                    {/* LOCAL EXCEL AUTO-LOG */}
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
+                      LOCAL EXCEL AUTO-LOG
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-gray-200">
                       <input
-                        type="range"
-                        min="0"
-                        max="30"
-                        className="flex-1 accent-dhs-red"
-                        value={options.watermarkOpacity}
+                        type="checkbox"
+                        className="h-4 w-4 accent-blue-500"
+                        checked={options.autoExcelOnPdf}
                         onChange={(e) =>
-                          setOptions((o) => ({ ...o, watermarkOpacity: Number(e.target.value) }))
+                          setOptions((o) => ({ ...o, autoExcelOnPdf: e.target.checked }))
                         }
                       />
-                      <span className="w-8 text-right font-mono">{options.watermarkOpacity}%</span>
+                      <span>Auto-update local Excel after download</span>
                     </label>
+
+                    {excelFileName && (
+                      <div className="rounded bg-green-950/70 px-2.5 py-1 text-[11px] font-semibold text-green-300">
+                        Linked: {excelFileName}
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-2">
+                      <button
+                        type="button"
+                        className="w-full rounded-lg bg-[#16a34a] px-3 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#15803d]"
+                        onClick={handleLinkExistingExcel}
+                      >
+                        Link Existing Excel (.csv)
+                      </button>
+                      <button
+                        type="button"
+                        className="w-full rounded-lg border border-[#3a3d4c] bg-[#1e2029] px-3 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#292c38]"
+                        onClick={handleCreateMasterExcel}
+                      >
+                        Create Master Excel (.csv)
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1404,7 +1579,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 </div>
 
                 <div className={sectionWrapCls("customer")}>
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <circle cx="12" cy="8" r="4" />
@@ -1764,7 +1939,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
               content: (
                 <>
                   <div className={sectionWrapCls("vms")}>
-                    <div className="flex min-h-[46px] flex-wrap items-center gap-2 bg-dhs-dark px-3.5 py-2 text-white">
+                    <div className="flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
                       <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                           <rect x="3" y="4" width="18" height="6" rx="1.5" />
@@ -1815,50 +1990,52 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       {/* Hostname + OS */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                         <div className={CLS_LABEL}>
-                          VM / Host name <span className="nocap ml-1 text-red-600">*</span>
+                          VM / Host name<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div
-                          className={`${CLS_VAL} flex-col items-stretch justify-center gap-1 ${
-                            hostErr ? "bg-red-50" : ""
-                          }`}
-                        >
+                        <div className={`${CLS_VAL} flex-wrap gap-1.5 ${hostErr ? "bg-red-50" : ""}`}>
                           <select
-                            className={CLS_SELECT}
-                            value={
-                              VM_HOST_OPTIONS.includes(vm.hostName)
-                                ? vm.hostName
-                                : vm.hostName
-                                ? "Other"
-                                : ""
-                            }
+                            className={`${CLS_SELECT} shrink-0`}
+                            value={vm.hostPrefix || "WIN-DHSCS"}
                             disabled={vmLocked}
                             onChange={(e) => {
-                              const val = e.target.value;
-                              if (val === "Other") {
-                                updateVm(index, "hostName", vm.hostNameOther || "Custom-VM");
-                              } else {
-                                updateVm(index, "hostName", val);
-                              }
+                              const prefix = e.target.value;
+                              const suffix = vm.hostSuffix || "";
+                              const combined = prefix === "Custom" ? suffix : prefix;
+                              setReport((r) => ({
+                                ...r,
+                                vms: r.vms.map((item, i) =>
+                                  i === index
+                                    ? { ...item, hostPrefix: prefix, hostName: combined }
+                                    : item
+                                ),
+                              }));
                             }}
                           >
-                            <option value="">Select VM / Host</option>
-                            {VM_HOST_OPTIONS.map((h) => (
-                              <option key={h} value={h}>
-                                {h}
+                            {VM_HOST_PREFIXES.map((p) => (
+                              <option key={p} value={p}>
+                                {p}
                               </option>
                             ))}
-                            <option value="Other">Other (type custom)</option>
                           </select>
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Type VM / Host Name"
-                            value={vm.hostName}
-                            disabled={vmLocked}
-                            onChange={(e) => {
-                              updateVm(index, "hostName", e.target.value);
-                              updateVm(index, "hostNameOther", e.target.value);
-                            }}
-                          />
+                          {(vm.hostPrefix || "WIN-DHSCS") === "Custom" && (
+                            <input
+                              className={`${CLS_INPUT} min-w-[85px] flex-1`}
+                              placeholder="Custom Hostname"
+                              value={vm.hostSuffix ?? ""}
+                              disabled={vmLocked}
+                              onChange={(e) => {
+                                const suffix = e.target.value;
+                                setReport((r) => ({
+                                  ...r,
+                                  vms: r.vms.map((item, i) =>
+                                    i === index
+                                      ? { ...item, hostSuffix: suffix, hostName: suffix }
+                                      : item
+                                  ),
+                                }));
+                              }}
+                            />
+                          )}
                           <span className="ctl-print hidden font-semibold">{vm.hostName}</span>
                           {hostErr && (
                             <span className="nocap w-full text-[11px] font-semibold text-red-700">
@@ -1867,7 +2044,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           )}
                         </div>
 
-                        <div className={CLS_LABEL}>Operating system</div>
+                        <div className={CLS_LABEL}>
+                          Operating system<span className="nocap ml-0.5 text-red-600">*</span>
+                        </div>
                         <div className={`${CLS_VAL} flex-col items-stretch justify-center`}>
                           <select
                             className={CLS_SELECT}
@@ -1905,7 +2084,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       {/* Public IP + Private IP */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                         <div className={CLS_LABEL}>
-                          Public IP address <span className="nocap ml-1 text-red-600">*</span>
+                          Public IP address<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
                         <div className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-red-50" : ""}`}>
                           <input
@@ -1941,7 +2120,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                       {/* CPU + RAM */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>CPU / vCPU</div>
+                        <div className={CLS_LABEL}>
+                          CPU / vCPU<span className="nocap ml-0.5 text-red-600">*</span>
+                        </div>
                         <div className={`${CLS_VAL} flex-col items-stretch justify-center`}>
                           <select
                             className={CLS_SELECT}
@@ -1971,7 +2152,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           )}
                         </div>
 
-                        <div className={CLS_LABEL}>RAM</div>
+                        <div className={CLS_LABEL}>
+                          RAM<span className="nocap ml-0.5 text-red-600">*</span>
+                        </div>
                         <div className={`${CLS_VAL} flex-col items-stretch justify-center`}>
                           <select
                             className={CLS_SELECT}
@@ -2002,18 +2185,44 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </div>
                       </div>
 
-                      {/* Drives (A–Z Letters, Clean 2-Col Grid, Left-Aligned + Add Drive) */}
+                      {/* Storage + Customer ID (Storage ABOVE Drives like v56) */}
+                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                        <div className={CLS_LABEL}>
+                          Storage<span className="nocap ml-0.5 text-red-600">*</span>
+                        </div>
+                        <div className={CLS_VAL}>
+                          <span
+                            className={`text-[13px] ${
+                              totalStorage ? "font-bold text-dhs-dark" : "text-gray-400"
+                            }`}
+                          >
+                            {totalStorage || "Auto-calculated from Drives"}
+                          </span>
+                        </div>
+                        <div className={CLS_LABEL}>Customer ID</div>
+                        <div className={CLS_VAL}>
+                          <input
+                            className={CLS_INPUT}
+                            placeholder="Customer Code"
+                            value={vm.customerId}
+                            disabled={vmLocked}
+                            onChange={(e) => updateVm(index, "customerId", e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Drives (Compact v56 Card Row, A–Z Letters, Left-Aligned Red "+ Add" Button) */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                         <div className={CLS_LABEL}>Drives</div>
-                        <div className={`${CLS_VAL} flex-col items-start gap-2.5 py-2.5 md:col-span-3`}>
-                          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="flex min-w-0 flex-col items-start gap-2.5 bg-white px-3 py-2.5 text-[13.5px] md:col-span-3">
+                          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
                             {vm.drives.map((d, dIdx) => (
                               <div
                                 key={dIdx}
-                                className="flex items-center gap-2 rounded-lg border border-dhs-border bg-[#faf8f7] px-2.5 py-1.5"
+                                className="flex min-w-0 items-center gap-1 rounded-lg border border-dhs-border bg-white px-1.5 py-1 shadow-xs"
                               >
                                 <select
-                                  className="ctl-input w-[68px] shrink-0 rounded border border-[#d9d2d0] bg-white px-1.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
+                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
                                   value={d.letter}
                                   disabled={vmLocked}
                                   onChange={(e) =>
@@ -2027,7 +2236,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                   ))}
                                 </select>
                                 <input
-                                  className="ctl-input min-w-[70px] flex-1 rounded border border-[#d9d2d0] bg-white px-2.5 py-1 text-xs font-semibold text-dhs-dark outline-none focus:border-dhs-red"
+                                  className="ctl-input min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-1 text-xs font-semibold text-dhs-dark outline-none hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6]"
                                   type="number"
                                   min="1"
                                   placeholder="Size"
@@ -2038,7 +2247,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                   }
                                 />
                                 <select
-                                  className="ctl-input w-[62px] shrink-0 rounded border border-[#d9d2d0] bg-white px-1.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
+                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
                                   value={d.unit}
                                   disabled={vmLocked}
                                   onChange={(e) =>
@@ -2054,7 +2263,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                 {vm.drives.length > 1 && !vmLocked && (
                                   <button
                                     type="button"
-                                    className="nocap flex h-6 w-6 shrink-0 items-center justify-center rounded border border-red-200 bg-red-50 text-xs font-bold text-red-600 hover:bg-red-100"
+                                    className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm font-bold text-red-600 hover:bg-red-50"
                                     onClick={() => removeVmDrive(index, dIdx)}
                                     title="Remove drive"
                                   >
@@ -2065,42 +2274,15 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             ))}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-3">
-                            {!vmLocked && (
-                              <button
-                                type="button"
-                                className="nocap rounded-md bg-dhs-red px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-dhs-redHover"
-                                onClick={() => addVmDrive(index)}
-                              >
-                                + Add Drive
-                              </button>
-                            )}
-                            {totalStorage && (
-                              <span className="text-xs font-bold text-dhs-dark">
-                                Total: {totalStorage}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Storage + Customer ID */}
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Storage</div>
-                        <div className={CLS_VAL}>
-                          <span className="text-[13px] font-bold text-dhs-dark">
-                            {totalStorage || "—"}
-                          </span>
-                        </div>
-                        <div className={CLS_LABEL}>Customer ID</div>
-                        <div className={CLS_VAL}>
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Customer Code"
-                            value={vm.customerId}
-                            disabled={vmLocked}
-                            onChange={(e) => updateVm(index, "customerId", e.target.value)}
-                          />
+                          {!vmLocked && (
+                            <button
+                              type="button"
+                              className="nocap rounded-lg bg-dhs-red px-5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover"
+                              onClick={() => addVmDrive(index)}
+                            >
+                              + Add
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -2118,33 +2300,122 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </div>
                       </div>
 
-                      {/* Countries Allowed */}
+                      {/* Countries Allowed (All World Countries Multi-Select) */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Countries allowed</div>
-                        <div className={`${CLS_VAL} md:col-span-3`}>
-                          <div className="flex w-full flex-wrap items-center gap-2 sm:flex-nowrap">
-                            <input
-                              className={CLS_INPUT}
-                              placeholder="Countries allowed"
-                              value={vm.countriesAllowed}
-                              disabled={vmLocked}
-                              onChange={(e) => updateVm(index, "countriesAllowed", e.target.value)}
-                            />
-                            {!vmLocked && (
-                              <select
-                                className={`${CLS_SELECT} nocap`}
-                                value=""
-                                onChange={(e) => addCountryPreset(index, e.target.value)}
-                              >
-                                <option value="">+ Add country</option>
-                                {COUNTRY_PRESETS.map((c) => (
-                                  <option key={c} value={c}>
-                                    {c}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </div>
+                        <div className={CLS_LABEL}>
+                          Countries allowed<span className="nocap ml-0.5 text-red-600">*</span>
+                        </div>
+                        <div className="relative flex min-w-0 flex-col items-start gap-1.5 bg-white px-3 py-2 text-[13.5px] md:col-span-3">
+                          {(() => {
+                            const selectedCountries = String(vm.countriesAllowed || "")
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            const isOpen = openCountryVmIdx === index;
+                            const filteredCountries = ALL_COUNTRIES.filter((c) =>
+                              c.toLowerCase().includes(countrySearch.trim().toLowerCase())
+                            );
+
+                            const toggleCountry = (country) => {
+                              const exists = selectedCountries.includes(country);
+                              const next = exists
+                                ? selectedCountries.filter((c) => c !== country)
+                                : [...selectedCountries, country];
+                              updateVm(index, "countriesAllowed", next.join(", "));
+                            };
+
+                            return (
+                              <>
+                                {!vmLocked && (
+                                  <div
+                                    ref={isOpen ? countryDropdownRef : null}
+                                    className="nocap relative"
+                                  >
+                                    <button
+                                      type="button"
+                                      className="inline-flex items-center gap-2 rounded-md border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-semibold text-dhs-dark hover:border-dhs-red"
+                                      onClick={() => {
+                                        setCountrySearch("");
+                                        setOpenCountryVmIdx(isOpen ? null : index);
+                                      }}
+                                    >
+                                      <span>
+                                        {selectedCountries.length === 0
+                                          ? "Select countries"
+                                          : `${selectedCountries.length} selected`}
+                                      </span>
+                                      <span className="text-[10px]">▾</span>
+                                    </button>
+
+                                    {isOpen && (
+                                      <div className="absolute left-0 top-[calc(100%+6px)] z-[120] w-72 rounded-xl border border-dhs-border bg-white p-2.5 shadow-2xl">
+                                        <input
+                                          type="text"
+                                          className="mb-2 w-full rounded-md border border-[#d9d2d0] px-2.5 py-1.5 text-xs outline-none focus:border-dhs-red"
+                                          placeholder="Search country..."
+                                          value={countrySearch}
+                                          onChange={(e) => setCountrySearch(e.target.value)}
+                                          autoFocus
+                                        />
+                                        <div className="mb-2 flex items-center justify-between gap-1.5 text-[11px]">
+                                          <button
+                                            type="button"
+                                            className="rounded bg-dhs-label px-2 py-1 font-bold text-dhs-dark hover:bg-gray-200"
+                                            onClick={() =>
+                                              updateVm(index, "countriesAllowed", "All Countries")
+                                            }
+                                          >
+                                            All Countries
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="rounded bg-red-50 px-2 py-1 font-bold text-red-700 hover:bg-red-100"
+                                            onClick={() => updateVm(index, "countriesAllowed", "")}
+                                          >
+                                            Clear
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="ml-auto rounded bg-dhs-dark px-2 py-1 font-bold text-white"
+                                            onClick={() => setOpenCountryVmIdx(null)}
+                                          >
+                                            Done
+                                          </button>
+                                        </div>
+                                        <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
+                                          {filteredCountries.map((c) => {
+                                            const checked = selectedCountries.includes(c);
+                                            return (
+                                              <label
+                                                key={c}
+                                                className={`flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs ${
+                                                  checked
+                                                    ? "bg-green-50 font-bold text-green-900"
+                                                    : "hover:bg-gray-100"
+                                                }`}
+                                              >
+                                                <input
+                                                  type="checkbox"
+                                                  className="accent-dhs-red"
+                                                  checked={checked}
+                                                  onChange={() => toggleCountry(c)}
+                                                />
+                                                <span>{c}</span>
+                                              </label>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className="text-[13.5px] font-medium text-dhs-dark">
+                                  {vm.countriesAllowed || "—"}
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -2152,7 +2423,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                   {/* Access Credentials */}
                   <div className={sectionWrapCls("vms")}>
-                    <div className="flex min-h-[46px] flex-wrap items-center gap-2 bg-dhs-dark px-3.5 py-2 text-white">
+                    <div className="flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
                       <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                           <circle cx="7.5" cy="15.5" r="4.5" />
@@ -2296,7 +2567,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
             content: (
               <>
                 <div className={sectionWrapCls("security")}>
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -2313,7 +2584,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                   <div className="divide-y divide-[#eee7e5]">
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Antivirus / Security</div>
+                      <div className={CLS_LABEL}>
+                        Antivirus / Security<span className="nocap ml-1 text-red-600">*</span>
+                      </div>
                       <div className={CLS_VAL}>
                         <select
                           className={CLS_SELECT}
@@ -2327,7 +2600,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </select>
                         <span className="ctl-print hidden font-semibold">{security.antivirus}</span>
                       </div>
-                      <div className={CLS_LABEL}>Monitoring</div>
+                      <div className={CLS_LABEL}>
+                        Monitoring<span className="nocap ml-0.5 text-red-600">*</span>
+                      </div>
                       <div className={CLS_VAL}>
                         <select
                           className={CLS_SELECT}
@@ -2343,19 +2618,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       </div>
                     </div>
 
+                    {/* Row 2: Firewall protection | RDP / SSH access */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Backup policy</div>
-                      <div className={CLS_VAL}>
-                        <textarea
-                          className={CLS_TEXTAREA}
-                          rows={3}
-                          placeholder="e.g. Daily Backup, Retention: 7 days"
-                          value={security.backupPolicy}
-                          disabled={isSectionLocked("security")}
-                          onChange={(e) => updateSecurity("backupPolicy", e.target.value)}
-                        />
+                      <div className={CLS_LABEL}>
+                        Firewall protection<span className="nocap ml-1 text-red-600">*</span>
                       </div>
-                      <div className={CLS_LABEL}>Firewall protection</div>
                       <div className={CLS_VAL}>
                         <select
                           className={CLS_SELECT}
@@ -2372,17 +2639,35 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           {security.firewallProtection}
                         </span>
                       </div>
+                      <div className={CLS_LABEL}>
+                        RDP / SSH access<span className="nocap ml-0.5 text-red-600">*</span>
+                      </div>
+                      <div className={CLS_VAL}>
+                        <select
+                          className={CLS_SELECT}
+                          value={security.rdpSshAccess}
+                          disabled={isSectionLocked("security")}
+                          onChange={(e) => updateSecurity("rdpSshAccess", e.target.value)}
+                        >
+                          <option value="">Select</option>
+                          <option>Enabled</option>
+                          <option>Disabled</option>
+                        </select>
+                        <span className="ctl-print hidden font-semibold">
+                          {security.rdpSshAccess}
+                        </span>
+                      </div>
                     </div>
 
-                    {/* Backup Schedule Builder (v56 style — hidden in PDF export) */}
+                    {/* Row 3: Backup schedule (ABOVE Backup policy) */}
                     <div className="nocap grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                       <div className={CLS_LABEL}>Backup schedule</div>
                       <div className={`${CLS_VAL} flex-col items-stretch gap-2.5 py-2.5 md:col-span-3`}>
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="flex flex-wrap items-end gap-x-3.5 gap-y-2.5">
                           <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            Retention (days kept)
+                            <span>Retention (days kept)</span>
                             <select
-                              className={CLS_SELECT}
+                              className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
                               value={backupSchedule.retentionDays}
                               disabled={isSectionLocked("security")}
                               onChange={(e) =>
@@ -2398,9 +2683,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </label>
 
                           <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            Copies per day
+                            <span>Copies per day</span>
                             <select
-                              className={CLS_SELECT}
+                              className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
                               value={backupSchedule.copiesPerDay}
                               disabled={isSectionLocked("security")}
                               onChange={(e) =>
@@ -2416,9 +2701,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </label>
 
                           <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            First backup starts between
+                            <span>First backup starts between</span>
                             <select
-                              className={CLS_SELECT}
+                              className={`${CLS_SELECT} h-[34px] min-w-[140px]`}
                               value={backupSchedule.startHour}
                               disabled={isSectionLocked("security")}
                               onChange={(e) =>
@@ -2434,9 +2719,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </label>
 
                           <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            Interval between copies
+                            <span>Interval between copies</span>
                             <select
-                              className={CLS_SELECT}
+                              className={`${CLS_SELECT} h-[34px] min-w-[130px]`}
                               value={backupSchedule.copiesPerDay <= 1 ? 0 : backupSchedule.intervalHours}
                               disabled={isSectionLocked("security") || backupSchedule.copiesPerDay <= 1}
                               onChange={(e) =>
@@ -2456,7 +2741,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </label>
                         </div>
 
-                        <span className="text-[11.5px] text-[#6b6b6b]">
+                        <span className="text-[11.5px] leading-snug text-[#6b6b6b]">
                           {backupSchedule.copiesPerDay > 1
                             ? `Suggestion: ${backupSchedule.copiesPerDay} copies a day fit best every ${getBestBackupInterval(
                                 backupSchedule.copiesPerDay
@@ -2472,23 +2757,23 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       </div>
                     </div>
 
+                    {/* Row 4: Backup policy (Full Width, Clean Auto-Height) */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>RDP / SSH access</div>
-                      <div className={CLS_VAL}>
-                        <select
-                          className={CLS_SELECT}
-                          value={security.rdpSshAccess}
+                      <div className={CLS_LABEL}>Backup policy</div>
+                      <div className={`${CLS_VAL} items-start py-2 md:col-span-3`}>
+                        <textarea
+                          className={`${CLS_TEXTAREA} whitespace-pre-wrap`}
+                          rows={Math.max(3, String(security.backupPolicy || "").split("\n").length)}
+                          placeholder="e.g. Daily Backup, Retention: 7 days"
+                          value={security.backupPolicy}
                           disabled={isSectionLocked("security")}
-                          onChange={(e) => updateSecurity("rdpSshAccess", e.target.value)}
-                        >
-                          <option value="">Select</option>
-                          <option>Enabled</option>
-                          <option>Disabled</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">
-                          {security.rdpSshAccess}
-                        </span>
+                          onChange={(e) => updateSecurity("backupPolicy", e.target.value)}
+                        />
                       </div>
+                    </div>
+
+                    {/* Row 5: SSL / other add-ons | Service tenure + Required checkbox */}
+                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                       <div className={CLS_LABEL}>SSL / other add-ons</div>
                       <div className={CLS_VAL}>
                         <input
@@ -2498,24 +2783,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           onChange={(e) => updateSecurity("sslAddons", e.target.value)}
                         />
                       </div>
-                    </div>
-
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Special notes</div>
-                      <div className={`${CLS_VAL} md:col-span-3`}>
-                        <textarea
-                          className={CLS_TEXTAREA}
-                          rows={2}
-                          value={security.specialNotes}
-                          disabled={isSectionLocked("security")}
-                          onChange={(e) => updateSecurity("specialNotes", e.target.value)}
-                        />
+                      <div className={CLS_LABEL}>
+                        Service tenure
+                        {security.serviceTenureRequired !== false && (
+                          <span className="nocap ml-0.5 text-red-600">*</span>
+                        )}
                       </div>
-                    </div>
-
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Service tenure</div>
-                      <div className={`${CLS_VAL} md:col-span-3`}>
+                      <div className={`${CLS_VAL} flex-wrap gap-2`}>
                         <select
                           className={CLS_SELECT}
                           value={security.serviceTenure}
@@ -2532,6 +2806,33 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <span className="ctl-print hidden font-semibold">
                           {security.serviceTenure}
                         </span>
+                        {!isSectionLocked("security") && (
+                          <label className="nocap inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#4a4a4a]">
+                            <input
+                              type="checkbox"
+                              className="h-3.5 w-3.5 accent-dhs-red"
+                              checked={security.serviceTenureRequired !== false}
+                              onChange={(e) =>
+                                updateSecurity("serviceTenureRequired", e.target.checked)
+                              }
+                            />
+                            <span>Required</span>
+                          </label>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 6: Special notes */}
+                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                      <div className={CLS_LABEL}>Special notes</div>
+                      <div className={`${CLS_VAL} md:col-span-3`}>
+                        <textarea
+                          className={CLS_TEXTAREA}
+                          rows={Math.max(1, String(security.specialNotes || "").split("\n").length)}
+                          value={security.specialNotes}
+                          disabled={isSectionLocked("security")}
+                          onChange={(e) => updateSecurity("specialNotes", e.target.value)}
+                        />
                       </div>
                     </div>
                   </div>
@@ -2539,7 +2840,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                 {/* Support Information */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
@@ -2570,7 +2871,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                 {/* Steps to Raise a Support Ticket */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -2609,7 +2910,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                 {/* Escalation Matrix */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -2665,7 +2966,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
             content: (
               <>
                 <div className={sectionWrapCls("acceptance")}>
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <circle cx="12" cy="12" r="10" />
@@ -2795,7 +3096,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                 {/* Password Policy Recommendation */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <rect x="4" y="11" width="16" height="10" rx="2" />
@@ -2837,7 +3138,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
             content: (
               <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 bg-dhs-dark px-3.5 text-white">
+                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
