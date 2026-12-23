@@ -7,6 +7,7 @@ import {
   BACKUP_RETENTION_DAYS,
   BACKUP_START_HOURS,
   CPU_OPTIONS,
+  DEFAULT_FIREWALL_PORTS,
   DRIVE_LETTERS,
   ESCALATION_MATRIX,
   EXPIRY_OPTIONS,
@@ -24,9 +25,19 @@ import {
 } from "../constants/defaults";
 import { vmApi } from "../api/vmApi";
 import AdminPanel from "./AdminPanel";
-import { exportRecordsToCsv, simpleHash } from "../utils/storage";
+import {
+  EXCEL_PICKER_TYPES,
+  buildMasterExcelBlob,
+  clearExcelHandleFromDb,
+  exportRecordsToExcel,
+  isExcelFileBlank,
+  loadExcelHandleFromDb,
+  saveExcelHandleToDb,
+  simpleHash,
+} from "../utils/storage";
 import { validateReport } from "../utils/validation";
-import { exportPagesToPdf, exportPagesToPng, exportPagesToZip } from "../utils/exportPdf";
+import { exportReport, getFirstMobilePassword } from "../utils/exportPdf";
+import TEST_DATA from "../constants/testData.json";
 
 const DOS_LIST = [
   "Keep your OS and software updated regularly.",
@@ -87,7 +98,7 @@ const CLS_TEXTAREA =
 const CLS_SMALL_BTN =
   "nocap shrink-0 rounded border border-[#d9d2d0] bg-white px-2.5 py-1 text-xs font-semibold text-dhs-dark hover:bg-gray-50";
 
-export default function VmPortal({ adminUser = null, onLogout = null }) {
+export default function VmPortal({ adminUser = null, isAuthenticated = true, onLogout = null }) {
   // === Core Report & Workflow State ===
   const [report, setReport] = useState(() => createInitialReport());
   const [records, setRecords] = useState([]);
@@ -98,39 +109,52 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   const [prefilledKeys, setPrefilledKeys] = useState(new Set());
   const [gateHash, setGateHash] = useState("");
   const [pendingShare, setPendingShare] = useState(null);
-  const [draftBanner, setDraftBanner] = useState(null);
   const [isDirty, setIsDirty] = useState(false);
   const [errors, setErrors] = useState({});
   const [hasValidated, setHasValidated] = useState(false);
+  // Temporary flag: when Test Fill is used, "+ Add VM" also auto-fills unique random VM data keeping same customer
+  const [testFillActive, setTestFillActive] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState(null);
 
   // === Display & Export Options ===
   const [options, setOptions] = useState({
     autoExcelOnPdf: true,
-    autoResetAfterDownload: false,
+    autoResetAfterDownload: true,
     hidePasswords: false,
     hideRepIfEmpty: true,
     showWatermark: true,
     watermarkOpacity: 8,
   });
+  const [multiVmDownloadMode, setMultiVmDownloadMode] = useState("separate"); // "separate" | "combined"
+  const [lastDownloadInfo, setLastDownloadInfo] = useState(null);
+  const [adminExportReport, setAdminExportReport] = useState(null);
+  const adminExportStageRef = useRef(null);
 
-  // === Header Menu & Local Excel Auto-Log State ===
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [dlSubOpen, setDlSubOpen] = useState(false);
-  const [mobOpen, setMobOpen] = useState(false);
+  // === Unified Single-Active Modal State (100% Modal-Based UI — zero stuck menus/overlays) ===
+  // null | "admin" | "share" | "features" | "mobile-menu" | "countries" | "excel-setup" | "excel-nonblank" | "confirm" | "db-error"
+  const [activeModal, setActiveModal] = useState(null);
   const [excelFileName, setExcelFileName] = useState("");
+  const [nonBlankFileName, setNonBlankFileName] = useState("");
+  const [pendingDownload, setPendingDownload] = useState(null);
+  const [confirmModal, setConfirmModal] = useState(null);
+  const [dbErrorModal, setDbErrorModal] = useState(null);
   const excelHandleRef = useRef(null);
   const headerRef = useRef(null);
 
-  // === Countries Multi-Select Dropdown State ===
-  const [openCountryVmIdx, setOpenCountryVmIdx] = useState(null);
+  // === Countries Multi-Select Modal State ===
+  const [countryModalVmIdx, setCountryModalVmIdx] = useState(null);
   const [countrySearch, setCountrySearch] = useState("");
-  const countryDropdownRef = useRef(null);
 
-  // === Modal Visibility ===
-  const [showDashboard, setShowDashboard] = useState(false);
-  const [showShare, setShowShare] = useState(false);
+  const showShare = activeModal === "share";
+  const showAdminModal = activeModal === "admin";
+
+  const closeAllModals = () => {
+    setActiveModal(null);
+    setCountryModalVmIdx(null);
+    setConfirmModal(null);
+    setDbErrorModal(null);
+  };
 
   // === Share Modal State (MongoDB Only) ===
   const [shareLockPrefilled, setShareLockPrefilled] = useState(true);
@@ -149,7 +173,6 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   const sigDrawingRef = useRef(false);
   const sigFileRef = useRef(null);
 
-  const skipFirstDraft = useRef(true);
   const [scrollToVmId, setScrollToVmId] = useState(null);
 
   const scrollToFirstError = (vErrs) => {
@@ -166,6 +189,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
       }
     });
   };
+
+  useEffect(() => {
+    if (!lastDownloadInfo) return;
+    const timer = setTimeout(() => setLastDownloadInfo(null), 5000);
+    return () => clearTimeout(timer);
+  }, [lastDownloadInfo]);
 
   useEffect(() => {
     if (!scrollToVmId) return;
@@ -208,39 +237,54 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
       setDbStatus("online");
       return list;
     } catch (err) {
-      setDbStatus("offline");
+      if (err?.isNetworkError !== false) {
+        setDbStatus("offline");
+      }
       throw err;
     }
   };
 
-  // Close header menus on outside click
+  // Restore linked local Excel (.xlsx) file handle from IndexedDB across reloads
   useEffect(() => {
-    const handleOutside = (e) => {
-      if (headerRef.current && !headerRef.current.contains(e.target)) {
-        setMenuOpen(false);
-        setMobOpen(false);
+    loadExcelHandleFromDb().then((handle) => {
+      if (handle) {
+        excelHandleRef.current = handle;
+        setExcelFileName(handle.name || "Linked Master.xlsx");
       }
-    };
-    document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    });
   }, []);
 
-  // Close Countries dropdown on page scroll or outside click
+  // Lock page background scroll whenever any modal is open
   useEffect(() => {
-    if (openCountryVmIdx === null) return;
-    const handlePageScroll = () => setOpenCountryVmIdx(null);
-    const handleClickOutside = (e) => {
-      if (countryDropdownRef.current && !countryDropdownRef.current.contains(e.target)) {
-        setOpenCountryVmIdx(null);
+    const hasModal = Boolean(activeModal || (gateHash && pendingShare));
+    if (!hasModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activeModal, gateHash, pendingShare]);
+
+  // Close active modal on Escape key
+  useEffect(() => {
+    if (!activeModal) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        if (activeModal === "excel-setup" || activeModal === "excel-nonblank") {
+          setPendingDownload(null);
+        }
+        if (activeModal === "confirm" && confirmModal?.returnTo) {
+          const back = confirmModal.returnTo;
+          setConfirmModal(null);
+          setActiveModal(back);
+          return;
+        }
+        closeAllModals();
       }
     };
-    window.addEventListener("scroll", handlePageScroll, { passive: true });
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      window.removeEventListener("scroll", handlePageScroll);
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [openCountryVmIdx]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [activeModal, confirmModal]);
 
   // Sync signature canvas when signatureDataUrl changes
   useEffect(() => {
@@ -258,27 +302,173 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     }
   }, [report.acceptance?.signatureDataUrl]);
 
+  // Keep firewallPorts fixed to DEFAULT_FIREWALL_PORTS and drive letters strictly A:–Z:
+  const normalizeReport = (rec) => {
+    if (!rec) return createInitialReport();
+    const base = createInitialReport();
+    const legacyDriveMap = { "/ (Root)": "C:", "/data": "D:" };
+    const safeVms = (rec.vms?.length ? rec.vms : [createEmptyVm()]).map((vm, i) => {
+      const used = new Set();
+      const drives = (vm.drives?.length ? vm.drives : [{ letter: "C:", size: "", unit: "GB" }]).map((d) => {
+        let ltr = legacyDriveMap[d.letter] || d.letter || "C:";
+        if (!DRIVE_LETTERS.includes(ltr) || used.has(ltr)) {
+          ltr = DRIVE_LETTERS.find((l) => !used.has(l)) || "C:";
+        }
+        used.add(ltr);
+        return { letter: ltr, size: d.size ?? "", unit: d.unit === "TB" ? "TB" : "GB" };
+      });
+      const pref = vm.hostPrefix || "WIN-DHSCS";
+      const sfx = String(vm.hostSuffix ?? "").replace(/^-+/, "");
+      let cleanHost = String(vm.hostName || "").trim();
+      if (pref !== "Custom") {
+        if (sfx) {
+          cleanHost = `${pref}${sfx}`;
+        } else if (cleanHost.startsWith(`${pref}-`)) {
+          cleanHost = `${pref}${cleanHost.slice(pref.length + 1)}`;
+        }
+      }
+      return {
+        ...createEmptyVm(),
+        ...vm,
+        id: vm.id || `vm_${Date.now()}_${i}`,
+        hostPrefix: pref,
+        hostSuffix: sfx,
+        hostName: cleanHost,
+        drives,
+        firewallPorts: DEFAULT_FIREWALL_PORTS,
+      };
+    });
+    return {
+      ...base,
+      ...rec,
+      customer: { ...base.customer, ...(rec.customer || {}) },
+      vms: safeVms,
+      security: { ...base.security, ...(rec.security || {}) },
+      acceptance: { ...base.acceptance, ...(rec.acceptance || {}) },
+    };
+  };
+
+  const buildPrefilledKeys = (rep) => {
+    const locked = new Set();
+    const hasVal = (v) => String(v ?? "").trim().length > 0;
+    const cust = rep?.customer || {};
+
+    if (hasVal(cust.name)) {
+      locked.add("customer.name");
+      locked.add("customer.title");
+    }
+    if (hasVal(cust.accountManager)) {
+      if (cust.accountManager !== "Other" || hasVal(cust.accountManagerOther)) {
+        locked.add("customer.accountManager");
+      }
+      if (hasVal(cust.accountManagerOther)) {
+        locked.add("customer.accountManagerOther");
+      }
+    }
+    if (hasVal(cust.accountManagerEmail)) {
+      if (cust.accountManagerEmail !== "Other" || hasVal(cust.accountManagerEmailOther)) {
+        locked.add("customer.accountManagerEmail");
+      }
+      if (hasVal(cust.accountManagerEmailOther)) {
+        locked.add("customer.accountManagerEmailOther");
+      }
+    }
+    ["contact", "email", "orderRef", "ticketId", "serviceType", "deliveryDate"].forEach((k) => {
+      if (hasVal(cust[k])) locked.add(`customer.${k}`);
+    });
+    if (Array.isArray(cust.extraContacts)) {
+      cust.extraContacts.forEach((ec, idx) => {
+        if (hasVal(ec?.phone)) locked.add(`customer.extraContacts.${idx}`);
+      });
+    }
+
+    (rep?.vms || []).forEach((vm) => {
+      const id = vm?.id;
+      if (!id) return;
+      const prefix = vm.hostPrefix || "WIN-DHSCS";
+      const hasHost =
+        hasVal(vm.hostSuffix) ||
+        (hasVal(vm.hostName) && String(vm.hostName).trim() !== String(prefix).trim());
+      if (hasHost) locked.add(`vm.${id}.hostName`);
+
+      if (hasVal(vm.os)) {
+        if (vm.os !== "Other" || hasVal(vm.osOther)) locked.add(`vm.${id}.os`);
+        if (hasVal(vm.osOther)) locked.add(`vm.${id}.osOther`);
+      }
+      if (hasVal(vm.cpu)) {
+        if (vm.cpu !== "Other" || hasVal(vm.cpuOther)) locked.add(`vm.${id}.cpu`);
+        if (hasVal(vm.cpuOther)) locked.add(`vm.${id}.cpuOther`);
+      }
+      if (hasVal(vm.ram)) {
+        if (vm.ram !== "Other" || hasVal(vm.ramOther)) locked.add(`vm.${id}.ram`);
+        if (hasVal(vm.ramOther)) locked.add(`vm.${id}.ramOther`);
+      }
+
+      [
+        "publicIp",
+        "privateIp",
+        "customerId",
+        "countriesAllowed",
+        "username",
+        "password",
+        "remoteAccess",
+        "rdpPort",
+        "controlPanel",
+        "sqlUser",
+        "sqlPassword",
+      ].forEach((k) => {
+        if (hasVal(vm[k])) locked.add(`vm.${id}.${k}`);
+      });
+
+      const drives = Array.isArray(vm.drives) ? vm.drives : [];
+      drives.forEach((d, dIdx) => {
+        if (hasVal(d?.size)) locked.add(`vm.${id}.drives.${dIdx}`);
+      });
+      if (drives.length > 0 && drives.every((d) => hasVal(d?.size))) {
+        locked.add(`vm.${id}.drivesAdd`);
+      }
+    });
+
+    const sec = rep?.security || {};
+    [
+      "antivirus",
+      "monitoring",
+      "firewallProtection",
+      "rdpSshAccess",
+      "backupPolicy",
+      "sslAddons",
+      "serviceTenure",
+      "specialNotes",
+    ].forEach((k) => {
+      if (hasVal(sec[k])) locked.add(`security.${k}`);
+    });
+
+    const acc = rep?.acceptance || {};
+    ["representativeName", "date"].forEach((k) => {
+      if (hasVal(acc[k])) locked.add(`acceptance.${k}`);
+    });
+
+    return locked;
+  };
+
   const applyShareObject = (decoded) => {
     if (decoded.expiresAt && Date.now() > decoded.expiresAt) {
       notify("This share link has expired.", "err");
       return;
     }
-    setReport(decoded.report);
+    setReport(normalizeReport(decoded.report));
+    setTestFillActive(false);
     setSalesConfig({
       editableSections: decoded.editableSections || { customer: true },
       lockPrefilled: decoded.lockPrefilled !== false,
     });
-    const locked = new Set();
-    const cust = decoded.report.customer || {};
-    Object.keys(cust).forEach((k) => {
-      if (!Array.isArray(cust[k]) && String(cust[k] || "").trim()) locked.add(`customer.${k}`);
-    });
-    setPrefilledKeys(locked);
+    setPrefilledKeys(buildPrefilledKeys(decoded.report));
     setIsDirty(false);
   };
 
-  // Load ?share= param or Admin records + draft from MongoDB
+  // Load ?share= param or Admin records from MongoDB (only after authenticated)
   useEffect(() => {
+    if (!isAuthenticated) return;
     const shareParam = new URLSearchParams(window.location.search).get("share");
     if (shareParam) {
       vmApi
@@ -303,37 +493,58 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     refreshRecords().catch((err) => {
       notify(`MongoDB connection error: ${err.message}`, "err");
     });
-
-    vmApi
-      .getDraft()
-      .then((savedDraft) => {
-        if (savedDraft?.report) {
-          setDraftBanner(savedDraft);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Auto-save draft to MongoDB
-  useEffect(() => {
-    if (skipFirstDraft.current) {
-      skipFirstDraft.current = false;
-      return;
-    }
-    if (salesConfig && !isPreviewMode) return;
-    setIsDirty(true);
-    const t = setTimeout(() => {
-      vmApi.saveDraft(report).catch(() => {});
-    }, 1200);
-    return () => clearTimeout(t);
-  }, [report, salesConfig, isPreviewMode]);
+  }, [isAuthenticated]);
 
   const isSalesMode = Boolean(salesConfig);
+  const isSuperUser = adminUser?.role === "SUPER_USER";
   const totalPages = useMemo(() => 4 + report.vms.length, [report.vms.length]);
+  const totalSavedVms = useMemo(
+    () => records.reduce((acc, r) => acc + (r.vms?.length || 1), 0),
+    [records]
+  );
 
-  const isSectionLocked = (sec) => {
+  const normalizeShareSections = (sections) => {
+    const src = sections && typeof sections === "object" ? sections : {};
+    const hasGranular =
+      Array.isArray(src.vmConfigIds) || Array.isArray(src.vmCredsIds);
+    return {
+      customer: Boolean(src.customer),
+      vms: Boolean(src.vms),
+      hasGranular,
+      vmConfigIds: Array.isArray(src.vmConfigIds) ? src.vmConfigIds : [],
+      vmCredsIds: Array.isArray(src.vmCredsIds) ? src.vmCredsIds : [],
+      security: Boolean(src.security),
+      acceptance: Boolean(src.acceptance),
+    };
+  };
+
+  const isVmPartShared = (sections, part, vmId) => {
+    const s = normalizeShareSections(sections);
+    if (s.hasGranular) {
+      const arr = part === "config" ? s.vmConfigIds : s.vmCredsIds;
+      return Boolean(vmId && arr.includes(vmId));
+    }
+    return Boolean(s.vms);
+  };
+
+  const isSectionShared = (sections, sec, vmId = null) => {
+    const s = normalizeShareSections(sections);
+    if (sec === "vmConfig") return isVmPartShared(s, "config", vmId);
+    if (sec === "vmCreds") return isVmPartShared(s, "creds", vmId);
+    return Boolean(s[sec]);
+  };
+
+  const hasAnySharedSelection = (sections, vmList = []) => {
+    const s = normalizeShareSections(sections);
+    if (s.customer || s.security || s.acceptance) return true;
+    return (vmList || []).some(
+      (vm) => isVmPartShared(s, "config", vm.id) || isVmPartShared(s, "creds", vm.id)
+    );
+  };
+
+  const isSectionLocked = (sec, vmId = null) => {
     if (!isSalesMode) return false;
-    return !salesConfig.editableSections?.[sec];
+    return !isSectionShared(salesConfig?.editableSections, sec, vmId);
   };
 
   const isFieldLocked = (path) => {
@@ -341,14 +552,103 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     return prefilledKeys.has(path);
   };
 
-  const toggleShareSection = (sec) => {
-    setReport((prev) => ({
-      ...prev,
-      shareSections: {
-        ...(prev.shareSections || {}),
-        [sec]: !prev.shareSections?.[sec],
-      },
-    }));
+  const toggleShareSection = (sec, vmId = null) => {
+    setReport((prev) => {
+      const cur = normalizeShareSections(prev.shareSections);
+      if (sec === "vmConfig" || sec === "vmCreds") {
+        if (!vmId) return prev;
+        let nextConfigIds = cur.hasGranular
+          ? cur.vmConfigIds.slice()
+          : cur.vms
+          ? (prev.vms || []).map((v) => v.id)
+          : [];
+        let nextCredsIds = cur.hasGranular
+          ? cur.vmCredsIds.slice()
+          : cur.vms
+          ? (prev.vms || []).map((v) => v.id)
+          : [];
+
+        if (sec === "vmConfig") {
+          nextConfigIds = nextConfigIds.includes(vmId)
+            ? nextConfigIds.filter((id) => id !== vmId)
+            : [...nextConfigIds, vmId];
+        } else {
+          nextCredsIds = nextCredsIds.includes(vmId)
+            ? nextCredsIds.filter((id) => id !== vmId)
+            : [...nextCredsIds, vmId];
+        }
+
+        return {
+          ...prev,
+          shareSections: {
+            customer: cur.customer,
+            security: cur.security,
+            acceptance: cur.acceptance,
+            vmConfigIds: nextConfigIds,
+            vmCredsIds: nextCredsIds,
+            vms: nextConfigIds.length > 0 || nextCredsIds.length > 0,
+          },
+        };
+      }
+
+      return {
+        ...prev,
+        shareSections: {
+          customer: cur.customer,
+          security: cur.security,
+          acceptance: cur.acceptance,
+          vmConfigIds: cur.hasGranular
+            ? cur.vmConfigIds
+            : cur.vms
+            ? (prev.vms || []).map((v) => v.id)
+            : [],
+          vmCredsIds: cur.hasGranular
+            ? cur.vmCredsIds
+            : cur.vms
+            ? (prev.vms || []).map((v) => v.id)
+            : [],
+          vms: cur.vms,
+          [sec]: !cur[sec],
+        },
+      };
+    });
+  };
+
+  const setVmFullShare = (vmId, enable) => {
+    if (!vmId) return;
+    setReport((prev) => {
+      const cur = normalizeShareSections(prev.shareSections);
+      let nextConfigIds = cur.hasGranular
+        ? cur.vmConfigIds.slice()
+        : cur.vms
+        ? (prev.vms || []).map((v) => v.id)
+        : [];
+      let nextCredsIds = cur.hasGranular
+        ? cur.vmCredsIds.slice()
+        : cur.vms
+        ? (prev.vms || []).map((v) => v.id)
+        : [];
+
+      if (enable) {
+        if (!nextConfigIds.includes(vmId)) nextConfigIds.push(vmId);
+        if (!nextCredsIds.includes(vmId)) nextCredsIds.push(vmId);
+      } else {
+        nextConfigIds = nextConfigIds.filter((id) => id !== vmId);
+        nextCredsIds = nextCredsIds.filter((id) => id !== vmId);
+      }
+
+      return {
+        ...prev,
+        shareSections: {
+          customer: cur.customer,
+          security: cur.security,
+          acceptance: cur.acceptance,
+          vmConfigIds: nextConfigIds,
+          vmCredsIds: nextCredsIds,
+          vms: nextConfigIds.length > 0 || nextCredsIds.length > 0,
+        },
+      };
+    });
   };
 
   // === Customer Helpers ===
@@ -384,6 +684,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
   // === VM Helpers ===
   const updateVm = (vmIndex, key, val) => {
+    if (key === "firewallPorts") return; // Fixed non-editable field
     setReport((r) => ({
       ...r,
       vms: r.vms.map((item, i) => (i === vmIndex ? { ...item, [key]: val } : item)),
@@ -407,7 +708,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   const addVmDrive = (vmIndex) => {
     const vm = report.vms[vmIndex];
     const used = new Set(vm.drives.map((d) => d.letter));
-    const nextLetter = DRIVE_LETTERS.find((l) => !used.has(l)) || "E:";
+    const nextLetter = DRIVE_LETTERS.find((l) => !used.has(l));
+    if (!nextLetter) {
+      notify("All drive letters (A: to Z:) are already added.", "warn");
+      return;
+    }
     updateVm(vmIndex, "drives", [...vm.drives, { letter: nextLetter, size: "", unit: "GB" }]);
   };
 
@@ -482,7 +787,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   const startSigDraw = (e) => {
-    if (isSectionLocked("acceptance")) return;
+    if (isSectionLocked("acceptance") || isFieldLocked("acceptance.signatureDataUrl")) return;
     sigDrawingRef.current = true;
     const ctx = sigCanvasRef.current.getContext("2d");
     const { x, y } = getSigPos(e);
@@ -491,7 +796,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   const moveSigDraw = (e) => {
-    if (!sigDrawingRef.current || isSectionLocked("acceptance")) return;
+    if (!sigDrawingRef.current || isSectionLocked("acceptance") || isFieldLocked("acceptance.signatureDataUrl")) return;
     const ctx = sigCanvasRef.current.getContext("2d");
     const { x, y } = getSigPos(e);
     ctx.lineWidth = 2;
@@ -521,7 +826,34 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     reader.readAsDataURL(file);
   };
 
-  // === Save, Preview, Reset, Export Actions (MongoDB Only) ===
+  const buildMongoPayload = (rawReport, extraMeta = {}) => {
+    const normalized = normalizeReport(rawReport);
+    const c = normalized.customer || {};
+    const { signatureDataUrl: _omitSig, ...acceptanceWithoutSignature } = normalized.acceptance || {};
+    return {
+      ...normalized,
+      ...extraMeta,
+      customer: {
+        ...c,
+        fullName: `${c.title || ""} ${c.name || ""}`.trim(),
+        resolvedAccountManager:
+          c.accountManager === "Other" ? c.accountManagerOther : c.accountManager,
+        resolvedAccountManagerEmail:
+          c.accountManagerEmail === "Other"
+            ? c.accountManagerEmailOther
+            : c.accountManagerEmail,
+      },
+      vms: (normalized.vms || []).map((vm) => ({
+        ...vm,
+        resolvedOs: vm.os === "Other" ? vm.osOther : vm.os,
+        resolvedCpu: vm.cpu === "Other" ? vm.cpuOther : vm.cpu,
+        resolvedRam: vm.ram === "Other" ? vm.ramOther : vm.ram,
+        totalStorage: calcTotalStorage(vm.drives),
+      })),
+      acceptance: acceptanceWithoutSignature,
+    };
+  };
+
   const handleSave = async () => {
     if (isSalesMode) {
       if (isPreviewMode) {
@@ -533,8 +865,8 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
         return;
       }
       try {
-        const updated = await vmApi.submitShare(activeShareToken, report);
-        setReport(updated);
+        const updated = await vmApi.submitShare(activeShareToken, buildMongoPayload(report));
+        if (updated) setReport(normalizeReport(updated));
         notify("Details submitted directly to MongoDB!");
       } catch (err) {
         notify(`MongoDB submit failed: ${err.message}`, "err");
@@ -544,15 +876,62 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
     if (!runStrictValidation()) return;
 
+    const payloadToSave = buildMongoPayload(report);
+    console.log("DHS MONGODB SAVE PAYLOAD:", payloadToSave);
+
+    if (options.autoExcelOnPdf && excelHandleRef.current) {
+      await ensureExcelWritePermission();
+    }
+
     try {
-      const saved = await vmApi.saveVm(report);
-      setReport(saved);
-      await refreshRecords();
-      await vmApi.clearDraft().catch(() => {});
+      const existingRec = report.id
+        ? records.find((r) => (r.id || r.recordId) === report.id)
+        : null;
+      const effectiveSaveStatus =
+        existingRec?.status === "DELIVERED" && !isSuperUser
+          ? "DELIVERED"
+          : payloadToSave.status || "SAVED";
+      const saved = await vmApi.saveVm(payloadToSave, effectiveSaveStatus, {
+        superUser: isSuperUser,
+      });
+      const localSig = report.acceptance?.signatureDataUrl || "";
+      setReport({
+        ...saved,
+        acceptance: { ...(saved.acceptance || {}), signatureDataUrl: localSig },
+      });
+      const fresh = await refreshRecords();
       setIsDirty(false);
-      notify(`Saved ${saved.id} to MongoDB!`);
+      setDbStatus("online");
+      let excelNote = "";
+      let toastType = "ok";
+      if (options.autoExcelOnPdf && excelHandleRef.current) {
+        const listForExcel = Array.isArray(fresh) && fresh.length ? fresh : [saved];
+        const syncRes = await writeExcelToLinkedFile(listForExcel, { requestPerm: true });
+        if (syncRes.ok) {
+          excelNote = ` | Synced Excel: ${syncRes.name}`;
+        } else if (syncRes.reason === "locked") {
+          excelNote = ` | Close ${excelFileName || "Excel file"} in Excel then click Sync Now`;
+          toastType = "warn";
+        } else if (syncRes.reason === "permission") {
+          excelNote = ` | Click Sync Now to grant Excel write permission`;
+          toastType = "warn";
+        }
+      }
+      notify(`Saved ${saved.id} (${saved.status}) to MongoDB${excelNote}`, toastType);
     } catch (err) {
-      notify(err.message, "err");
+      if (err?.isNetworkError !== false) {
+        setDbStatus("offline");
+      }
+      console.error("MongoDB save error:", err);
+      setDbErrorModal({
+        title: "MongoDB Save Failed",
+        message: err?.message || "Backend / MongoDB not reachable.",
+        hint:
+          err?.isNetworkError !== false
+            ? "Verify your backend terminal (`npm run dev` inside backend/) shows `[MongoDB] Connected: 127.0.0.1/DHS_Project` and `[Backend] DHS Portal API running on http://localhost:5000/api`."
+            : "Backend is online, but rejected the save request. Check the exact error message above and your backend terminal log.",
+      });
+      setActiveModal("db-error");
     }
   };
 
@@ -563,229 +942,859 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
       setPrefilledKeys(new Set());
       notify("Exited Sales Preview Mode.");
     } else {
-      const locked = new Set();
-      Object.keys(report.customer || {}).forEach((k) => {
-        if (!Array.isArray(report.customer[k]) && String(report.customer[k] || "").trim()) {
-          locked.add(`customer.${k}`);
-        }
-      });
-      setPrefilledKeys(locked);
+      if (!hasAnySharedSelection(report.shareSections, report.vms)) {
+        notify("Select at least one section or VM (Share checkbox) to preview Sales View.", "warn");
+        return;
+      }
+      setPrefilledKeys(buildPrefilledKeys(report));
       setSalesConfig({
-        editableSections: report.shareSections || { customer: false, vms: false, security: false, acceptance: false },
-        lockPrefilled: true,
+        editableSections: report.shareSections || {
+          customer: false,
+          vms: false,
+          vmConfigIds: [],
+          vmCredsIds: [],
+          security: false,
+          acceptance: false,
+        },
+        lockPrefilled: shareLockPrefilled,
       });
       setIsPreviewMode(true);
-      notify("Previewing Sales View (locked fields highlighted).", "warn");
+      notify("Sales View Preview: showing ONLY the shared section(s) / VM(s).", "warn");
     }
   };
 
+  // === TEMPORARY TEST AUTO-FILL HELPERS (Remove after testing) ===
+  const lastTestIdxRef = useRef(-1);
+
+  const buildUniqueRandomVm = (existingVms = [], savedRecords = [], preferredIdx = null) => {
+    const usedPubIps = new Set();
+    const usedPrivIps = new Set();
+    const usedHosts = new Set();
+    const usedCustIds = new Set();
+
+    existingVms.forEach((v) => {
+      if (v.publicIp) usedPubIps.add(String(v.publicIp).trim().toLowerCase());
+      if (v.privateIp) usedPrivIps.add(String(v.privateIp).trim().toLowerCase());
+      if (v.hostName) usedHosts.add(String(v.hostName).trim().toLowerCase());
+      if (v.customerId) usedCustIds.add(String(v.customerId).trim().toLowerCase());
+    });
+    savedRecords.forEach((rec) => {
+      (rec.vms || []).forEach((v) => {
+        if (v.publicIp) usedPubIps.add(String(v.publicIp).trim().toLowerCase());
+      });
+    });
+
+    let poolIdx =
+      typeof preferredIdx === "number" && preferredIdx >= 0 && preferredIdx < TEST_DATA.length
+        ? preferredIdx
+        : Math.floor(Math.random() * TEST_DATA.length);
+    if (preferredIdx === null && TEST_DATA.length > 1) {
+      const usedOs = new Set(existingVms.map((v) => String(v.os || "")));
+      for (let tries = 0; tries < 10; tries++) {
+        if (!usedOs.has(TEST_DATA[poolIdx].vms[0].os)) break;
+        poolIdx = Math.floor(Math.random() * TEST_DATA.length);
+      }
+    }
+    const tpl = JSON.parse(JSON.stringify(TEST_DATA[poolIdx].vms[0]));
+
+    // Guarantee unique Public IP
+    let pubIp = tpl.publicIp;
+    let guard = 0;
+    while (usedPubIps.has(pubIp.toLowerCase()) && guard < 200) {
+      const oct3 = 65 + Math.floor(Math.random() * 140);
+      const oct4 = 15 + Math.floor(Math.random() * 225);
+      pubIp = `103.255.${oct3}.${oct4}`;
+      guard++;
+    }
+
+    // Guarantee unique Private IP
+    let privIp = tpl.privateIp;
+    guard = 0;
+    while (usedPrivIps.has(privIp.toLowerCase()) && guard < 200) {
+      const oct3 = 20 + Math.floor(Math.random() * 180);
+      const oct4 = 15 + Math.floor(Math.random() * 225);
+      privIp = `10.10.${oct3}.${oct4}`;
+      guard++;
+    }
+
+    // Guarantee unique Hostname (format: WIN-DHSCS6789 / LNX-DHSCS8902 / DHS-VM1234 — no hyphen before suffix)
+    const prefix = tpl.hostPrefix || "WIN-DHSCS";
+    let suffix = String(Math.floor(1000 + Math.random() * 9000));
+    let hostName = prefix === "Custom" ? `${tpl.hostName}${suffix}` : `${prefix}${suffix}`;
+    guard = 0;
+    while (usedHosts.has(hostName.toLowerCase()) && guard < 200) {
+      suffix = String(Math.floor(1000 + Math.random() * 9000));
+      hostName = prefix === "Custom" ? `${tpl.hostName}${suffix}` : `${prefix}${suffix}`;
+      guard++;
+    }
+
+    // Guarantee unique Customer ID
+    let custId = tpl.customerId || `CUST-${1000 + Math.floor(Math.random() * 8999)}`;
+    guard = 0;
+    while (usedCustIds.has(custId.toLowerCase()) && guard < 200) {
+      custId = `CUST-${1000 + Math.floor(Math.random() * 8999)}`;
+      guard++;
+    }
+
+    // Ensure drive letters strictly A:–Z:
+    const usedLetters = new Set();
+    const cleanDrives = (tpl.drives || []).map((d) => {
+      let ltr = d.letter;
+      if (!DRIVE_LETTERS.includes(ltr) || usedLetters.has(ltr)) {
+        ltr = DRIVE_LETTERS.find((l) => !usedLetters.has(l)) || "C:";
+      }
+      usedLetters.add(ltr);
+      return { letter: ltr, size: d.size, unit: d.unit === "TB" ? "TB" : "GB" };
+    });
+
+    return {
+      ...createEmptyVm(),
+      ...tpl,
+      id: `vm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      hostPrefix: prefix,
+      hostSuffix: suffix,
+      hostName,
+      publicIp: pubIp,
+      privateIp: privIp,
+      customerId: custId,
+      drives: cleanDrives,
+      firewallPorts: DEFAULT_FIREWALL_PORTS, // Always fixed
+    };
+  };
+
   const handleAddVm = () => {
-    const newVm = createEmptyVm();
-    setShowDashboard(false);
-    setReport((prev) => ({ ...prev, vms: [...prev.vms, newVm] }));
-    setScrollToVmId(newVm.id);
-    notify("Added another VM page.");
+    closeAllModals();
+    const nextVm = testFillActive
+      ? buildUniqueRandomVm(report.vms, records)
+      : createEmptyVm();
+    setReport((prev) => ({ ...prev, vms: [...prev.vms, nextVm] }));
+    setScrollToVmId(nextVm.id);
+    notify(
+      testFillActive
+        ? "Added VM with new unique random data (same customer)!"
+        : "Added another VM page."
+    );
+  };
+
+  const handleFillSingleVmTest = (vmIndex) => {
+    if (!Array.isArray(TEST_DATA) || TEST_DATA.length === 0) return;
+    const others = report.vms.filter((_, i) => i !== vmIndex);
+    const freshVm = buildUniqueRandomVm(others, records);
+    setReport((prev) => ({
+      ...prev,
+      vms: prev.vms.map((item, i) => (i === vmIndex ? { ...freshVm, id: item.id } : item)),
+    }));
+    notify(`VM ${vmIndex + 1} filled with unique random data (same customer)!`);
   };
 
   const handleRemoveVm = (idx) => {
     if (report.vms.length <= 1) return;
-    setReport((prev) => ({
-      ...prev,
-      vms: prev.vms.filter((_, i) => i !== idx),
-    }));
+    setReport((prev) => {
+      const removedId = prev.vms[idx]?.id;
+      const nextVms = prev.vms.filter((_, i) => i !== idx);
+      const cur = normalizeShareSections(prev.shareSections);
+      const nextConfigIds = removedId
+        ? cur.vmConfigIds.filter((id) => id !== removedId)
+        : cur.vmConfigIds;
+      const nextCredsIds = removedId
+        ? cur.vmCredsIds.filter((id) => id !== removedId)
+        : cur.vmCredsIds;
+      return {
+        ...prev,
+        vms: nextVms,
+        shareSections: cur.hasGranular
+          ? {
+              customer: cur.customer,
+              security: cur.security,
+              acceptance: cur.acceptance,
+              vmConfigIds: nextConfigIds,
+              vmCredsIds: nextCredsIds,
+              vms: nextConfigIds.length > 0 || nextCredsIds.length > 0,
+            }
+          : prev.shareSections,
+      };
+    });
   };
 
-  const handleReset = async () => {
-    if (!window.confirm("Reset all fields to blank?")) return;
+  const executeReset = async () => {
     setReport(createInitialReport());
     setErrors({});
     setHasValidated(false);
-    await vmApi.clearDraft().catch(() => {});
+    setTestFillActive(false);
     setIsDirty(false);
     notify("Form reset to blank.", "warn");
   };
 
-  const handleDeleteAll = async () => {
-    if (!window.confirm("Delete ALL saved records from MongoDB?")) return;
+  const handleReset = () => {
+    closeAllModals();
+    setConfirmModal({
+      title: "Reset Delivery Sheet",
+      message: "Are you sure you want to clear all fields back to blank? Unsaved edits will be discarded.",
+      confirmLabel: "Yes, Reset Form",
+      danger: true,
+      onConfirm: executeReset,
+    });
+    setActiveModal("confirm");
+  };
+
+  const handleAutoFillTest = () => {
+    if (!Array.isArray(TEST_DATA) || TEST_DATA.length === 0) return;
+    let idx = Math.floor(Math.random() * TEST_DATA.length);
+    if (TEST_DATA.length > 1 && idx === lastTestIdxRef.current) {
+      idx = (idx + 1) % TEST_DATA.length;
+    }
+    lastTestIdxRef.current = idx;
+    const sample = JSON.parse(JSON.stringify(TEST_DATA[idx]));
+
+    // Fill every existing VM slot with distinct unique VM data under this SAME customer
+    const targetVmCount = Math.max(1, report.vms.length);
+    const builtVms = [];
+    for (let i = 0; i < targetVmCount; i++) {
+      builtVms.push(buildUniqueRandomVm(builtVms, records, i === 0 ? idx : null));
+    }
+
+    const base = createInitialReport();
+    setReport({
+      ...base,
+      customer: { ...base.customer, ...sample.customer },
+      vms: builtVms,
+      security: { ...base.security, ...sample.security },
+      acceptance: { ...base.acceptance, ...sample.acceptance },
+    });
+    setErrors({});
+    setHasValidated(false);
+    setTestFillActive(true);
+    closeAllModals();
+    notify(
+      `Auto-filled Test Data #${idx + 1}/${TEST_DATA.length} (${sample.customer.name}) — ${builtVms.length} unique VM${builtVms.length > 1 ? "s" : ""}`
+    );
+  };
+
+  const executeDeleteAll = async () => {
+    if (excelHandleRef.current) {
+      await ensureExcelWritePermission();
+    }
     try {
       await vmApi.deleteAllVms();
       setRecords([]);
-      setDraftBanner(null);
-      notify("All MongoDB records & drafts deleted.", "warn");
+      if (excelHandleRef.current) {
+        await writeExcelToLinkedFile([], { requestPerm: true });
+      }
+      notify("All MongoDB records deleted & Excel cleared.", "warn");
     } catch (err) {
       notify(err.message, "err");
     }
   };
 
-  const buildCsvText = (list) => {
-    const headers = [
-      "Record ID", "Status", "Delivery Date", "Customer Name", "Customer Contact",
-      "Customer Email", "Account Manager", "Account Manager Email", "Order / Ref No.",
-      "Ticket ID", "VM / Host Name", "Operating System", "Public IP", "Private IP",
-      "CPU / RAM / Storage", "DHS Representative",
-    ];
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = [headers.map(esc).join(",")];
-    (list || []).forEach((rec) => {
-      const c = rec.customer || {};
-      const am = c.accountManager === "Other" ? c.accountManagerOther : c.accountManager;
-      const amEmail = c.accountManagerEmail === "Other" ? c.accountManagerEmailOther : c.accountManagerEmail;
-      (rec.vms?.length ? rec.vms : [{}]).forEach((vm) => {
-        const os = vm.os === "Other" ? vm.osOther : vm.os;
-        const cpu = vm.cpu === "Other" ? vm.cpuOther : vm.cpu;
-        const ram = vm.ram === "Other" ? vm.ramOther : vm.ram;
-        const storage = calcTotalStorage(vm.drives);
-        rows.push([
-          rec.id || rec.recordId, rec.status || "DRAFT", c.deliveryDate || "",
-          `${c.title || ""} ${c.name || ""}`.trim(), c.contact || "", c.email || "",
-          am || "", amEmail || "", c.orderRef || "", c.ticketId || "",
-          vm.hostName || "", os || "", vm.publicIp || "", vm.privateIp || "",
-          [cpu, ram, storage].filter(Boolean).join(" / "),
-          rec.acceptance?.representativeName || "",
-        ].map(esc).join(","));
-      });
+  const handleDeleteAll = () => {
+    const cameFromAdmin = activeModal === "admin";
+    closeAllModals();
+    setConfirmModal({
+      title: "Delete All Saved Records",
+      message: "This will permanently delete all saved VM delivery records from MongoDB. Do you want to continue?",
+      confirmLabel: "Yes, Delete All",
+      danger: true,
+      returnTo: cameFromAdmin ? "admin" : null,
+      onConfirm: executeDeleteAll,
     });
-    return rows.join("\n");
+    setActiveModal("confirm");
   };
 
-  const writeCsvToLinkedFile = async (list) => {
-    if (!excelHandleRef.current) return false;
+  const handleRequestLogout = () => {
+    if (!onLogout) return;
+    closeAllModals();
+    setConfirmModal({
+      title: "Sign Out of DHS Portal",
+      message: "Are you sure you want to sign out? You will need to sign in again to access Admin features.",
+      confirmLabel: "Yes, Logout",
+      danger: true,
+      onConfirm: () => onLogout(),
+    });
+    setActiveModal("confirm");
+  };
+
+  const mergeRecordIntoList = (list, rec) => {
+    const base = Array.isArray(list) ? list.slice() : [];
+    if (!rec) return base;
+    const id = rec.id || rec.recordId;
+    const idx = id ? base.findIndex((r) => (r.id || r.recordId) === id) : -1;
+    if (idx >= 0) base[idx] = rec;
+    else base.push(rec);
+    return base;
+  };
+
+  // Call inside a user click/change gesture BEFORE async API calls so Chrome/Edge keeps permission prompt alive
+  const ensureExcelWritePermission = async () => {
+    const handle = excelHandleRef.current;
+    if (!handle) return false;
     try {
-      const writable = await excelHandleRef.current.createWritable();
-      await writable.write(buildCsvText(list));
-      await writable.close();
-      notify(`Updated local Excel: ${excelFileName}`);
+      if (typeof handle.queryPermission === "function") {
+        let perm = await handle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted" && typeof handle.requestPermission === "function") {
+          perm = await handle.requestPermission({ mode: "readwrite" });
+        }
+        return perm === "granted";
+      }
       return true;
     } catch {
       return false;
     }
   };
 
-  const handleLinkExistingExcel = async () => {
+  const writeExcelToLinkedFile = async (list, { requestPerm = false } = {}) => {
+    const handle = excelHandleRef.current;
+    if (!handle) return { ok: false, reason: "no-handle" };
+    try {
+      let perm = "granted";
+      if (typeof handle.queryPermission === "function") {
+        perm = await handle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted" && requestPerm && typeof handle.requestPermission === "function") {
+          perm = await handle.requestPermission({ mode: "readwrite" });
+        }
+      }
+      if (perm !== "granted") {
+        return { ok: false, reason: "permission" };
+      }
+
+      const { blob, count } = await buildMasterExcelBlob(list);
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { ok: true, count, name: handle.name || excelFileName };
+    } catch (err) {
+      return { ok: false, reason: "locked", error: err?.message || "File write failed" };
+    }
+  };
+
+  // Return ONLY real MongoDB-saved records (with valid DHS-YYYY-XXXXXX IDs — NEVER unsaved LOCAL- IDs)
+  const getSavedDbRecordsForExcel = async () => {
+    try {
+      const fresh = await refreshRecords();
+      if (Array.isArray(fresh)) {
+        return fresh.filter((r) => {
+          const id = String(r?.id || r?.recordId || "").trim();
+          return id && !id.startsWith("LOCAL-");
+        });
+      }
+    } catch {
+      // fall back to cached MongoDB records already loaded in state
+    }
+    return (records || []).filter((r) => {
+      const id = String(r?.id || r?.recordId || "").trim();
+      return id && !id.startsWith("LOCAL-");
+    });
+  };
+
+  // Link an existing local Excel (.xlsx) — strictly verifies that the workbook is completely BLANK before linking
+  const handleLinkExistingExcel = async ({ resumePending = false } = {}) => {
     if (!window.showOpenFilePicker) {
-      notify("Browser does not support direct local file linking. Use Chrome/Edge.", "warn");
-      return;
+      notify("Direct local Excel linking requires Chrome or Edge on PC.", "warn");
+      return false;
     }
     try {
       const [handle] = await window.showOpenFilePicker({
-        types: [{ description: "Excel CSV", accept: { "text/csv": [".csv"] } }],
+        types: EXCEL_PICKER_TYPES,
         multiple: false,
       });
+
+      const selectedFile = await handle.getFile();
+      const blank = await isExcelFileBlank(selectedFile);
+
+      if (!blank) {
+        setNonBlankFileName(handle.name || "selected workbook");
+        setActiveModal("excel-nonblank");
+        return false;
+      }
+
+      let granted = true;
+      if (typeof handle.requestPermission === "function") {
+        granted = (await handle.requestPermission({ mode: "readwrite" })) === "granted";
+      }
+      if (!granted) {
+        notify(`Write permission was denied for ${handle.name}.`, "warn");
+        return false;
+      }
+
       excelHandleRef.current = handle;
       setExcelFileName(handle.name);
-      notify(`Linked local Excel: ${handle.name}`);
+      await saveExcelHandleToDb(handle);
+
+      if (resumePending && pendingDownload) {
+        const nextJob = pendingDownload;
+        setPendingDownload(null);
+        if (nextJob.source === "admin") {
+          setActiveModal("admin");
+        } else {
+          closeAllModals();
+        }
+        notify(`Linked blank Excel workbook: ${handle.name}. Saving to MongoDB & starting download...`);
+        await resumePendingDownloadJob(nextJob, { skipExcel: false });
+        return true;
+      }
+
+      const savedDbList = await getSavedDbRecordsForExcel();
+      const syncRes = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
+      if (syncRes.ok) {
+        notify(`Linked & synced with MongoDB: ${handle.name} (${syncRes.count} VM rows)`);
+      } else if (syncRes.reason === "locked") {
+        notify(`Linked ${handle.name}. Close it in Excel first, then click Sync Now.`, "warn");
+      } else {
+        notify(`Linked blank local Excel: ${handle.name}`);
+      }
+      return true;
     } catch {
-      // user cancelled
+      // user cancelled picker
+      return false;
     }
   };
 
-  const handleCreateMasterExcel = async () => {
+  const handleSyncLinkedExcelNow = async () => {
+    if (!excelHandleRef.current) {
+      notify("Link an existing blank Excel (.xlsx) workbook first.", "warn");
+      return;
+    }
+    const savedDbList = await getSavedDbRecordsForExcel();
+    const res = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
+    if (res.ok) {
+      notify(`Synced SAME Excel with MongoDB: ${res.name} (${res.count} VM rows)`);
+    } else if (res.reason === "locked") {
+      notify(`Close ${excelFileName || "Excel file"} in Microsoft Excel first, then click Sync Now.`, "warn");
+    } else {
+      notify("Write permission denied. Click Link Existing Excel (.xlsx) again.", "warn");
+    }
+  };
+
+  const handleCreateMasterExcel = async ({ resumePending = false } = {}) => {
     if (window.showSaveFilePicker) {
       try {
         const handle = await window.showSaveFilePicker({
-          suggestedName: `DHS-Master-VM-Log-${new Date().toISOString().slice(0, 10)}.csv`,
-          types: [{ description: "Excel CSV", accept: { "text/csv": [".csv"] } }],
+          suggestedName: `DHS-Master-VM-Log-${new Date().toISOString().slice(0, 10)}.xlsx`,
+          types: EXCEL_PICKER_TYPES,
         });
+        if (typeof handle.requestPermission === "function") {
+          await handle.requestPermission({ mode: "readwrite" });
+        }
         excelHandleRef.current = handle;
         setExcelFileName(handle.name);
+        await saveExcelHandleToDb(handle);
+
+        if (resumePending && pendingDownload) {
+          const nextJob = pendingDownload;
+          setPendingDownload(null);
+          if (nextJob.source === "admin") {
+            setActiveModal("admin");
+          } else {
+            closeAllModals();
+          }
+          notify(`Created master Excel: ${handle.name}. Saving to MongoDB & starting download...`);
+          await resumePendingDownloadJob(nextJob, { skipExcel: false });
+          return true;
+        }
+
+        const savedDbList = await getSavedDbRecordsForExcel();
+        const { blob, count } = await buildMasterExcelBlob(savedDbList);
         const writable = await handle.createWritable();
-        await writable.write(buildCsvText(records));
+        await writable.write(blob);
         await writable.close();
-        notify(`Created & linked master Excel: ${handle.name}`);
-        return;
+        notify(`Created & linked master Excel: ${handle.name} (${count} MongoDB VM rows)`);
+        return true;
       } catch {
-        // user cancelled
-        return;
+        return false;
       }
     }
-    exportRecordsToCsv(records);
-    notify("Downloaded Master Excel (.csv)!");
+    const savedDbList = await getSavedDbRecordsForExcel();
+    await exportRecordsToExcel(savedDbList);
+    notify("Downloaded Master Excel (.xlsx)!");
+    if (resumePending && pendingDownload) {
+      const nextJob = pendingDownload;
+      setPendingDownload(null);
+      if (nextJob.source === "admin") {
+        setActiveModal("admin");
+      } else {
+        closeAllModals();
+      }
+      await resumePendingDownloadJob(nextJob, { skipExcel: true });
+    }
+    return true;
   };
 
-  const postExportActions = async (wasPdf) => {
-    if (wasPdf) {
-      try {
-        const saved = await vmApi.saveVm(report, "DELIVERED");
-        const updatedList = await refreshRecords();
-        setReport(saved);
-        await vmApi.clearDraft().catch(() => {});
-        setIsDirty(false);
-        if (options.autoExcelOnPdf) {
-          const wroteLocal = await writeCsvToLinkedFile(updatedList);
-          if (!wroteLocal) exportRecordsToCsv(updatedList);
+  const handleUnlinkExcel = async () => {
+    excelHandleRef.current = null;
+    setExcelFileName("");
+    await clearExcelHandleFromDb();
+    notify("Unlinked local Excel file.", "warn");
+  };
+
+  const postExportActions = async (
+    downloadSummaryMsg = "",
+    downloadMeta = {},
+    { skipExcel = false, reportSnapshot = null } = {}
+  ) => {
+    const nowIso = new Date().toISOString();
+    const baseSnapshot = reportSnapshot || report;
+    const stampedSnapshot = {
+      ...baseSnapshot,
+      vms: (baseSnapshot.vms || []).map((v) => ({
+        ...v,
+        status: "DELIVERED",
+        deliveredAt: nowIso,
+      })),
+    };
+    const payloadToSave = buildMongoPayload(stampedSnapshot, {
+      status: "DELIVERED",
+      deliveredAt: nowIso,
+      lastDownloadedFormat: downloadMeta.format || "pdf",
+      lastDownloadedFiles: downloadMeta.files || [],
+    });
+
+    console.log("DHS DOWNLOAD → MONGODB SAVE PAYLOAD:", payloadToSave);
+
+    let dbSavedRecord = null;
+    let updatedList = [];
+
+    try {
+      const saved = await vmApi.saveVm(payloadToSave, "DELIVERED");
+      if (!saved?.id) {
+        throw new Error("Backend did not return a MongoDB Record ID.");
+      }
+      dbSavedRecord = saved;
+      setDbStatus("online");
+      const localSig = (reportSnapshot || report)?.acceptance?.signatureDataUrl || "";
+      setReport({
+        ...saved,
+        acceptance: { ...(saved.acceptance || {}), signatureDataUrl: localSig },
+      });
+      const fresh = await refreshRecords();
+      updatedList = Array.isArray(fresh) && fresh.length ? fresh : mergeRecordIntoList(records, saved);
+      setIsDirty(false);
+      console.log("DHS SAVED IN MONGODB:", saved);
+    } catch (err) {
+      if (err?.isNetworkError !== false) {
+        setDbStatus("offline");
+      }
+      const dbSaveError = err?.message || "MongoDB connection failed";
+      console.error("MongoDB auto-save on download failed:", err);
+      setDbErrorModal({
+        title: "MongoDB Save Failed",
+        message: dbSaveError,
+        hint:
+          err?.isNetworkError !== false
+            ? "Make sure your backend terminal (`npm run dev` inside backend/) is running on http://localhost:5000 and MongoDB (`DHS_Project`) is connected. Your form data was NOT reset so you can click Retry Save once DB is online."
+            : "Backend is reachable, but MongoDB save returned the error shown above. Check your backend terminal log for details — your form data has been kept intact.",
+      });
+      setActiveModal("db-error");
+      return;
+    }
+
+    // Only write to Excel AFTER MongoDB confirms the real DHS-YYYY-XXXXXX Record ID
+    let excelStatusNote = "";
+    if (options.autoExcelOnPdf && !skipExcel) {
+      if (excelHandleRef.current) {
+        const res = await writeExcelToLinkedFile(updatedList, { requestPerm: false });
+        if (res.ok) {
+          excelStatusNote = `Updated SAME Excel: ${res.name} (${res.count} VM rows)`;
+        } else if (res.reason === "permission") {
+          excelStatusNote = `Excel permission needed: open Features → click Sync Now to update ${excelFileName || "linked file"}.`;
+        } else if (res.reason === "locked") {
+          excelStatusNote = `Close ${excelFileName || "Excel file"} in Excel first, then click Features → Sync Now.`;
         }
-      } catch {
-        // non-blocking
+      } else {
+        await exportRecordsToExcel(updatedList);
+        excelStatusNote = "Downloaded Master Excel (.xlsx)";
       }
     }
+
+    const dbNote = `Saved ${dbSavedRecord.id} to MongoDB & Admin Panel updated`;
+    const combinedMsg = [downloadSummaryMsg, dbNote, excelStatusNote].filter(Boolean).join(" | ");
+    const toastType =
+      excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? "warn" : "ok";
+    if (combinedMsg) {
+      notify(combinedMsg, toastType);
+    }
+
     if (options.autoResetAfterDownload) {
       setReport(createInitialReport());
       setErrors({});
-    setHasValidated(false);
-      await vmApi.clearDraft().catch(() => {});
+      setHasValidated(false);
+      setTestFillActive(false);
       setIsDirty(false);
     }
   };
 
-  const runPdfExport = async (withPassword) => {
-    if (!runStrictValidation()) return;
+  const executeDownloadExport = async (format, passwordProtected, { skipExcel = false } = {}) => {
+    const firstMobileClean = getFirstMobilePassword(report);
 
-    let password = "";
-    if (withPassword) {
-      const entered = window.prompt("Enter PDF password (default: DHS@1234):", "DHS@1234");
-      if (entered === null) return;
-      password = entered.trim() || "DHS@1234";
+    if (options.autoExcelOnPdf && !skipExcel && excelHandleRef.current) {
+      try {
+        const perm = await excelHandleRef.current.queryPermission?.({ mode: "readwrite" });
+        if (perm !== "granted") {
+          await excelHandleRef.current.requestPermission?.({ mode: "readwrite" });
+        }
+      } catch {
+        // handled cleanly in postExportActions
+      }
     }
 
     setExporting(true);
     try {
-      const name = (report.customer.name || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
-      await exportPagesToPdf({ filename: `DHS-Delivery-${name}.pdf`, password });
-      await postExportActions(true);
-      notify(withPassword ? "Password-protected PDF downloaded!" : "PDF downloaded!");
+      const splitPerVm = report.vms.length > 1 && multiVmDownloadMode === "separate";
+      const normalized = normalizeReport(report);
+      const result = await exportReport({
+        report: normalized,
+        format,
+        passwordProtected,
+        splitPerVm,
+      });
+
+      const fileSummary =
+        result.files.length > 1
+          ? `${result.files.length} separate files (${result.files.join(", ")})`
+          : result.files[0];
+
+      setLastDownloadInfo({
+        files: result.files,
+        format,
+        passwordProtected,
+        userPassword: result.userPassword || firstMobileClean,
+      });
+
+      const msg = passwordProtected
+        ? format === "pdf"
+          ? `Downloaded ${fileSummary}. Open password: ${result.userPassword}`
+          : `Downloaded ${fileSummary}. ZIP password: ${result.userPassword}`
+        : `Downloaded ${fileSummary} (no password)`;
+
+      await postExportActions(msg, { format, files: result.files }, { skipExcel, reportSnapshot: normalized });
     } catch (err) {
-      notify(`PDF export failed: ${err.message}`, "err");
+      notify(`Export failed: ${err.message}`, "err");
     } finally {
+      setAdminExportReport(null);
       setExporting(false);
     }
   };
 
-  const runZipExport = async () => {
+  const runDownloadExport = async (format, passwordProtected) => {
+    closeAllModals();
     if (!runStrictValidation()) return;
+
+    const rawFirstMobile = String(report.customer?.contact || "").trim();
+    if (passwordProtected && !rawFirstMobile) {
+      notify("Enter the Customer's first contact number — it is used as the open password.", "err");
+      scrollToFirstError({ "customer.contact": "This field is required" });
+      return;
+    }
+
+    // First-time / Unlinked Excel Prompt Modal: if auto-update Excel is ON and no sheet is linked yet, prompt user cleanly
+    if (options.autoExcelOnPdf && !excelHandleRef.current) {
+      setPendingDownload({ source: "sheet", format, passwordProtected });
+      setActiveModal("excel-setup");
+      return;
+    }
+
+    await executeDownloadExport(format, passwordProtected, { skipExcel: false });
+  };
+
+  // Unified helper to resume either Sheet or Admin Panel download after Excel Setup modal
+  const resumePendingDownloadJob = async (nextJob, { skipExcel = false } = {}) => {
+    if (!nextJob) return;
+    if (nextJob.source === "admin") {
+      await executeAdminRecordExport(nextJob.rec, {
+        format: nextJob.format,
+        passwordProtected: nextJob.passwordProtected,
+        splitPerVm: nextJob.splitPerVm,
+        sourceRecord: nextJob.sourceRecord,
+        vmIdx: nextJob.vmIdx,
+        skipExcel,
+      });
+    } else {
+      await executeDownloadExport(nextJob.format, nextJob.passwordProtected, { skipExcel });
+    }
+  };
+
+  // Execute Admin Panel download with FULL parity: exports exact Sheet UI -> updates status to DELIVERED in MongoDB -> updates Admin Panel -> syncs linked Excel (.xlsx)
+  const executeAdminRecordExport = async (
+    rec,
+    {
+      format = "pdf",
+      passwordProtected = true,
+      splitPerVm = false,
+      sourceRecord = null,
+      vmIdx = null,
+      skipExcel = false,
+    } = {}
+  ) => {
+    const normalizedExportRec = normalizeReport(rec);
+    const fullSourceRec = normalizeReport(sourceRecord || rec);
+    const firstMobileClean = getFirstMobilePassword(normalizedExportRec);
+
+    // Request linked Excel write permission immediately inside click gesture
+    if (options.autoExcelOnPdf && !skipExcel && excelHandleRef.current) {
+      try {
+        const perm = await excelHandleRef.current.queryPermission?.({ mode: "readwrite" });
+        if (perm !== "granted") {
+          await excelHandleRef.current.requestPermission?.({ mode: "readwrite" });
+        }
+      } catch {
+        // handled gracefully below
+      }
+    }
+
     setExporting(true);
+    setAdminExportReport(normalizedExportRec);
     try {
-      const name = (report.customer.name || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
-      await exportPagesToZip(`DHS-Delivery-${name}.zip`);
-      await postExportActions(false);
-      notify("PNG ZIP downloaded!");
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await new Promise((r) => setTimeout(r, 120));
+      const stageEl = adminExportStageRef.current;
+      if (!stageEl) throw new Error("Export stage could not mount.");
+
+      const result = await exportReport({
+        report: normalizedExportRec,
+        format,
+        passwordProtected,
+        splitPerVm,
+        container: stageEl,
+      });
+
+      const fileSummary =
+        result.files.length > 1
+          ? `${result.files.length} separate files (${result.files.join(", ")})`
+          : result.files[0];
+
+      setLastDownloadInfo({
+        files: result.files,
+        format,
+        passwordProtected,
+        userPassword: result.userPassword || firstMobileClean,
+      });
+
+      const downloadSummaryMsg = passwordProtected
+        ? format === "pdf"
+          ? `Downloaded ${fileSummary}. Open password: ${result.userPassword}`
+          : `Downloaded ${fileSummary}. ZIP password: ${result.userPassword}`
+        : `Downloaded ${fileSummary} (no password)`;
+
+      // Update status to DELIVERED in MongoDB (per-VM if single VM downloaded from multi-VM sheet, else whole record)
+      const nowIso = new Date().toISOString();
+      const updatedVms = (fullSourceRec.vms || []).map((v, i) => {
+        if (typeof vmIdx === "number" && fullSourceRec.vms.length > 1) {
+          return i === vmIdx
+            ? { ...v, status: "DELIVERED", deliveredAt: nowIso }
+            : { ...v, status: v.status || fullSourceRec.status || "SAVED" };
+        }
+        return { ...v, status: "DELIVERED", deliveredAt: nowIso };
+      });
+
+      const allVmsDelivered = updatedVms.every((v) => v.status === "DELIVERED");
+      const nextRecordStatus = allVmsDelivered
+        ? "DELIVERED"
+        : fullSourceRec.status || "SAVED";
+
+      const payloadToSave = buildMongoPayload(
+        { ...fullSourceRec, vms: updatedVms },
+        {
+          status: nextRecordStatus,
+          deliveredAt: nowIso,
+          lastDownloadedFormat: format,
+          lastDownloadedFiles: result.files || [],
+        }
+      );
+
+      let updatedList = [];
+      let dbSavedRecord = null;
+      try {
+        const saved = await vmApi.saveVm(payloadToSave, nextRecordStatus, {
+          superUser: isSuperUser,
+        });
+        dbSavedRecord = saved;
+        setDbStatus("online");
+        if (report.id && report.id === saved.id) {
+          setReport(normalizeReport(saved));
+        }
+        const fresh = await refreshRecords();
+        updatedList = Array.isArray(fresh) && fresh.length ? fresh : mergeRecordIntoList(records, saved);
+      } catch (dbErr) {
+        if (dbErr?.isNetworkError !== false) {
+          setDbStatus("offline");
+        }
+        console.error("MongoDB status update after Admin download failed:", dbErr);
+        notify(`${downloadSummaryMsg} | Status update failed: ${dbErr.message}`, "warn");
+        return;
+      }
+
+      // Auto-update linked Excel (.xlsx) workbook with new DELIVERED status
+      let excelStatusNote = "";
+      if (options.autoExcelOnPdf && !skipExcel) {
+        if (excelHandleRef.current) {
+          const res = await writeExcelToLinkedFile(updatedList, { requestPerm: false });
+          if (res.ok) {
+            excelStatusNote = `Updated SAME Excel: ${res.name} (${res.count} VM rows)`;
+          } else if (res.reason === "permission") {
+            excelStatusNote = `Excel permission needed: open Features → click Sync Now to update ${excelFileName || "linked file"}.`;
+          } else if (res.reason === "locked") {
+            excelStatusNote = `Close ${excelFileName || "Excel file"} in Excel first, then click Features → Sync Now.`;
+          }
+        } else {
+          await exportRecordsToExcel(updatedList);
+          excelStatusNote = "Downloaded Master Excel (.xlsx)";
+        }
+      }
+
+      const dbNote = `Marked ${dbSavedRecord.id} as DELIVERED in MongoDB`;
+      const combinedMsg = [downloadSummaryMsg, dbNote, excelStatusNote].filter(Boolean).join(" | ");
+      const toastType =
+        excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? "warn" : "ok";
+      notify(combinedMsg, toastType);
     } catch (err) {
-      notify(`ZIP export failed: ${err.message}`, "err");
+      notify(`Admin export failed: ${err.message}`, "err");
     } finally {
+      setAdminExportReport(null);
       setExporting(false);
     }
   };
 
-  const runPngExport = async () => {
-    if (!runStrictValidation()) return;
-    setExporting(true);
-    try {
-      await exportPagesToPng("DHS-Delivery-Page");
-      await postExportActions(false);
-      notify("PNG pages downloaded!");
-    } catch (err) {
-      notify(`PNG export failed: ${err.message}`, "err");
-    } finally {
-      setExporting(false);
+  // Entry point when user clicks Download inside Admin Panel
+  const handleExportAdminRecord = async (
+    rec,
+    { format = "pdf", passwordProtected = true, splitPerVm = false, sourceRecord = null, vmIdx = null } = {}
+  ) => {
+    if (options.autoExcelOnPdf && !excelHandleRef.current) {
+      setPendingDownload({
+        source: "admin",
+        rec,
+        format,
+        passwordProtected,
+        splitPerVm,
+        sourceRecord: sourceRecord || rec,
+        vmIdx,
+      });
+      setActiveModal("excel-setup");
+      return;
     }
+    await executeAdminRecordExport(rec, {
+      format,
+      passwordProtected,
+      splitPerVm,
+      sourceRecord: sourceRecord || rec,
+      vmIdx,
+      skipExcel: false,
+    });
   };
 
   // === Share Modal Computed Values (MongoDB Only) ===
-  const editableShareSections = report.shareSections || {
-    customer: false,
-    vms: false,
-    security: false,
-    acceptance: false,
-  };
+  const editableShareSections = (() => {
+    const s = normalizeShareSections(report.shareSections);
+    const vmIds = (report.vms || []).map((v) => v.id);
+    const vmConfigIds = s.hasGranular ? s.vmConfigIds.filter((id) => vmIds.includes(id)) : s.vms ? vmIds : [];
+    const vmCredsIds = s.hasGranular ? s.vmCredsIds.filter((id) => vmIds.includes(id)) : s.vms ? vmIds : [];
+    return {
+      customer: s.customer,
+      security: s.security,
+      acceptance: s.acceptance,
+      vmConfigIds,
+      vmCredsIds,
+      vms: vmConfigIds.length > 0 || vmCredsIds.length > 0,
+    };
+  })();
   const shareExpiresAt =
     shareExpiryHours > 0 ? Date.now() + shareExpiryHours * 3600 * 1000 : 0;
   const shareUrl = showShare
@@ -795,21 +1804,36 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     : "";
 
   const markPendingSales = async (token, expiresAtVal) => {
+    if (options.autoExcelOnPdf && excelHandleRef.current) {
+      await ensureExcelWritePermission();
+    }
     try {
-      const saved = await vmApi.saveVm(
+      const nextStatus = report.status === "DELIVERED" && !isSuperUser ? "DELIVERED" : "PENDING_SALES";
+      const stampedVms = (report.vms || []).map((v) => ({
+        ...v,
+        status: v.status === "DELIVERED" && !isSuperUser ? "DELIVERED" : nextStatus,
+      }));
+      const sharePayload = buildMongoPayload(
+        { ...report, vms: stampedVms },
         {
-          ...report,
           shareToken: token,
           shareRevoked: false,
           shareExpiresAt: expiresAtVal || 0,
           sharePasswordHash: sharePassword.trim() ? simpleHash(sharePassword.trim()) : "",
           shareLockPrefilled,
           shareSections: editableShareSections,
-        },
-        "PENDING_SALES"
+        }
       );
-      setReport(saved);
-      await refreshRecords();
+      const saved = await vmApi.saveVm(sharePayload, nextStatus, { superUser: isSuperUser });
+      const localSig = report.acceptance?.signatureDataUrl || "";
+      setReport({
+        ...saved,
+        acceptance: { ...(saved.acceptance || {}), signatureDataUrl: localSig },
+      });
+      const fresh = await refreshRecords();
+      if (options.autoExcelOnPdf && excelHandleRef.current) {
+        await writeExcelToLinkedFile(Array.isArray(fresh) ? fresh : [saved], { requestPerm: false });
+      }
     } catch (err) {
       notify(`MongoDB share save failed: ${err.message}`, "err");
     }
@@ -846,10 +1870,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   // === Helper: Section Wrapper Classes ===
-  const sectionWrapCls = (secKey) => {
+  const sectionWrapCls = (secKey, vmId = null) => {
     const base = "rounded-xl border border-dhs-border bg-white";
     if (!isSalesMode) return base;
-    return isSectionLocked(secKey)
+    return isSectionLocked(secKey, vmId)
       ? `${base} opacity-75 pointer-events-none select-none`
       : `${base} ring-2 ring-dashed ring-green-600 ring-offset-2`;
   };
@@ -857,11 +1881,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   // === Render Helper: Section Bar Controls ===
   const renderSectionControls = ({
     secKey,
+    vmId = null,
     showShareToggle = true,
     onResetSec,
     extraBtn = null,
   }) => {
-    const locked = isSectionLocked(secKey);
+    const locked = isSectionLocked(secKey, vmId);
     if (isSalesMode) {
       return (
         <span
@@ -873,6 +1898,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
         </span>
       );
     }
+    const checked = isSectionShared(report.shareSections, secKey, vmId);
     return (
       <div className="nocap ml-auto flex shrink-0 items-center gap-1.5">
         {extraBtn}
@@ -895,7 +1921,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
         {showShareToggle && (
           <label
             className={`inline-flex h-6 cursor-pointer items-center gap-1.5 rounded border px-2 text-[11px] font-bold text-white ${
-              report.shareSections?.[secKey]
+              checked
                 ? "border-green-500 bg-green-600"
                 : "border-white/25 bg-white/10"
             }`}
@@ -903,8 +1929,8 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
             <input
               type="checkbox"
               className="m-0 accent-dhs-red"
-              checked={Boolean(report.shareSections?.[secKey])}
-              onChange={() => toggleShareSection(secKey)}
+              checked={checked}
+              onChange={() => toggleShareSection(secKey, vmId)}
             />
             <span>Share</span>
           </label>
@@ -914,10 +1940,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   // === Render Helper: A4 Page Frame ===
-  const renderPage = ({ key, vmId = null, isFirstPage = false, pageNumber, content }) => (
+  const renderPage = ({ key, vmId = null, vmIp = "", pageRole = "trailing", isFirstPage = false, pageNumber, pageTotal = totalPages, content }) => (
     <div
       key={key}
       data-vm-id={vmId || undefined}
+      data-vm-ip={vmIp || undefined}
+      data-page-role={pageRole}
       className="page relative mx-auto mb-6 flex min-h-0 w-[calc(100%-16px)] max-w-[800px] scroll-mt-20 flex-col bg-white shadow-md lg:min-h-[1131px] lg:w-[800px]"
     >
       {isFirstPage ? (
@@ -1009,7 +2037,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-white px-4 py-3 text-[11px] text-[#6b6b6b] md:px-[30px]">
         <span>DHS CLOUD SERVICES &nbsp;|&nbsp; CUSTOMER DELIVERY SHEET &nbsp;|&nbsp; CONFIDENTIAL</span>
         <span className="font-semibold">
-          Page {pageNumber} of {totalPages}
+          Page <span className="pn">{pageNumber}</span> of <span className="pt">{pageTotal}</span>
         </span>
       </div>
 
@@ -1029,586 +2057,31 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     !acceptance.signatureDataUrl &&
     !acceptance.date;
 
-  return (
-    <div className="min-h-screen pb-8">
-      {/* === Password Gate Modal === */}
-      {gateHash && pendingShare && (
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/95 p-4">
-          <form
-            className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-2xl"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (simpleHash(gatePw.trim()) === gateHash) {
-                applyShareObject(pendingShare);
-                setGateHash("");
-                setPendingShare(null);
-                setGatePw("");
-                setGateErr("");
-              } else {
-                setGateErr("Incorrect password. Please try again.");
-              }
-            }}
-          >
-            <div className="border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
-              <h3 className="m-0 text-base font-extrabold">Protected DHS Delivery Link</h3>
-            </div>
-            <div className="p-5 text-sm">
-              <p className="mt-0 mb-3 text-[#4a4a4a]">
-                This delivery sheet is password protected. Enter the password shared by Admin to
-                open.
-              </p>
-              <input
-                type="password"
-                className="w-full rounded-lg border border-[#d9d2d0] px-3 py-2 text-sm outline-none focus:border-dhs-red"
-                placeholder="Enter password"
-                value={gatePw}
-                onChange={(e) => setGatePw(e.target.value)}
-                autoFocus
-              />
-              {gateErr && (
-                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-                  {gateErr}
-                </div>
-              )}
-            </div>
-            <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-5 py-3">
-              <button
-                type="submit"
-                className="rounded-lg bg-dhs-red px-4 py-2 text-xs font-bold text-white hover:bg-dhs-redHover"
-              >
-                Unlock Sheet
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+  const renderSheetPages = (activeRep, isOffscreen = false) => {
+    const customer = activeRep.customer || {};
+    const extraContacts = customer.extraContacts || [];
+    const security = activeRep.security || {};
+    const backupSchedule = security.backupSchedule || {
+      retentionDays: 7,
+      copiesPerDay: 3,
+      startHour: 0,
+      intervalHours: 6,
+    };
+    const acceptance = activeRep.acceptance || {};
+    const salesFilterActive = isSalesMode && !isOffscreen;
+    const activeEditable = salesConfig?.editableSections || {};
+    const isRepEmpty =
+      !String(acceptance.representativeName || "").trim() &&
+      !acceptance.signatureDataUrl &&
+      !acceptance.date;
 
-      {/* === Full-Screen Width Sticky Header === */}
-      <header
-        ref={headerRef}
-        id="dhsUnifiedHeader"
-        className={`nocap sticky top-0 z-[200] mb-4 w-full border-b px-4 py-2.5 text-white shadow-lg backdrop-blur md:px-6 ${
-          isSalesMode
-            ? "border-[#263a2e] bg-[#14161c]/95"
-            : "border-[#2b2d38] bg-[#14161c]/95"
-        }`}
-      >
-        <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-3">
-          {/* Left: DHS Portal + DB ON/OFF Badge + Record ID */}
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                isSalesMode ? "bg-green-500" : "bg-dhs-red"
-              }`}
-            />
-            <span className="truncate text-sm font-extrabold tracking-wider text-white">
-              {isSalesMode ? "DHS SALES VIEW" : "DHS PORTAL"}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide ${
-                dbStatus === "online"
-                  ? "border border-green-500/40 bg-green-950/90 text-green-300"
-                  : dbStatus === "offline"
-                  ? "border border-red-500/40 bg-red-950/90 text-red-300"
-                  : "border border-gray-600 bg-gray-800 text-gray-200"
-              }`}
-              title={`MongoDB status: ${dbStatus}`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  dbStatus === "online"
-                    ? "bg-green-400"
-                    : dbStatus === "offline"
-                    ? "bg-red-400"
-                    : "bg-amber-300"
-                }`}
-              />
-              {dbStatus === "online" ? "DB ON" : dbStatus === "offline" ? "DB OFF" : "DB..."}
-            </span>
-            {report.id && (
-              <span className="hidden rounded-md bg-[#232632] px-2 py-0.5 text-[11px] font-bold text-gray-200 lg:inline-block">
-                {report.id}
-              </span>
-            )}
-            {isDirty && (
-              <span
-                className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
-                title="Unsaved changes"
-              />
-            )}
-          </div>
+    const visiblePages = [];
 
-          {/* Center: Main Action Bar */}
-          {!isSalesMode ? (
-            <nav className="hidden items-center gap-1.5 md:flex">
-              <button
-                type="button"
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  !showDashboard
-                    ? "bg-white/15 text-white"
-                    : "text-gray-300 hover:bg-white/10 hover:text-white"
-                }`}
-                onClick={() => setShowDashboard(false)}
-              >
-                Sheet
-              </button>
-              <button
-                type="button"
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  showDashboard
-                    ? "bg-white/15 text-white"
-                    : "text-gray-300 hover:bg-white/10 hover:text-white"
-                }`}
-                onClick={() => setShowDashboard(true)}
-              >
-                Admin ({records.length})
-              </button>
-
-              <span className="mx-1 h-5 w-px bg-[#2e3140]" />
-
-              <button
-                type="button"
-                className="rounded-lg border border-dhs-red/40 bg-dhs-red/15 px-3 py-1.5 text-xs font-bold text-[#ff8b70] transition hover:bg-dhs-red hover:text-white"
-                onClick={() => {
-                  setShowDashboard(false);
-                  handleAddVm();
-                }}
-              >
-                + Add VM
-              </button>
-              <button
-                type="button"
-                className="rounded-lg bg-green-600/90 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-green-600"
-                onClick={handleSave}
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:bg-white/10 hover:text-white"
-                onClick={() => {
-                  setShareTokenSeed(report.shareToken || Math.random().toString(36).slice(2, 8));
-                  setShowShare(true);
-                }}
-              >
-                Share
-              </button>
-              <button
-                type="button"
-                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:bg-white/10 hover:text-white"
-                onClick={() => {
-                  setShowDashboard(false);
-                  handleToggleSalesPreview();
-                }}
-              >
-                Preview
-              </button>
-              <button
-                type="button"
-                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white"
-                onClick={handleReset}
-              >
-                Reset
-              </button>
-            </nav>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="rounded-lg bg-green-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-green-700"
-                onClick={handleSave}
-              >
-                Submit to MongoDB
-              </button>
-              {isPreviewMode && (
-                <button
-                  type="button"
-                  className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/10"
-                  onClick={handleToggleSalesPreview}
-                >
-                  Exit Preview
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Right: Status + Download Dropdown + Logout + Mobile Toggle */}
-          <div className="flex shrink-0 items-center gap-2">
-            {report.status && (
-              <span
-                className={`hidden rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase sm:inline-flex ${statusChipCls(
-                  report.status
-                )}`}
-              >
-                {report.status.replace("_", " ")}
-              </span>
-            )}
-
-            {!isSalesMode && (
-              <button
-                type="button"
-                className="inline-flex items-center rounded-lg border border-[#383b4a] bg-[#242630] px-2.5 py-1.5 text-xs font-bold text-white md:hidden"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setMobOpen((v) => !v);
-                }}
-              >
-                {mobOpen ? "Close ✕" : "Menu ☰"}
-              </button>
-            )}
-
-            {!isSalesMode && (
-              <div className="relative">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#383b4a] bg-[#242630] px-3 py-1.5 text-xs font-bold text-white shadow transition hover:border-dhs-red hover:bg-[#2c2f3d]"
-                  onClick={() => {
-                    setMobOpen(false);
-                    setMenuOpen((v) => !v);
-                  }}
-                >
-                  <span>⚙</span>
-                  <span>{exporting ? "Exporting..." : "Features ▾"}</span>
-                </button>
-
-                {menuOpen && (
-                  <div className="absolute right-0 top-[calc(100%+8px)] z-[300] flex w-[310px] flex-col gap-3 rounded-xl border border-[#2d303d] bg-[#16171d] p-4 shadow-2xl">
-                    {/* EXPORT / DOWNLOAD */}
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
-                      EXPORT / DOWNLOAD
-                    </div>
-                    <div>
-                      <button
-                        type="button"
-                        disabled={exporting}
-                        className="flex w-full items-center justify-between rounded-lg bg-dhs-red px-4 py-2.5 text-sm font-extrabold text-white shadow transition hover:bg-dhs-redHover disabled:opacity-50"
-                        onClick={() => setDlSubOpen((v) => !v)}
-                      >
-                        <span>{exporting ? "Exporting..." : "Download ▾"}</span>
-                      </button>
-
-                      {dlSubOpen && (
-                        <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[#2c2f3d] bg-[#1c1e26] p-2">
-                          {[
-                            ["PDF (Password Protected)", () => runPdfExport(true)],
-                            ["PDF (No Password)", () => runPdfExport(false)],
-                            ["PNG Images in ZIP", () => runZipExport()],
-                            ["PNG Images (Individual)", () => runPngExport()],
-                            ["Print / Save as PDF", () => { if (runStrictValidation()) window.print(); }],
-                          ].map(([label, fn]) => (
-                            <button
-                              key={label}
-                              type="button"
-                              disabled={exporting}
-                              className="w-full rounded-md px-3 py-1.5 text-left text-xs font-semibold text-gray-100 transition hover:bg-dhs-red/25"
-                              onClick={() => {
-                                setDlSubOpen(false);
-                                setMenuOpen(false);
-                                fn();
-                              }}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="h-px bg-[#2e2e36]" />
-
-                    {/* REPORT FEATURES */}
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
-                      REPORT FEATURES
-                    </div>
-                    <div className="flex flex-col gap-2.5">
-                      {[
-                        ["autoResetAfterDownload", "Reset automatically after download"],
-                        ["hidePasswords", "Hide passwords in downloaded file"],
-                        ["showWatermark", "Show logo watermark"],
-                        ["hideRepIfEmpty", "Hide DHS Rep box if empty in export"],
-                      ].map(([key, label]) => (
-                        <label
-                          key={key}
-                          className="flex cursor-pointer items-center gap-2.5 text-[13px] text-gray-200"
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-4 w-4 accent-blue-500"
-                            checked={options[key]}
-                            onChange={(e) =>
-                              setOptions((o) => ({ ...o, [key]: e.target.checked }))
-                            }
-                          />
-                          <span>{label}</span>
-                        </label>
-                      ))}
-
-                      <label className="flex items-center gap-2.5 text-[13px] text-gray-200">
-                        <span className="leading-tight">
-                          Watermark
-                          <br />
-                          transparency
-                        </span>
-                        <input
-                          type="range"
-                          min="0"
-                          max="30"
-                          className="flex-1 accent-dhs-red"
-                          value={options.watermarkOpacity}
-                          onChange={(e) =>
-                            setOptions((o) => ({ ...o, watermarkOpacity: Number(e.target.value) }))
-                          }
-                        />
-                        <span className="w-9 text-right text-xs font-extrabold">
-                          {options.watermarkOpacity}%
-                        </span>
-                      </label>
-                    </div>
-
-                    <div className="h-px bg-[#2e2e36]" />
-
-                    {/* LOCAL EXCEL AUTO-LOG */}
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400">
-                      LOCAL EXCEL AUTO-LOG
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-gray-200">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 accent-blue-500"
-                        checked={options.autoExcelOnPdf}
-                        onChange={(e) =>
-                          setOptions((o) => ({ ...o, autoExcelOnPdf: e.target.checked }))
-                        }
-                      />
-                      <span>Auto-update local Excel after download</span>
-                    </label>
-
-                    {excelFileName && (
-                      <div className="rounded bg-green-950/70 px-2.5 py-1 text-[11px] font-semibold text-green-300">
-                        Linked: {excelFileName}
-                      </div>
-                    )}
-
-                    <div className="flex flex-col gap-2">
-                      <button
-                        type="button"
-                        className="w-full rounded-lg bg-[#16a34a] px-3 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#15803d]"
-                        onClick={handleLinkExistingExcel}
-                      >
-                        Link Existing Excel (.csv)
-                      </button>
-                      <button
-                        type="button"
-                        className="w-full rounded-lg border border-[#3a3d4c] bg-[#1e2029] px-3 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#292c38]"
-                        onClick={handleCreateMasterExcel}
-                      >
-                        Create Master Excel (.csv)
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!isSalesMode && onLogout && (
-              <button
-                type="button"
-                title={`Signed in as ${adminUser?.username || "admin"}`}
-                className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-gray-200 transition hover:border-red-400/60 hover:bg-red-500/20 hover:text-white"
-                onClick={onLogout}
-              >
-                Logout
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile Dropdown Drawer */}
-        {mobOpen && !isSalesMode && (
-          <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#2b2d38] pt-2.5 md:hidden">
-            <button
-              type="button"
-              className={`rounded-md px-3 py-2 text-left text-xs font-bold ${
-                !showDashboard ? "bg-white/15 text-white" : "bg-[#1e2029] text-gray-200"
-              }`}
-              onClick={() => {
-                setMobOpen(false);
-                setShowDashboard(false);
-              }}
-            >
-              Sheet View
-            </button>
-            <button
-              type="button"
-              className={`rounded-md px-3 py-2 text-left text-xs font-bold ${
-                showDashboard ? "bg-white/15 text-white" : "bg-[#1e2029] text-gray-200"
-              }`}
-              onClick={() => {
-                setMobOpen(false);
-                setShowDashboard(true);
-              }}
-            >
-              Admin ({records.length})
-            </button>
-            <button
-              type="button"
-              className="rounded-md bg-[#1e2029] px-3 py-2 text-left text-xs font-bold text-[#ff8468]"
-              onClick={() => {
-                setMobOpen(false);
-                setShowDashboard(false);
-                handleAddVm();
-              }}
-            >
-              + Add VM
-            </button>
-            <button
-              type="button"
-              className="rounded-md bg-green-700/80 px-3 py-2 text-left text-xs font-bold text-white"
-              onClick={() => {
-                setMobOpen(false);
-                handleSave();
-              }}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              className="rounded-md bg-[#1e2029] px-3 py-2 text-left text-xs font-bold text-gray-100"
-              onClick={() => {
-                setMobOpen(false);
-                setShareTokenSeed(report.shareToken || Math.random().toString(36).slice(2, 8));
-                setShowShare(true);
-              }}
-            >
-              Share Link
-            </button>
-            <button
-              type="button"
-              className="rounded-md bg-[#1e2029] px-3 py-2 text-left text-xs font-bold text-gray-100"
-              onClick={() => {
-                setMobOpen(false);
-                setShowDashboard(false);
-                handleToggleSalesPreview();
-              }}
-            >
-              Sales Preview
-            </button>
-            <button
-              type="button"
-              className="col-span-2 rounded-md bg-red-950/60 px-3 py-2 text-center text-xs font-bold text-red-200"
-              onClick={() => {
-                setMobOpen(false);
-                handleReset();
-              }}
-            >
-              Reset Form
-            </button>
-          </div>
-        )}
-      </header>
-
-      {/* === Draft Recovery Banner === */}
-      {draftBanner && !isSalesMode && (
-        <div className="nocap mx-auto mb-3 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center gap-2.5 rounded-lg border border-[#f0d9a8] bg-[#fff8e8] px-3.5 py-2.5 text-xs font-semibold text-[#5c3d0e]">
-          <span>
-            Unsaved MongoDB draft found from {new Date(draftBanner.savedAt).toLocaleString()}.
-          </span>
-          <div className="ml-auto flex gap-2">
-            <button
-              type="button"
-              className="rounded bg-green-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-green-700"
-              onClick={() => {
-                setReport(draftBanner.report);
-                setDraftBanner(null);
-                notify("Draft restored!");
-              }}
-            >
-              Restore Draft
-            </button>
-            <button
-              type="button"
-              className="rounded border border-[#d9d2d0] bg-white px-2.5 py-1 text-xs font-bold text-dhs-dark hover:bg-gray-50"
-              onClick={async () => {
-                await vmApi.clearDraft().catch(() => {});
-                setDraftBanner(null);
-              }}
-            >
-              Discard
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* === Admin Panel OR A4 Delivery Sheet === */}
-      {showDashboard && !isSalesMode ? (
-        <AdminPanel
-          records={records}
-          activeId={report.id}
-          dbStatus={dbStatus}
-          onClose={() => setShowDashboard(false)}
-          onRefresh={async () => {
-            try {
-              await refreshRecords();
-              notify("Refreshed from MongoDB.");
-            } catch (err) {
-              notify(err.message, "err");
-            }
-          }}
-          onNewSheet={() => {
-            setReport(createInitialReport());
-            setErrors({});
-    setHasValidated(false);
-            setIsDirty(false);
-            setShowDashboard(false);
-            notify("Started a new blank sheet.");
-          }}
-          onEditRecord={(rec) => {
-            setReport(rec);
-            setErrors({});
-    setHasValidated(false);
-            setIsDirty(false);
-            setShowDashboard(false);
-            notify(`Loaded record ${rec.id}`);
-          }}
-          onStatusChange={async (id, nextStatus) => {
-            try {
-              await vmApi.updateStatus(id, nextStatus);
-              await refreshRecords();
-              if (report.id === id) setReport((r) => ({ ...r, status: nextStatus }));
-              notify(`Status updated to ${nextStatus}`);
-            } catch (err) {
-              notify(err.message, "err");
-            }
-          }}
-          onCopyLink={copyDashboardRecordLink}
-          onRevokeRecord={async (id) => {
-            try {
-              await vmApi.updateShare(id, { shareRevoked: true });
-              await refreshRecords();
-              if (report.id === id) setReport((r) => ({ ...r, shareRevoked: true }));
-              notify(`Revoked link for ${id}`, "warn");
-            } catch (err) {
-              notify(err.message, "err");
-            }
-          }}
-          onDeleteRecord={async (id) => {
-            try {
-              await vmApi.deleteVm(id);
-              await refreshRecords();
-              notify(`Deleted ${id} from MongoDB`, "warn");
-            } catch (err) {
-              notify(err.message, "err");
-            }
-          }}
-          onDeleteAll={handleDeleteAll}
-        />
-      ) : (
-        <div id="pages">
-          {/* Page 1: Customer & Service Details */}
-          {renderPage({
+    // Page 1: Customer & Service Details (visible in Admin/Export, or in Sales View ONLY if Customer section is shared)
+    if (!salesFilterActive || isSectionShared(activeEditable, "customer")) {
+      visiblePages.push({
             key: "page-customer",
-            isFirstPage: true,
-            pageNumber: 1,
+            pageRole: "customer",
             content: (
               <>
                 <div className="text-sm leading-relaxed text-[#2e2e2e]">
@@ -1625,7 +2098,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 </div>
 
                 <div className={sectionWrapCls("customer")}>
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <circle cx="12" cy="8" r="4" />
@@ -1712,10 +2185,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </span>
                         {customer.accountManager === "Other" && (
                           <input
-                            className={CLS_INPUT}
+                            className={`ctl-input ${CLS_INPUT}`}
                             placeholder="Type account manager name"
                             value={customer.accountManagerOther}
-                            disabled={isSectionLocked("customer")}
+                            disabled={isSectionLocked("customer") || isFieldLocked("customer.accountManagerOther")}
                             onChange={(e) => updateCustomer("accountManagerOther", e.target.value)}
                           />
                         )}
@@ -1764,10 +2237,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </span>
                         {customer.accountManagerEmail === "Other" && (
                           <input
-                            className={CLS_INPUT}
+                            className={`ctl-input ${CLS_INPUT}`}
                             placeholder="Type email address"
                             value={customer.accountManagerEmailOther}
-                            disabled={isSectionLocked("customer")}
+                            disabled={isSectionLocked("customer") || isFieldLocked("customer.accountManagerEmailOther")}
                             onChange={(e) =>
                               updateCustomer("accountManagerEmailOther", e.target.value)
                             }
@@ -1793,25 +2266,29 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         }`}
                       >
                         <input
-                          className={`${CLS_INPUT} min-w-[160px] flex-1`}
+                          className={`ctl-input ${CLS_INPUT} min-w-[160px] flex-1`}
                           placeholder="Primary Contact Number"
                           value={customer.contact}
                           disabled={isSectionLocked("customer") || isFieldLocked("customer.contact")}
                           onChange={(e) => updateCustomer("contact", e.target.value)}
                         />
-                        {extraContacts.map((ec, idx) => (
+                        {extraContacts.map((ec, idx) => {
+                          const ecLocked = isSectionLocked("customer") || isFieldLocked(`customer.extraContacts.${idx}`);
+                          return (
                           <div
                             key={idx}
-                            className="flex min-w-[165px] flex-1 items-center gap-1 rounded-md border border-dhs-border bg-[#faf8f7] px-2 py-0.5"
+                            className={`ctl-input flex min-w-[165px] flex-1 items-center gap-1 rounded-md border border-dhs-border px-2 py-0.5 ${
+                              ecLocked ? "bg-[#f3f0ef] opacity-75" : "bg-[#faf8f7]"
+                            }`}
                           >
                             <input
-                              className="w-full bg-transparent py-0.5 text-[13px] text-dhs-dark outline-none"
+                              className="w-full bg-transparent py-0.5 text-[13px] text-dhs-dark outline-none disabled:cursor-not-allowed"
                               placeholder={`Contact ${idx + 2}`}
                               value={ec.phone}
-                              disabled={isSectionLocked("customer")}
+                              disabled={ecLocked}
                               onChange={(e) => updateExtraContact(idx, "phone", e.target.value)}
                             />
-                            {!isSectionLocked("customer") && (
+                            {!ecLocked && (
                               <button
                                 type="button"
                                 className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-xs font-bold text-red-600 hover:bg-red-100"
@@ -1822,8 +2299,15 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                               </button>
                             )}
                           </div>
-                        ))}
-                        {!isSectionLocked("customer") && (
+                          );
+                        })}
+                        <span className="ctl-print hidden text-[13.5px] font-medium text-dhs-dark">
+                          {[customer.contact, ...extraContacts.map((ec) => ec.phone)]
+                            .map((s) => String(s || "").trim())
+                            .filter(Boolean)
+                            .join(", ")}
+                        </span>
+                        {!isSectionLocked("customer") && !isFieldLocked("customer.contact") && (
                           <button
                             type="button"
                             className="nocap shrink-0 rounded-md border border-dhs-red/40 bg-dhs-red/10 px-2.5 py-1 text-xs font-bold text-dhs-red transition hover:bg-dhs-red hover:text-white"
@@ -1979,6 +2463,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 </div>
 
                 {/* Important Notes + Service Handover */}
+                {!salesFilterActive && (
                 <div className="flex flex-col gap-4 md:flex-row">
                   <div className="flex-[1.2] rounded-xl border border-dhs-border bg-[#f6f1f0] p-4">
                     <div className="flex items-center gap-2.5 border-b border-dhs-border pb-2.5">
@@ -2025,31 +2510,44 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     </p>
                   </div>
                 </div>
+                )}
               </>
             ),
-          })}
+      });
+    }
 
-          {/* Page 2+: VM Configuration & Credentials */}
-          {report.vms.map((vm, index) => {
-            const vmLocked = isSectionLocked("vms");
-            const totalStorage = calcTotalStorage(vm.drives);
-            const hostErr = errors[`vm.${index}.hostName`];
-            const osErr = errors[`vm.${index}.os`];
-            const pubIpErr = errors[`vm.${index}.publicIp`];
-            const privIpErr = errors[`vm.${index}.privateIp`];
-            const cpuErr = errors[`vm.${index}.cpu`];
-            const ramErr = errors[`vm.${index}.ram`];
-            const storageErr = errors[`vm.${index}.storage`];
-            const countriesErr = errors[`vm.${index}.countriesAllowed`];
+    // Page 2+: VM Configuration & Credentials (per-VM granular sharing: unshared VMs are completely hidden in Sales View!)
+    (activeRep.vms || []).forEach((vm, index) => {
+      const vmConfigShared = isSectionShared(activeEditable, "vmConfig", vm.id);
+      const vmCredsShared = isSectionShared(activeEditable, "vmCreds", vm.id);
+      const showVmConfigCard = !salesFilterActive || vmConfigShared;
+      const showVmCredsCard = !salesFilterActive || vmCredsShared;
+      if (!showVmConfigCard && !showVmCredsCard) return;
 
-            return renderPage({
+      const vmConfigLocked = isSectionLocked("vmConfig", vm.id);
+      const vmCredsLocked = isSectionLocked("vmCreds", vm.id);
+      const isVmCfgFieldLocked = (field) => vmConfigLocked || isFieldLocked(`vm.${vm.id}.${field}`);
+      const isVmCredFieldLocked = (field) => vmCredsLocked || isFieldLocked(`vm.${vm.id}.${field}`);
+      const totalStorage = calcTotalStorage(vm.drives);
+      const hostErr = errors[`vm.${index}.hostName`];
+      const osErr = errors[`vm.${index}.os`];
+      const pubIpErr = errors[`vm.${index}.publicIp`];
+      const privIpErr = errors[`vm.${index}.privateIp`];
+      const cpuErr = errors[`vm.${index}.cpu`];
+      const ramErr = errors[`vm.${index}.ram`];
+      const storageErr = errors[`vm.${index}.storage`];
+      const countriesErr = errors[`vm.${index}.countriesAllowed`];
+
+      visiblePages.push({
               key: vm.id,
               vmId: vm.id,
-              pageNumber: 2 + index,
+              vmIp: vm.publicIp || "",
+              pageRole: "vm",
               content: (
                 <>
-                  <div className={sectionWrapCls("vms")}>
-                    <div className="flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
+                  {showVmConfigCard && (
+                  <div className={sectionWrapCls("vmConfig", vm.id)}>
+                    <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
                       <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                           <rect x="3" y="4" width="18" height="6" rx="1.5" />
@@ -2060,11 +2558,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       <h2 className="m-0 text-[14px] font-bold sm:text-[15px]">
                         2. VM configuration &amp; network details
                       </h2>
-                      <span className="rounded bg-dhs-red px-2 py-0.5 text-[11px] font-bold text-white">
+                      <span className="dhs-badge-vm inline-flex items-center justify-center rounded-full bg-dhs-red px-2.5 py-1 text-[11px] font-bold leading-none text-white">
                         VM {index + 1}
                       </span>
                       {renderSectionControls({
-                        secKey: "vms",
+                        secKey: "vmConfig",
+                        vmId: vm.id,
                         showShareToggle: true,
                         onResetSec: () =>
                           setReport((r) => ({
@@ -2073,7 +2572,17 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           })),
                         extraBtn: (
                           <>
-                            {!vmLocked && (
+                            {!vmConfigLocked && (
+                              <button
+                                type="button"
+                                title="Temporary: Fill only this VM with unique random data (keeps same customer)"
+                                className="h-6 rounded border border-amber-400/60 bg-amber-500/20 px-2 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-black"
+                                onClick={() => handleFillSingleVmTest(index)}
+                              >
+                                ⚡ Fill VM
+                              </button>
+                            )}
+                            {!vmConfigLocked && (
                               <button
                                 type="button"
                                 className="h-6 rounded border border-dhs-red bg-dhs-red px-2 text-[11px] font-bold text-white hover:bg-dhs-redHover"
@@ -2082,7 +2591,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                 + Add VM
                               </button>
                             )}
-                            {report.vms.length > 1 && !vmLocked && (
+                            {activeRep.vms.length > 1 && !vmConfigLocked && (
                               <button
                                 type="button"
                                 className="h-6 rounded border border-red-500 bg-red-600 px-2 text-[11px] font-bold text-white hover:bg-red-700"
@@ -2106,21 +2615,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.hostName`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center gap-1 ${
                             hostErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.hostName`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
-                          <div className="flex w-full items-center gap-1.5">
+                          <div className="ctl-input flex w-full items-center gap-1.5">
                             <select
                               className={`${CLS_SELECT} shrink-0`}
                               value={vm.hostPrefix || "WIN-DHSCS"}
-                              disabled={vmLocked}
+                              disabled={isVmCfgFieldLocked("hostName")}
                               onChange={(e) => {
                                 const prefix = e.target.value;
                                 const suffix = vm.hostSuffix || "";
+                                const cleanSuffix = String(suffix).replace(/^-+/, "");
                                 const combined =
                                   prefix === "Custom"
-                                    ? suffix
-                                    : suffix
-                                    ? `${prefix}-${suffix}`
+                                    ? cleanSuffix
+                                    : cleanSuffix
+                                    ? `${prefix}${cleanSuffix}`
                                     : prefix;
                                 setReport((r) => ({
                                   ...r,
@@ -2141,14 +2651,14 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                             {(vm.hostPrefix || "WIN-DHSCS") !== "Custom" && (
                               <input
-                                className={`${CLS_INPUT} min-w-[64px] flex-1`}
+                                className={`ctl-input ${CLS_INPUT} min-w-[64px] flex-1`}
                                 placeholder="e.g. 6789"
                                 value={vm.hostSuffix ?? ""}
-                                disabled={vmLocked}
+                                disabled={isVmCfgFieldLocked("hostName")}
                                 onChange={(e) => {
-                                  const suffix = e.target.value;
+                                  const suffix = e.target.value.replace(/^-+/, "");
                                   const prefix = vm.hostPrefix || "WIN-DHSCS";
-                                  const combined = suffix ? `${prefix}-${suffix}` : prefix;
+                                  const combined = suffix ? `${prefix}${suffix}` : prefix;
                                   setReport((r) => ({
                                     ...r,
                                     vms: r.vms.map((item, i) =>
@@ -2164,10 +2674,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                           {(vm.hostPrefix || "WIN-DHSCS") === "Custom" && (
                             <input
-                              className={`${CLS_INPUT} w-full`}
+                              className={`ctl-input ${CLS_INPUT} w-full`}
                               placeholder="Enter full PC / Host name"
                               value={vm.hostSuffix ?? ""}
-                              disabled={vmLocked}
+                              disabled={isVmCfgFieldLocked("hostName")}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 setReport((r) => ({
@@ -2197,12 +2707,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.os`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center ${
                             osErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.os`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
                             className={CLS_SELECT}
                             value={vm.os}
-                            disabled={vmLocked}
+                            disabled={isVmCfgFieldLocked("os")}
                             onChange={(e) => updateVm(index, "os", e.target.value)}
                           >
                             <option value="">Select OS</option>
@@ -2222,10 +2732,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </span>
                           {vm.os === "Other" && (
                             <input
-                              className={CLS_INPUT}
+                              className={`ctl-input ${CLS_INPUT}`}
                               placeholder="OS name and version"
                               value={vm.osOther}
-                              disabled={vmLocked}
+                              disabled={isVmCfgFieldLocked("osOther")}
                               onChange={(e) => updateVm(index, "osOther", e.target.value)}
                             />
                           )}
@@ -2242,12 +2752,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           Public IP address<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div data-err-key={`vm.${index}.publicIp`} className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""}`}>
+                        <div data-err-key={`vm.${index}.publicIp`} className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""} ${isFieldLocked(`vm.${vm.id}.publicIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
                           <input
                             className={CLS_INPUT}
                             placeholder="Public IP Address"
                             value={vm.publicIp}
-                            disabled={vmLocked}
+                            disabled={isVmCfgFieldLocked("publicIp")}
                             onChange={(e) => updateVm(index, "publicIp", e.target.value)}
                           />
                           {pubIpErr && (
@@ -2258,12 +2768,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </div>
 
                         <div className={CLS_LABEL}>Private IP address<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div data-err-key={`vm.${index}.privateIp`} className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""}`}>
+                        <div data-err-key={`vm.${index}.privateIp`} className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""} ${isFieldLocked(`vm.${vm.id}.privateIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
                           <input
                             className={CLS_INPUT}
                             placeholder="Private IP Address"
                             value={vm.privateIp}
-                            disabled={vmLocked}
+                            disabled={isVmCfgFieldLocked("privateIp")}
                             onChange={(e) => updateVm(index, "privateIp", e.target.value)}
                           />
                           {privIpErr && (
@@ -2283,12 +2793,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.cpu`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center ${
                             cpuErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.cpu`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
                             className={CLS_SELECT}
                             value={vm.cpu}
-                            disabled={vmLocked}
+                            disabled={isVmCfgFieldLocked("cpu")}
                             onChange={(e) => updateVm(index, "cpu", e.target.value)}
                           >
                             <option value="">Select CPU</option>
@@ -2304,10 +2814,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </span>
                           {vm.cpu === "Other" && (
                             <input
-                              className={CLS_INPUT}
+                              className={`ctl-input ${CLS_INPUT}`}
                               placeholder="e.g. 3 vCPU"
                               value={vm.cpuOther}
-                              disabled={vmLocked}
+                              disabled={isVmCfgFieldLocked("cpuOther")}
                               onChange={(e) => updateVm(index, "cpuOther", e.target.value)}
                             />
                           )}
@@ -2325,12 +2835,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.ram`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center ${
                             ramErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.ram`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
                             className={CLS_SELECT}
                             value={vm.ram}
-                            disabled={vmLocked}
+                            disabled={isVmCfgFieldLocked("ram")}
                             onChange={(e) => updateVm(index, "ram", e.target.value)}
                           >
                             <option value="">Select RAM</option>
@@ -2346,10 +2856,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           </span>
                           {vm.ram === "Other" && (
                             <input
-                              className={CLS_INPUT}
+                              className={`ctl-input ${CLS_INPUT}`}
                               placeholder="e.g. 6 GB"
                               value={vm.ramOther}
-                              disabled={vmLocked}
+                              disabled={isVmCfgFieldLocked("ramOther")}
                               onChange={(e) => updateVm(index, "ramOther", e.target.value)}
                             />
                           )}
@@ -2390,13 +2900,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.customerId`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.customerId`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.customerId`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
                             placeholder="Customer Code"
                             value={vm.customerId}
-                            disabled={vmLocked}
+                            disabled={isVmCfgFieldLocked("customerId")}
                             onChange={(e) => updateVm(index, "customerId", e.target.value)}
                           />
                           {errors[`vm.${index}.customerId`] && (
@@ -2410,17 +2920,27 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       {/* Drives (Compact v56 Card Row, A–Z Letters, Left-Aligned Red "+ Add" Button) */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                         <div className={CLS_LABEL}>Drives</div>
-                        <div className="flex min-w-0 flex-col items-start gap-2.5 bg-white px-3 py-2.5 text-[13.5px] md:col-span-3">
-                          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
-                            {vm.drives.map((d, dIdx) => (
+                        <div className="flex min-w-0 flex-col items-start justify-center gap-2.5 bg-white px-3 py-2 text-[13.5px] md:col-span-3">
+                          <div className="ctl-print-block hidden w-full text-[13.5px] font-medium leading-relaxed text-dhs-dark">
+                            {vm.drives
+                              .filter((d) => String(d.size || "").trim())
+                              .map((d) => `${d.letter} ${d.size} ${d.unit}`)
+                              .join("   |   ") || "—"}
+                          </div>
+                          <div className="ctl-input grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+                            {vm.drives.map((d, dIdx) => {
+                              const driveLocked = isVmCfgFieldLocked(`drives.${dIdx}`);
+                              return (
                               <div
                                 key={dIdx}
-                                className="flex min-w-0 items-center gap-1 rounded-lg border border-dhs-border bg-white px-1.5 py-1 shadow-xs"
+                                className={`flex min-w-0 items-center gap-1 rounded-lg border border-dhs-border px-1.5 py-1 shadow-xs ${
+                                  driveLocked ? "bg-[#f3f0ef] opacity-75" : "bg-white"
+                                }`}
                               >
                                 <select
-                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
+                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]"
                                   value={d.letter}
-                                  disabled={vmLocked}
+                                  disabled={driveLocked}
                                   onChange={(e) =>
                                     updateVmDrive(index, dIdx, "letter", e.target.value)
                                   }
@@ -2432,20 +2952,25 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                   ))}
                                 </select>
                                 <input
-                                  className="ctl-input min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-1 text-xs font-semibold text-dhs-dark outline-none hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6]"
-                                  type="number"
-                                  min="1"
+                                  className="ctl-input min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-1 text-xs font-semibold text-dhs-dark outline-none hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                  type="text"
+                                  inputMode="numeric"
                                   placeholder="Size"
                                   value={d.size}
-                                  disabled={vmLocked}
+                                  disabled={driveLocked}
                                   onChange={(e) =>
-                                    updateVmDrive(index, dIdx, "size", e.target.value)
+                                    updateVmDrive(
+                                      index,
+                                      dIdx,
+                                      "size",
+                                      e.target.value.replace(/[^0-9]/g, "")
+                                    )
                                   }
                                 />
                                 <select
-                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
+                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]"
                                   value={d.unit}
-                                  disabled={vmLocked}
+                                  disabled={driveLocked}
                                   onChange={(e) =>
                                     updateVmDrive(index, dIdx, "unit", e.target.value)
                                   }
@@ -2456,7 +2981,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                 <span className="ctl-print hidden text-xs font-semibold">
                                   {d.size ? `${d.letter} ${d.size} ${d.unit}` : ""}
                                 </span>
-                                {vm.drives.length > 1 && !vmLocked && (
+                                {vm.drives.length > 1 && !driveLocked && (
                                   <button
                                     type="button"
                                     className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm font-bold text-red-600 hover:bg-red-50"
@@ -2467,13 +2992,15 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                   </button>
                                 )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
 
-                          {!vmLocked && (
+                          {!isVmCfgFieldLocked("drivesAdd") && (
                             <button
                               type="button"
-                              className="nocap rounded-lg bg-dhs-red px-5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover"
+                              disabled={vm.drives.length >= DRIVE_LETTERS.length}
+                              className="nocap rounded-lg bg-dhs-red px-5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover disabled:cursor-not-allowed disabled:opacity-40"
                               onClick={() => addVmDrive(index)}
                             >
                               + Add
@@ -2482,27 +3009,16 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </div>
                       </div>
 
-                      {/* Firewall Ports */}
+                      {/* Firewall Ports (Fixed / Non-Editable) */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Firewall ports / access<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.firewallPorts`}
-                          className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                            errors[`vm.${index}.firewallPorts`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
-                        >
-                          <textarea
-                            className={CLS_TEXTAREA}
-                            rows={4}
-                            value={vm.firewallPorts}
-                            disabled={vmLocked}
-                            onChange={(e) => updateVm(index, "firewallPorts", e.target.value)}
-                          />
-                          {errors[`vm.${index}.firewallPorts`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.firewallPorts`]}
-                            </span>
-                          )}
+                        <div className={CLS_LABEL}>Firewall ports / access</div>
+                        <div className="flex min-w-0 items-start justify-between gap-2 bg-[#faf8f7] px-3 py-2 text-[13.5px] md:col-span-3">
+                          <div className="whitespace-pre-line font-medium leading-relaxed text-dhs-dark">
+                            {DEFAULT_FIREWALL_PORTS}
+                          </div>
+                          <span className="nocap shrink-0 rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
+                            Fixed
+                          </span>
                         </div>
                       </div>
 
@@ -2513,8 +3029,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </div>
                         <div
                           data-err-key={`vm.${index}.countriesAllowed`}
-                          className={`relative flex min-w-0 flex-col items-start gap-1.5 px-3 py-2 text-[13.5px] md:col-span-3 ${
-                            countriesErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : "bg-white"
+                          className={`relative flex min-w-0 flex-col items-start justify-center gap-1.5 px-3 py-2 text-[13.5px] md:col-span-3 ${
+                            countriesErr
+                              ? "bg-red-50 ring-1 ring-inset ring-red-400"
+                              : isFieldLocked(`vm.${vm.id}.countriesAllowed`)
+                              ? "bg-[#f3f0ef] opacity-75"
+                              : "bg-white"
                           }`}
                         >
                           {(() => {
@@ -2522,103 +3042,27 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                               .split(",")
                               .map((s) => s.trim())
                               .filter(Boolean);
-                            const isOpen = openCountryVmIdx === index;
-                            const filteredCountries = ALL_COUNTRIES.filter((c) =>
-                              c.toLowerCase().includes(countrySearch.trim().toLowerCase())
-                            );
-
-                            const toggleCountry = (country) => {
-                              const exists = selectedCountries.includes(country);
-                              const next = exists
-                                ? selectedCountries.filter((c) => c !== country)
-                                : [...selectedCountries, country];
-                              updateVm(index, "countriesAllowed", next.join(", "));
-                            };
 
                             return (
                               <>
-                                {!vmLocked && (
-                                  <div
-                                    ref={isOpen ? countryDropdownRef : null}
-                                    className="nocap relative"
+                                {!isVmCfgFieldLocked("countriesAllowed") && (
+                                  <button
+                                    type="button"
+                                    className="nocap inline-flex items-center gap-2 rounded-md border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-semibold text-dhs-dark transition hover:border-dhs-red hover:bg-[#faf8f7]"
+                                    onClick={() => {
+                                      closeAllModals();
+                                      setCountrySearch("");
+                                      setCountryModalVmIdx(index);
+                                      setActiveModal("countries");
+                                    }}
                                   >
-                                    <button
-                                      type="button"
-                                      className="inline-flex items-center gap-2 rounded-md border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-semibold text-dhs-dark hover:border-dhs-red"
-                                      onClick={() => {
-                                        setCountrySearch("");
-                                        setOpenCountryVmIdx(isOpen ? null : index);
-                                      }}
-                                    >
-                                      <span>
-                                        {selectedCountries.length === 0
-                                          ? "Select countries"
-                                          : `${selectedCountries.length} selected`}
-                                      </span>
-                                      <span className="text-[10px]">▾</span>
-                                    </button>
-
-                                    {isOpen && (
-                                      <div className="absolute left-0 top-[calc(100%+6px)] z-[120] w-72 rounded-xl border border-dhs-border bg-white p-2.5 shadow-2xl">
-                                        <input
-                                          type="text"
-                                          className="mb-2 w-full rounded-md border border-[#d9d2d0] px-2.5 py-1.5 text-xs outline-none focus:border-dhs-red"
-                                          placeholder="Search country..."
-                                          value={countrySearch}
-                                          onChange={(e) => setCountrySearch(e.target.value)}
-                                          autoFocus
-                                        />
-                                        <div className="mb-2 flex items-center justify-between gap-1.5 text-[11px]">
-                                          <button
-                                            type="button"
-                                            className="rounded bg-dhs-label px-2 py-1 font-bold text-dhs-dark hover:bg-gray-200"
-                                            onClick={() =>
-                                              updateVm(index, "countriesAllowed", "All Countries")
-                                            }
-                                          >
-                                            All Countries
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className="rounded bg-red-50 px-2 py-1 font-bold text-red-700 hover:bg-red-100"
-                                            onClick={() => updateVm(index, "countriesAllowed", "")}
-                                          >
-                                            Clear
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className="ml-auto rounded bg-dhs-dark px-2 py-1 font-bold text-white"
-                                            onClick={() => setOpenCountryVmIdx(null)}
-                                          >
-                                            Done
-                                          </button>
-                                        </div>
-                                        <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
-                                          {filteredCountries.map((c) => {
-                                            const checked = selectedCountries.includes(c);
-                                            return (
-                                              <label
-                                                key={c}
-                                                className={`flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs ${
-                                                  checked
-                                                    ? "bg-green-50 font-bold text-green-900"
-                                                    : "hover:bg-gray-100"
-                                                }`}
-                                              >
-                                                <input
-                                                  type="checkbox"
-                                                  className="accent-dhs-red"
-                                                  checked={checked}
-                                                  onChange={() => toggleCountry(c)}
-                                                />
-                                                <span>{c}</span>
-                                              </label>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
+                                    <span>
+                                      {selectedCountries.length === 0
+                                        ? "Select countries"
+                                        : `${selectedCountries.length} selected — Edit`}
+                                    </span>
+                                    <span className="text-[10px]">▾</span>
+                                  </button>
                                 )}
 
                                 <div className="text-[13.5px] font-medium text-dhs-dark">
@@ -2637,9 +3081,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     </div>
                   </div>
 
+                  )}
+
                   {/* Access Credentials */}
-                  <div className={sectionWrapCls("vms")}>
-                    <div className="flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
+                  {showVmCredsCard && (
+                  <div className={sectionWrapCls("vmCreds", vm.id)}>
+                    <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
                       <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                           <circle cx="7.5" cy="15.5" r="4.5" />
@@ -2647,8 +3094,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </svg>
                       </span>
                       <h2 className="m-0 text-[15px] font-bold">Access credentials</h2>
+                      <span className="dhs-badge-vm inline-flex items-center justify-center rounded-full bg-dhs-red px-2.5 py-1 text-[11px] font-bold leading-none text-white">
+                        VM {index + 1}
+                      </span>
                       {renderSectionControls({
-                        secKey: "vms",
+                        secKey: "vmCreds",
+                        vmId: vm.id,
                         showShareToggle: true,
                         onResetSec: () =>
                           setReport((r) => ({
@@ -2678,13 +3129,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.username`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.username`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.username`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
                             placeholder="Username"
                             value={vm.username}
-                            disabled={vmLocked}
+                            disabled={isVmCredFieldLocked("username")}
                             onChange={(e) => updateVm(index, "username", e.target.value)}
                           />
                           {errors[`vm.${index}.username`] && (
@@ -2698,13 +3149,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.password`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.password`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.password`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
                             placeholder="Password"
                             value={options.hidePasswords ? "••••••••••••" : vm.password}
-                            disabled={vmLocked || options.hidePasswords}
+                            disabled={isVmCredFieldLocked("password") || options.hidePasswords}
                             onChange={(e) => updateVm(index, "password", e.target.value)}
                           />
                           {errors[`vm.${index}.password`] && (
@@ -2722,12 +3173,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.remoteAccess`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.remoteAccess`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.remoteAccess`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
                             className={CLS_SELECT}
                             value={vm.remoteAccess}
-                            disabled={vmLocked}
+                            disabled={isVmCredFieldLocked("remoteAccess")}
                             onChange={(e) => updateVm(index, "remoteAccess", e.target.value)}
                           >
                             <option value="">Select</option>
@@ -2747,13 +3198,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.rdpPort`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.rdpPort`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.rdpPort`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
                             placeholder="18526"
                             value={vm.rdpPort}
-                            disabled={vmLocked}
+                            disabled={isVmCredFieldLocked("rdpPort")}
                             onChange={(e) => updateVm(index, "rdpPort", e.target.value)}
                           />
                           {errors[`vm.${index}.rdpPort`] && (
@@ -2770,13 +3221,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.controlPanel`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.controlPanel`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.controlPanel`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
                             placeholder="Panel name / N/A"
                             value={vm.controlPanel}
-                            disabled={vmLocked}
+                            disabled={isVmCredFieldLocked("controlPanel")}
                             onChange={(e) => updateVm(index, "controlPanel", e.target.value)}
                           />
                           {errors[`vm.${index}.controlPanel`] && (
@@ -2790,13 +3241,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.sqlUser`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.sqlUser`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.sqlUser`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
                             placeholder="SQL User / N/A"
                             value={vm.sqlUser}
-                            disabled={vmLocked}
+                            disabled={isVmCredFieldLocked("sqlUser")}
                             onChange={(e) => updateVm(index, "sqlUser", e.target.value)}
                           />
                           {errors[`vm.${index}.sqlUser`] && (
@@ -2813,7 +3264,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           data-err-key={`vm.${index}.sqlPassword`}
                           className={`${CLS_VAL} flex-wrap ${
                             errors[`vm.${index}.sqlPassword`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                          }`}
+                          } ${isFieldLocked(`vm.${vm.id}.sqlPassword`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
                             className={CLS_INPUT}
@@ -2823,7 +3274,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                 ? "••••••••"
                                 : vm.sqlPassword
                             }
-                            disabled={vmLocked || options.hidePasswords}
+                            disabled={isVmCredFieldLocked("sqlPassword") || options.hidePasswords}
                             onChange={(e) => updateVm(index, "sqlPassword", e.target.value)}
                           />
                           {errors[`vm.${index}.sqlPassword`] && (
@@ -2834,26 +3285,27 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         </div>
                         <div className={CLS_LABEL}>Server status</div>
                         <div className={CLS_VAL}>
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">
+                          <span className="dhs-badge-ready inline-flex items-center justify-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-bold leading-none text-green-800">
                             &#10003; Ready
                           </span>
                         </div>
                       </div>
                     </div>
                   </div>
+                  )}
                 </>
               ),
-            });
-          })}
+      });
+    });
 
-          {/* Page 3: Security, Backup & Support */}
-          {renderPage({
+    // Page 3: Security, Backup & Support
+    if (!salesFilterActive || isSectionShared(activeEditable, "security")) {
+      visiblePages.push({
             key: "page-security",
-            pageNumber: 2 + report.vms.length,
             content: (
               <>
                 <div className={sectionWrapCls("security")}>
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -2877,12 +3329,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         data-err-key="security.antivirus"
                         className={`${CLS_VAL} flex-wrap ${
                           errors["security.antivirus"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                        }`}
+                        } ${isFieldLocked("security.antivirus") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
                           className={CLS_SELECT}
                           value={security.antivirus}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.antivirus")}
                           onChange={(e) => updateSecurity("antivirus", e.target.value)}
                         >
                           <option value="">Select</option>
@@ -2903,12 +3355,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         data-err-key="security.monitoring"
                         className={`${CLS_VAL} flex-wrap ${
                           errors["security.monitoring"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                        }`}
+                        } ${isFieldLocked("security.monitoring") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
                           className={CLS_SELECT}
                           value={security.monitoring}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.monitoring")}
                           onChange={(e) => updateSecurity("monitoring", e.target.value)}
                         >
                           <option value="">Select</option>
@@ -2933,12 +3385,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         data-err-key="security.firewallProtection"
                         className={`${CLS_VAL} flex-wrap ${
                           errors["security.firewallProtection"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                        }`}
+                        } ${isFieldLocked("security.firewallProtection") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
                           className={CLS_SELECT}
                           value={security.firewallProtection}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.firewallProtection")}
                           onChange={(e) => updateSecurity("firewallProtection", e.target.value)}
                         >
                           <option value="">Select</option>
@@ -2962,12 +3414,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         data-err-key="security.rdpSshAccess"
                         className={`${CLS_VAL} flex-wrap ${
                           errors["security.rdpSshAccess"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
-                        }`}
+                        } ${isFieldLocked("security.rdpSshAccess") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
                           className={CLS_SELECT}
                           value={security.rdpSshAccess}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.rdpSshAccess")}
                           onChange={(e) => updateSecurity("rdpSshAccess", e.target.value)}
                         >
                           <option value="">Select</option>
@@ -2988,14 +3440,16 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     {/* Row 3: Backup schedule (ABOVE Backup policy) */}
                     <div className="nocap grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                       <div className={CLS_LABEL}>Backup schedule</div>
-                      <div className={`${CLS_VAL} flex-col items-stretch gap-2.5 py-2.5 md:col-span-3`}>
+                      <div className={`${CLS_VAL} flex-col items-stretch gap-2.5 py-2.5 md:col-span-3 ${
+                        isFieldLocked("security.backupPolicy") ? "bg-[#f3f0ef] opacity-75" : ""
+                      }`}>
                         <div className="flex flex-wrap items-end gap-x-3.5 gap-y-2.5">
                           <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
                             <span>Retention (days kept)</span>
                             <select
                               className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
                               value={backupSchedule.retentionDays}
-                              disabled={isSectionLocked("security")}
+                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
                               onChange={(e) =>
                                 updateBackupSchedule({ retentionDays: Number(e.target.value) })
                               }
@@ -3013,7 +3467,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             <select
                               className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
                               value={backupSchedule.copiesPerDay}
-                              disabled={isSectionLocked("security")}
+                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
                               onChange={(e) =>
                                 updateBackupSchedule({ copiesPerDay: Number(e.target.value) })
                               }
@@ -3031,7 +3485,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             <select
                               className={`${CLS_SELECT} h-[34px] min-w-[140px]`}
                               value={backupSchedule.startHour}
-                              disabled={isSectionLocked("security")}
+                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
                               onChange={(e) =>
                                 updateBackupSchedule({ startHour: Number(e.target.value) })
                               }
@@ -3049,7 +3503,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             <select
                               className={`${CLS_SELECT} h-[34px] min-w-[130px]`}
                               value={backupSchedule.copiesPerDay <= 1 ? 0 : backupSchedule.intervalHours}
-                              disabled={isSectionLocked("security") || backupSchedule.copiesPerDay <= 1}
+                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy") || backupSchedule.copiesPerDay <= 1}
                               onChange={(e) =>
                                 updateBackupSchedule({ intervalHours: Number(e.target.value) })
                               }
@@ -3086,13 +3540,15 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     {/* Row 4: Backup policy (Full Width, Clean Auto-Height) */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                       <div className={CLS_LABEL}>Backup policy</div>
-                      <div className={`${CLS_VAL} items-start py-2 md:col-span-3`}>
+                      <div className={`${CLS_VAL} items-start py-2 md:col-span-3 ${
+                        isFieldLocked("security.backupPolicy") ? "bg-[#f3f0ef] opacity-75" : ""
+                      }`}>
                         <textarea
                           className={`${CLS_TEXTAREA} whitespace-pre-wrap`}
                           rows={Math.max(3, String(security.backupPolicy || "").split("\n").length)}
                           placeholder="e.g. Daily Backup, Retention: 7 days"
                           value={security.backupPolicy}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
                           onChange={(e) => updateSecurity("backupPolicy", e.target.value)}
                         />
                       </div>
@@ -3101,11 +3557,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     {/* Row 5: SSL / other add-ons | Service tenure + Required checkbox */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                       <div className={CLS_LABEL}>SSL / other add-ons</div>
-                      <div className={CLS_VAL}>
+                      <div className={`${CLS_VAL} ${isFieldLocked("security.sslAddons") ? "bg-[#f3f0ef] opacity-75" : ""}`}>
                         <input
                           className={CLS_INPUT}
                           value={security.sslAddons}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.sslAddons")}
                           onChange={(e) => updateSecurity("sslAddons", e.target.value)}
                         />
                       </div>
@@ -3121,12 +3577,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           errors["security.serviceTenure"]
                             ? "bg-red-50 ring-1 ring-inset ring-red-400"
                             : ""
-                        }`}
+                        } ${isFieldLocked("security.serviceTenure") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
                           className={CLS_SELECT}
                           value={security.serviceTenure}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.serviceTenure")}
                           onChange={(e) => updateSecurity("serviceTenure", e.target.value)}
                         >
                           <option value="">Select</option>
@@ -3139,7 +3595,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <span className="ctl-print hidden font-semibold">
                           {security.serviceTenure}
                         </span>
-                        {!isSectionLocked("security") && (
+                        {!isSalesMode && !isSectionLocked("security") && (
                           <label className="nocap inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#4a4a4a]">
                             <input
                               type="checkbox"
@@ -3163,12 +3619,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     {/* Row 6: Special notes */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
                       <div className={CLS_LABEL}>Special notes</div>
-                      <div className={`${CLS_VAL} md:col-span-3`}>
+                      <div className={`${CLS_VAL} md:col-span-3 ${isFieldLocked("security.specialNotes") ? "bg-[#f3f0ef] opacity-75" : ""}`}>
                         <textarea
                           className={CLS_TEXTAREA}
                           rows={Math.max(1, String(security.specialNotes || "").split("\n").length)}
                           value={security.specialNotes}
-                          disabled={isSectionLocked("security")}
+                          disabled={isSectionLocked("security") || isFieldLocked("security.specialNotes")}
                           onChange={(e) => updateSecurity("specialNotes", e.target.value)}
                         />
                       </div>
@@ -3177,8 +3633,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 </div>
 
                 {/* Support Information */}
+                {!salesFilterActive && (
+                <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
@@ -3209,7 +3667,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                 {/* Steps to Raise a Support Ticket */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -3235,7 +3693,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     ].map(([num, title, desc]) => (
                       <div key={num} className="p-3">
                         <div className="mb-1.5 flex items-center gap-2">
-                          <span className="flex h-6 w-6 flex-none items-center justify-center rounded-full bg-dhs-red text-xs font-extrabold text-white">
+                          <span className="dhs-step-num flex h-6 w-6 flex-none items-center justify-center rounded-full bg-dhs-red text-xs font-extrabold leading-none text-white">
                             {num}
                           </span>
                           <b className="text-[13px] text-dhs-dark">{title}</b>
@@ -3248,7 +3706,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                 {/* Escalation Matrix */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -3278,6 +3736,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             {row.telegram && (
                               <a
                                 href={row.telegram}
+                                data-link={row.telegram}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-[11.5px] font-bold text-blue-600 hover:underline"
@@ -3293,18 +3752,21 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     </div>
                   </div>
                 </div>
+                </>
+                )}
               </>
             ),
-          })}
+      });
+    }
 
-          {/* Page 4: Customer Acceptance & Password Policy */}
-          {renderPage({
+    // Page 4: Customer Acceptance & Password Policy
+    if (!salesFilterActive || isSectionShared(activeEditable, "acceptance")) {
+      visiblePages.push({
             key: "page-acceptance",
-            pageNumber: 3 + report.vms.length,
             content: (
               <>
                 <div className={sectionWrapCls("acceptance")}>
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <circle cx="12" cy="12" r="10" />
@@ -3345,17 +3807,24 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           <div className="text-xs font-bold text-[#6b6b6b]">
                             DHS Representative:
                           </div>
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Representative Name"
-                            value={acceptance.representativeName}
-                            disabled={isSectionLocked("acceptance")}
-                            onChange={(e) => updateAcceptance("representativeName", e.target.value)}
-                          />
+                          <div className={isFieldLocked("acceptance.representativeName") ? "rounded bg-[#f3f0ef] opacity-75" : ""}>
+                            <input
+                              className={CLS_INPUT}
+                              placeholder="Representative Name"
+                              value={acceptance.representativeName}
+                              disabled={isSectionLocked("acceptance") || isFieldLocked("acceptance.representativeName")}
+                              onChange={(e) => updateAcceptance("representativeName", e.target.value)}
+                            />
+                          </div>
 
                           <div className="mt-2.5 mb-1.5 flex items-center justify-between">
-                            <span className="text-xs font-bold text-[#6b6b6b]">Signature:</span>
-                            {!isSectionLocked("acceptance") && (
+                            <span className="text-xs font-bold text-[#6b6b6b]">
+                              Signature:
+                              <span className="nocap ml-1.5 font-normal text-[10.5px] text-gray-400">
+                                (Export only &middot; not saved in DB)
+                              </span>
+                            </span>
+                            {!isSectionLocked("acceptance") && !isFieldLocked("acceptance.signatureDataUrl") && (
                               <span className="nocap flex gap-1.5">
                                 <button type="button" className={CLS_SMALL_BTN} onClick={clearSig}>
                                   Clear
@@ -3378,20 +3847,36 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             )}
                           </div>
 
-                          <div className="h-[130px] w-full overflow-hidden rounded-lg border border-[#d9d2d0] bg-white">
-                            <canvas
-                              ref={sigCanvasRef}
-                              width={360}
-                              height={130}
-                              className="block h-[130px] w-full cursor-crosshair touch-none"
-                              onMouseDown={startSigDraw}
-                              onMouseMove={moveSigDraw}
-                              onMouseUp={endSigDraw}
-                              onMouseLeave={endSigDraw}
-                              onTouchStart={startSigDraw}
-                              onTouchMove={moveSigDraw}
-                              onTouchEnd={endSigDraw}
-                            />
+                          <div className={`h-[130px] w-full overflow-hidden rounded-lg border border-[#d9d2d0] ${
+                            isFieldLocked("acceptance.signatureDataUrl") ? "bg-[#f3f0ef] opacity-75" : "bg-white"
+                          }`}>
+                            {isOffscreen ? (
+                              acceptance.signatureDataUrl ? (
+                                <img
+                                  src={acceptance.signatureDataUrl}
+                                  alt="DHS Representative Signature"
+                                  className="block h-[130px] w-full object-contain"
+                                />
+                              ) : null
+                            ) : (
+                              <canvas
+                                ref={sigCanvasRef}
+                                width={360}
+                                height={130}
+                                className={`block h-[130px] w-full touch-none ${
+                                  isSectionLocked("acceptance") || isFieldLocked("acceptance.signatureDataUrl")
+                                    ? "cursor-not-allowed"
+                                    : "cursor-crosshair"
+                                }`}
+                                onMouseDown={startSigDraw}
+                                onMouseMove={moveSigDraw}
+                                onMouseUp={endSigDraw}
+                                onMouseLeave={endSigDraw}
+                                onTouchStart={startSigDraw}
+                                onTouchMove={moveSigDraw}
+                                onTouchEnd={endSigDraw}
+                              />
+                            )}
                           </div>
 
                           <div className="mt-2.5 mb-1 text-xs font-bold text-[#6b6b6b]">Date:</div>
@@ -3399,7 +3884,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             type="date"
                             className={CLS_SELECT}
                             value={acceptance.date}
-                            disabled={isSectionLocked("acceptance")}
+                            disabled={isSectionLocked("acceptance") || isFieldLocked("acceptance.date")}
                             onChange={(e) => updateAcceptance("date", e.target.value)}
                           />
                           <span className="ctl-print hidden font-semibold">{acceptance.date}</span>
@@ -3433,8 +3918,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 </div>
 
                 {/* Password Policy Recommendation */}
+                {!salesFilterActive && (
+                <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <rect x="4" y="11" width="16" height="10" rx="2" />
@@ -3465,18 +3952,21 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                   DHS Cloud is not responsible for any security breach resulting from weak or
                   improperly managed passwords.
                 </div>
+                </>
+                )}
               </>
             ),
-          })}
+      });
+    }
 
-          {/* Page 5: Do's & Don'ts + Closing Footer */}
-          {renderPage({
+    // Page 5: Do's & Don'ts + Closing Footer (Hidden in Sales View — only shared editable sections appear)
+    if (!salesFilterActive) {
+      visiblePages.push({
             key: "page-dosdonts",
-            pageNumber: 4 + report.vms.length,
             content: (
               <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -3550,6 +4040,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                     <span>+91 8069880300</span>
                     <a
                       href="https://web.telegram.org/k/#@dhscloudsupportbot"
+                      data-link="https://web.telegram.org/k/#@dhscloudsupportbot"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-white hover:underline"
@@ -3565,7 +4056,592 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 </div>
               </>
             ),
-          })}
+      });
+    }
+
+    if (salesFilterActive && visiblePages.length === 0) {
+      return (
+        <div className="mx-auto my-8 w-[calc(100%-16px)] max-w-[640px] rounded-2xl border border-amber-300 bg-amber-50 p-6 text-center shadow-sm">
+          <h3 className="m-0 text-base font-extrabold text-amber-900">
+            No Sections Shared on This Link
+          </h3>
+          <p className="mt-2 mb-0 text-xs leading-relaxed text-amber-800">
+            Admin has not enabled any section or VM for editing on this Sales link. Please contact
+            the Admin to share the required section(s).
+          </p>
+        </div>
+      );
+    }
+
+    const dynamicTotal = visiblePages.length;
+    return (
+      <>
+        {visiblePages.map((pg, idx) =>
+          renderPage({
+            ...pg,
+            isFirstPage: idx === 0,
+            pageNumber: idx + 1,
+            pageTotal: dynamicTotal,
+          })
+        )}
+      </>
+    );
+  };
+
+  return (
+    <div className="min-h-screen pb-8">
+      {/* === Password Gate Modal === */}
+      {gateHash && pendingShare && (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <form
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (simpleHash(gatePw.trim()) === gateHash) {
+                applyShareObject(pendingShare);
+                setGateHash("");
+                setPendingShare(null);
+                setGatePw("");
+                setGateErr("");
+              } else {
+                setGateErr("Incorrect password. Please try again.");
+              }
+            }}
+          >
+            <div className="border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
+              <h3 className="m-0 text-base font-extrabold">Protected DHS Delivery Link</h3>
+            </div>
+            <div className="p-5 text-sm">
+              <p className="mt-0 mb-3 text-[#4a4a4a]">
+                This delivery sheet is password protected. Enter the password shared by Admin to
+                open.
+              </p>
+              <input
+                type="password"
+                className="w-full rounded-lg border border-[#d9d2d0] px-3 py-2 text-sm outline-none focus:border-dhs-red"
+                placeholder="Enter password"
+                value={gatePw}
+                onChange={(e) => setGatePw(e.target.value)}
+                autoFocus
+              />
+              {gateErr && (
+                <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                  {gateErr}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="submit"
+                className="rounded-lg bg-dhs-red px-4 py-2 text-xs font-bold text-white hover:bg-dhs-redHover"
+              >
+                Unlock Sheet
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* === Full-Screen Width Sticky Header === */}
+      <header
+        ref={headerRef}
+        id="dhsUnifiedHeader"
+        className={`nocap sticky top-0 z-[200] mb-4 w-full border-b px-4 py-2.5 text-white shadow-lg backdrop-blur md:px-6 ${
+          isSalesMode
+            ? "border-[#263a2e] bg-[#14161c]/95"
+            : "border-[#2b2d38] bg-[#14161c]/95"
+        }`}
+      >
+        <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-3">
+          {/* Left: DHS Portal + DB ON/OFF Badge + Record ID */}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                isSalesMode ? "bg-green-500" : "bg-dhs-red"
+              }`}
+            />
+            <span className="truncate text-sm font-extrabold tracking-wider text-white">
+              {isSalesMode ? "DHS SALES VIEW" : "DHS PORTAL"}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await refreshRecords();
+                  notify("MongoDB connected & records synced!");
+                } catch (err) {
+                  notify(`DB check failed: ${err.message}`, "err");
+                }
+              }}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide transition hover:opacity-90 ${
+                dbStatus === "online"
+                  ? "border border-green-500/40 bg-green-950/90 text-green-300"
+                  : dbStatus === "offline"
+                  ? "border border-red-500/40 bg-red-950/90 text-red-300"
+                  : "border border-gray-600 bg-gray-800 text-gray-200"
+              }`}
+              title={`MongoDB status: ${dbStatus} (click to re-check connection)`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  dbStatus === "online"
+                    ? "bg-green-400"
+                    : dbStatus === "offline"
+                    ? "bg-red-400"
+                    : "bg-amber-300"
+                }`}
+              />
+              {dbStatus === "online" ? "DB ON" : dbStatus === "offline" ? "DB OFF" : "DB..."}
+            </button>
+            {!isSalesMode && adminUser && (
+              <span
+                className={`hidden rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider sm:inline-flex ${
+                  isSuperUser
+                    ? "border border-amber-400/50 bg-amber-500/20 text-amber-300"
+                    : "border border-white/15 bg-white/10 text-gray-300"
+                }`}
+                title={
+                  isSuperUser
+                    ? "Super Admin: Full status override permissions"
+                    : "Standard User: Manual status changes are restricted (Super Admin only)"
+                }
+              >
+                {isSuperUser ? "★ Super User" : adminUser.username || "User"}
+              </span>
+            )}
+            {report.id && (
+              <span className="hidden rounded-md bg-[#232632] px-2 py-0.5 text-[11px] font-bold text-gray-200 lg:inline-block">
+                {report.id}
+              </span>
+            )}
+            {isDirty && (
+              <span
+                className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+                title="Unsaved changes"
+              />
+            )}
+          </div>
+
+          {/* Center: Main Action Bar */}
+          {!isSalesMode ? (
+            <nav className="hidden items-center gap-1.5 md:flex">
+              <button
+                type="button"
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  !showAdminModal
+                    ? "bg-white/15 text-white"
+                    : "text-gray-300 hover:bg-white/10 hover:text-white"
+                }`}
+                onClick={closeAllModals}
+              >
+                Sheet
+              </button>
+              <button
+                type="button"
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  showAdminModal
+                    ? "bg-dhs-red text-white shadow-sm"
+                    : "text-gray-300 hover:bg-white/10 hover:text-white"
+                }`}
+                onClick={() => {
+                  const opening = !showAdminModal;
+                  closeAllModals();
+                  if (opening) {
+                    setActiveModal("admin");
+                    refreshRecords().catch(() => {});
+                  }
+                }}
+              >
+                Admin ({totalSavedVms})
+              </button>
+
+              <span className="mx-1 h-5 w-px bg-[#2e3140]" />
+
+              <button
+                type="button"
+                className="rounded-lg border border-dhs-red/40 bg-dhs-red/15 px-3 py-1.5 text-xs font-bold text-[#ff8b70] transition hover:bg-dhs-red hover:text-white"
+                onClick={handleAddVm}
+              >
+                + Add VM
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-green-600/90 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-green-600"
+                onClick={() => {
+                  closeAllModals();
+                  handleSave();
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  showShare
+                    ? "bg-dhs-red text-white font-bold"
+                    : "text-gray-200 hover:bg-white/10 hover:text-white"
+                }`}
+                onClick={() => {
+                  const opening = !showShare;
+                  closeAllModals();
+                  if (opening) {
+                    setShareTokenSeed(report.shareToken || Math.random().toString(36).slice(2, 8));
+                    setActiveModal("share");
+                  }
+                }}
+              >
+                Share
+              </button>
+              <button
+                type="button"
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:bg-white/10 hover:text-white"
+                onClick={() => {
+                  closeAllModals();
+                  handleToggleSalesPreview();
+                }}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white"
+                onClick={handleReset}
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                title="Temporary: Auto-fill random test data"
+                className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500 hover:text-black"
+                onClick={handleAutoFillTest}
+              >
+                ⚡ Test Fill
+              </button>
+            </nav>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="rounded-lg bg-green-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-green-700"
+                onClick={handleSave}
+              >
+                Submit to MongoDB
+              </button>
+              {isPreviewMode && (
+                <button
+                  type="button"
+                  className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/10"
+                  onClick={handleToggleSalesPreview}
+                >
+                  Exit Preview
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Right: Status + Features Modal + Logout + Mobile Menu Modal */}
+          <div className="flex shrink-0 items-center gap-2">
+            {report.status && (
+              <span
+                className={`hidden rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase sm:inline-flex ${statusChipCls(
+                  report.status
+                )}`}
+              >
+                {report.status.replace("_", " ")}
+              </span>
+            )}
+
+            {!isSalesMode && (
+              <button
+                type="button"
+                className={`inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs font-bold text-white md:hidden ${
+                  activeModal === "mobile-menu"
+                    ? "border-dhs-red bg-dhs-red"
+                    : "border-[#383b4a] bg-[#242630]"
+                }`}
+                onClick={() =>
+                  setActiveModal((cur) => (cur === "mobile-menu" ? null : "mobile-menu"))
+                }
+              >
+                Menu ☰
+              </button>
+            )}
+
+            {!isSalesMode && (
+              <button
+                type="button"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold text-white shadow transition ${
+                  activeModal === "features"
+                    ? "border-dhs-red bg-dhs-red"
+                    : "border-[#383b4a] bg-[#242630] hover:border-dhs-red hover:bg-[#2c2f3d]"
+                }`}
+                onClick={() =>
+                  setActiveModal((cur) => (cur === "features" ? null : "features"))
+                }
+              >
+                <span>⚙</span>
+                <span>{exporting ? "Exporting..." : "Features & Download"}</span>
+              </button>
+            )}
+
+            {!isSalesMode && onLogout && (
+              <button
+                type="button"
+                title={`Signed in as ${adminUser?.username || "admin"}`}
+                className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-gray-200 transition hover:border-red-400/60 hover:bg-red-500/20 hover:text-white"
+                onClick={handleRequestLogout}
+              >
+                Logout
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* === Last Downloaded File & Password Banner (stays visible even after auto-reset) === */}
+      {lastDownloadInfo && !isSalesMode && (
+        <div className="nocap mx-auto mb-4 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center gap-3 rounded-xl border border-green-200 bg-white px-4 py-3 text-xs shadow-md">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-700">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 13l4 4L19 7" />
+            </svg>
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-green-700">
+                Download Ready
+              </span>
+              <span className="truncate rounded bg-[#f6f1f0] px-2 py-0.5 font-mono text-[11.5px] font-bold text-dhs-dark">
+                {lastDownloadInfo.files.join(", ")}
+              </span>
+            </div>
+            {lastDownloadInfo.passwordProtected ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#4a4a4a]">
+                <span>
+                  {lastDownloadInfo.format === "pdf" ? "Open Password:" : "ZIP Password:"}{" "}
+                  <b className="rounded bg-green-50 px-1.5 py-0.5 font-mono text-green-900">
+                    {lastDownloadInfo.userPassword}
+                  </b>
+                </span>
+              </div>
+            ) : (
+              <div className="mt-1 text-[11.5px] text-[#6b6b6b]">No password protection</div>
+            )}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {lastDownloadInfo.passwordProtected && (
+              <button
+                type="button"
+                className="rounded-lg bg-green-700 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-green-800"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(lastDownloadInfo.userPassword);
+                    notify(`Copied password: ${lastDownloadInfo.userPassword}`);
+                  } catch {
+                    notify("Copy failed", "err");
+                  }
+                }}
+              >
+                Copy Password
+              </button>
+            )}
+            <button
+              type="button"
+              title="Dismiss"
+              className="rounded-lg border border-dhs-border bg-[#faf8f7] px-2.5 py-1.5 text-[11px] font-bold text-dhs-dark transition hover:bg-gray-100"
+              onClick={() => setLastDownloadInfo(null)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* === Sales View Pre-Filled Lock Info Banner === */}
+      {isSalesMode && salesConfig?.lockPrefilled && (
+        <div className="nocap mx-auto mb-4 flex w-[calc(100%-16px)] max-w-[800px] items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-950 shadow-sm">
+          <span className="text-sm">🔒</span>
+          <span>
+            <b>Pre-filled fields are locked:</b> Only the empty fields in the shared section(s)
+            below can be edited and submitted.
+          </span>
+        </div>
+      )}
+
+      {/* === Always-Mounted A4 Delivery Sheet === */}
+      <div id="pages">{renderSheetPages(report, false)}</div>
+
+      {/* === Admin Panel Modal === */}
+      {showAdminModal && !isSalesMode && (
+        <AdminPanel
+          records={records}
+          activeId={report.id}
+          dbStatus={dbStatus}
+          isSuperUser={isSuperUser}
+          excelFileName={excelFileName}
+          onSyncExcel={handleSyncLinkedExcelNow}
+          onLinkExcel={() => handleLinkExistingExcel({ resumePending: false })}
+          exporting={exporting}
+          onExportRecord={handleExportAdminRecord}
+          onClose={closeAllModals}
+          onRefresh={async () => {
+            try {
+              await refreshRecords();
+              notify("Refreshed from MongoDB.");
+            } catch (err) {
+              notify(err.message, "err");
+            }
+          }}
+          onNewSheet={() => {
+            setReport(createInitialReport());
+            setTestFillActive(false);
+            setErrors({});
+            setHasValidated(false);
+            setIsDirty(false);
+            closeAllModals();
+            notify("Started a new blank sheet.");
+          }}
+          onEditRecord={(rec, focusVmId = null) => {
+            const norm = normalizeReport(rec);
+            setReport(norm);
+            setTestFillActive(false);
+            setErrors({});
+            setHasValidated(false);
+            setIsDirty(false);
+            closeAllModals();
+            if (focusVmId) {
+              setScrollToVmId(focusVmId);
+            }
+            notify(`Loaded record ${rec.id}`);
+          }}
+          onStatusChange={async (id, nextStatus, vmIdx = null, superOverride = false) => {
+            if (!isSuperUser && !superOverride) {
+              notify(
+                "Only Super Admin can manually change status. Download the PDF/report to mark as Delivered.",
+                "err"
+              );
+              return;
+            }
+            // Request Excel write permission IMMEDIATELY inside click/change gesture before async API calls
+            if (excelHandleRef.current) {
+              await ensureExcelWritePermission();
+            }
+            try {
+              const updated = await vmApi.updateStatus(id, nextStatus, {
+                vmIndex: vmIdx,
+                superUser: isSuperUser || superOverride,
+              });
+              const fresh = await refreshRecords();
+              const listForExcel =
+                Array.isArray(fresh) && fresh.length
+                  ? fresh
+                  : mergeRecordIntoList(records, updated);
+
+              if (report.id === id && updated) {
+                setReport(normalizeReport(updated));
+              }
+
+              if (excelHandleRef.current) {
+                const syncRes = await writeExcelToLinkedFile(listForExcel, { requestPerm: true });
+                if (syncRes.ok) {
+                  notify(
+                    `Status updated to ${nextStatus} & auto-synced to ${syncRes.name} (${syncRes.count} VM rows)`
+                  );
+                } else if (syncRes.reason === "locked") {
+                  notify(
+                    `Status updated to ${nextStatus} in MongoDB, but ${excelFileName || "Excel file"} is open in Excel. Close it & click Sync Excel.`,
+                    "warn"
+                  );
+                } else {
+                  notify(
+                    `Status updated to ${nextStatus} in MongoDB. Click Sync Excel to grant write permission for ${excelFileName || "linked file"}.`,
+                    "warn"
+                  );
+                }
+              } else {
+                notify(
+                  `Status updated to ${nextStatus} in MongoDB. Link an Excel (.xlsx) sheet to auto-sync changes.`,
+                  "warn"
+                );
+              }
+            } catch (err) {
+              notify(err.message, "err");
+            }
+          }}
+          onCopyLink={copyDashboardRecordLink}
+          onRevokeRecord={async (id) => {
+            try {
+              await vmApi.updateShare(id, { shareRevoked: true });
+              await refreshRecords();
+              if (report.id === id) setReport((r) => ({ ...r, shareRevoked: true }));
+              notify(`Revoked link for ${id}`, "warn");
+            } catch (err) {
+              notify(err.message, "err");
+            }
+          }}
+          onDeleteRecord={async (id, vmIdx = null) => {
+            if (excelHandleRef.current) {
+              await ensureExcelWritePermission();
+            }
+            try {
+              const targetRec = records.find((r) => (r.id || r.recordId) === id);
+              const hasMultipleVms =
+                targetRec &&
+                Array.isArray(targetRec.vms) &&
+                targetRec.vms.length > 1 &&
+                typeof vmIdx === "number" &&
+                vmIdx >= 0 &&
+                vmIdx < targetRec.vms.length;
+
+              if (hasMultipleVms) {
+                const removedIp = targetRec.vms[vmIdx]?.publicIp || `VM ${vmIdx + 1}`;
+                const nextVms = targetRec.vms.filter((_, i) => i !== vmIdx);
+                const updatedPayload = buildMongoPayload({ ...targetRec, vms: nextVms });
+                const saved = await vmApi.saveVm(updatedPayload, targetRec.status);
+                if (report.id === id) {
+                  setReport(normalizeReport(saved));
+                }
+                const fresh = await refreshRecords();
+                if (excelHandleRef.current) {
+                  await writeExcelToLinkedFile(Array.isArray(fresh) ? fresh : [], {
+                    requestPerm: true,
+                  });
+                }
+                notify(`Deleted VM (${removedIp}) from ${id} & synced Excel`, "warn");
+              } else {
+                await vmApi.deleteVm(id);
+                const fresh = await refreshRecords();
+                if (excelHandleRef.current) {
+                  await writeExcelToLinkedFile(Array.isArray(fresh) ? fresh : [], {
+                    requestPerm: true,
+                  });
+                }
+                notify(`Deleted ${id} from MongoDB & synced Excel`, "warn");
+              }
+            } catch (err) {
+              notify(err.message, "err");
+            }
+          }}
+          onDeleteAll={handleDeleteAll}
+        />
+      )}
+
+      {/* === Hidden Offscreen Exact-Sheet Stage for Admin Panel PDF/Word/Image Export === */}
+      {adminExportReport && (
+        <div
+          ref={adminExportStageRef}
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            left: "-12000px",
+            top: 0,
+            width: "800px",
+            pointerEvents: "none",
+            zIndex: -1,
+            background: "#ffffff",
+          }}
+        >
+          {renderSheetPages(adminExportReport, true)}
         </div>
       )}
 
@@ -3592,11 +4668,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
       {/* === Share With Sales Modal (MongoDB Only) === */}
       {showShare && (
         <div
-          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-2 sm:p-4"
-          onClick={() => setShowShare(false)}
+          role="dialog"
+          aria-modal="true"
+          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px] sm:p-4"
+          onClick={closeAllModals}
         >
           <div
-            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3.5 text-white">
@@ -3604,7 +4682,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
               <button
                 type="button"
                 className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
-                onClick={() => setShowShare(false)}
+                onClick={closeAllModals}
               >
                 ×
               </button>
@@ -3619,14 +4697,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
               )}
 
               <div className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
-                Select which sections Sales can edit. Unchecked sections and Add/Remove VM stay
-                locked.
+                Only the checked section(s) and VM(s) below will be <b>visible and editable</b> in
+                Sales View. Unchecked sections and VMs stay completely hidden from Sales.
               </div>
 
-              <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {[
                   ["customer", "1. Customer & Service Details"],
-                  ["vms", "2. VM Config & Credentials"],
                   ["security", "3. Security & Backup"],
                   ["acceptance", "6. DHS Representative"],
                 ].map(([key, label]) => (
@@ -3649,6 +4726,77 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 ))}
               </div>
 
+              {/* Per-VM Granular Share Picker */}
+              <div className="mb-3 rounded-xl border border-dhs-border bg-[#faf8f7] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#6b6b6b]">
+                    2. Virtual Machines ({report.vms.length}) &mdash; Select Specific VM(s)
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {report.vms.map((vm, vIdx) => {
+                    const cfgOn = editableShareSections.vmConfigIds.includes(vm.id);
+                    const credsOn = editableShareSections.vmCredsIds.includes(vm.id);
+                    const bothOn = cfgOn && credsOn;
+                    return (
+                      <div
+                        key={vm.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                          cfgOn || credsOn
+                            ? "border-green-500 bg-green-50/70"
+                            : "border-dhs-border bg-white"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="mr-1.5 inline-flex items-center rounded-full bg-dhs-red px-2 py-0.5 text-[10px] font-extrabold text-white">
+                            VM {vIdx + 1}
+                          </span>
+                          <span className="font-bold text-dhs-dark">
+                            {vm.hostName || "Unnamed VM"}
+                          </span>
+                          {vm.publicIp && (
+                            <span className="ml-1.5 font-mono text-[11px] text-[#6b6b6b]">
+                              ({vm.publicIp})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-dhs-border bg-white px-2 py-1 text-[11px] font-semibold text-dhs-dark">
+                            <input
+                              type="checkbox"
+                              className="accent-dhs-red"
+                              checked={cfgOn}
+                              onChange={() => toggleShareSection("vmConfig", vm.id)}
+                            />
+                            <span>VM Config</span>
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-dhs-border bg-white px-2 py-1 text-[11px] font-semibold text-dhs-dark">
+                            <input
+                              type="checkbox"
+                              className="accent-dhs-red"
+                              checked={credsOn}
+                              onChange={() => toggleShareSection("vmCreds", vm.id)}
+                            />
+                            <span>Credentials</span>
+                          </label>
+                          <button
+                            type="button"
+                            className={`rounded px-2 py-1 text-[10px] font-extrabold transition ${
+                              bothOn
+                                ? "bg-gray-200 text-gray-700 hover:bg-gray-300"
+                                : "bg-dhs-dark text-white hover:bg-black"
+                            }`}
+                            onClick={() => setVmFullShare(vm.id, !bothOn)}
+                          >
+                            {bothOn ? "Clear" : "Full VM"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <label className="mb-3 flex cursor-pointer items-center gap-2 rounded-lg border border-green-600 bg-green-50 px-3 py-2 text-xs font-semibold text-green-900">
                 <input
                   type="checkbox"
@@ -3656,7 +4804,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                   checked={shareLockPrefilled}
                   onChange={(e) => setShareLockPrefilled(e.target.checked)}
                 />
-                <span>Lock already pre-filled customer fields for Sales</span>
+                <span>Lock all pre-filled fields across shared sections (only empty fields editable)</span>
               </label>
 
               <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -3723,6 +4871,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 type="button"
                 className="rounded border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
                 onClick={() => {
+                  if (!hasAnySharedSelection(editableShareSections, report.vms)) {
+                    notify("Select at least one section or VM to share first.", "warn");
+                    return;
+                  }
                   const next = Math.random().toString(36).slice(2, 8);
                   setShareTokenSeed(next);
                   markPendingSales(next, shareExpiresAt);
@@ -3735,7 +4887,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 type="button"
                 className="rounded border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
                 onClick={() => {
-                  setShowShare(false);
+                  if (!hasAnySharedSelection(editableShareSections, report.vms)) {
+                    notify("Select at least one section or VM to preview Sales View.", "warn");
+                    return;
+                  }
+                  closeAllModals();
                   handleToggleSalesPreview();
                 }}
               >
@@ -3745,6 +4901,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 type="button"
                 className="rounded bg-dhs-red px-3.5 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
                 onClick={async () => {
+                  if (!hasAnySharedSelection(editableShareSections, report.vms)) {
+                    notify("Select at least one section or VM to share before copying link.", "warn");
+                    return;
+                  }
                   try {
                     await markPendingSales(shareTokenSeed, shareExpiresAt);
                     await navigator.clipboard.writeText(shareUrl);
@@ -3755,6 +4915,725 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                 }}
               >
                 Copy Share Link
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === Features & Download Modal === */}
+      {activeModal === "features" && !isSalesMode && (
+        <div
+          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
+          onClick={closeAllModals}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                <span className="text-base">⚙</span>
+                <h3 className="m-0 text-base font-extrabold">Features &amp; Export Options</h3>
+              </div>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={closeAllModals}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-5 overflow-y-auto p-5 text-[13px] text-[#2e2e2e]">
+              {/* EXPORT / DOWNLOAD SECTION */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#6b6b6b]">
+                    Export / Download
+                  </span>
+                  <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                    Open Password: {report.customer?.contact ? getFirstMobilePassword(report) : "Enter 1st Mobile No"}
+                  </span>
+                </div>
+
+                {report.vms.length > 1 && (
+                  <div className="mb-3 rounded-xl border border-dhs-border bg-[#faf8f7] p-2.5">
+                    <div className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#6b6b6b]">
+                      Multi-VM Mode ({report.vms.length} VMs)
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                          multiVmDownloadMode === "separate"
+                            ? "bg-dhs-red text-white shadow-sm"
+                            : "border border-dhs-border bg-white text-dhs-dark hover:bg-gray-50"
+                        }`}
+                        onClick={() => setMultiVmDownloadMode("separate")}
+                      >
+                        Separate Files ({report.vms.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                          multiVmDownloadMode === "combined"
+                            ? "bg-dhs-red text-white shadow-sm"
+                            : "border border-dhs-border bg-white text-dhs-dark hover:bg-gray-50"
+                        }`}
+                        onClick={() => setMultiVmDownloadMode("combined")}
+                      >
+                        All VMs in 1 File
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {[
+                    ["PDF (Password Protected)", () => runDownloadExport("pdf", true), true],
+                    ["PDF (No Password)", () => runDownloadExport("pdf", false), false],
+                    ["Word .docx (Protected ZIP)", () => runDownloadExport("word", true), false],
+                    ["Word .docx (No Password)", () => runDownloadExport("word", false), false],
+                    ["Image PNG (Protected ZIP)", () => runDownloadExport("image", true), false],
+                    ["Image PNG (No Password)", () => runDownloadExport("image", false), false],
+                  ].map(([label, fn, primary]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={exporting}
+                      className={`w-full rounded-lg px-3.5 py-2.5 text-left text-xs font-bold transition disabled:opacity-50 ${
+                        primary
+                          ? "bg-dhs-red text-white shadow-sm hover:bg-dhs-redHover"
+                          : "border border-dhs-border bg-[#faf8f7] text-dhs-dark hover:border-dhs-red hover:bg-white"
+                      }`}
+                      onClick={fn}
+                    >
+                      {exporting ? "Exporting..." : label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    className="w-full rounded-lg border border-dhs-border bg-white px-3.5 py-2 text-center text-xs font-bold text-dhs-dark transition hover:border-dhs-dark hover:bg-gray-50 sm:col-span-2"
+                    onClick={() => {
+                      closeAllModals();
+                      if (runStrictValidation()) window.print();
+                    }}
+                  >
+                    Print / Save as PDF
+                  </button>
+                </div>
+              </div>
+
+              <div className="h-px bg-dhs-border" />
+
+              {/* REPORT FEATURES SECTION */}
+              <div>
+                <div className="mb-2.5 text-[11px] font-extrabold uppercase tracking-wider text-[#6b6b6b]">
+                  Report Features
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {[
+                    ["autoResetAfterDownload", "Reset automatically after download"],
+                    ["hidePasswords", "Hide passwords in downloaded file"],
+                    ["showWatermark", "Show logo watermark"],
+                    ["hideRepIfEmpty", "Hide DHS Rep box if empty in export"],
+                  ].map(([key, label]) => (
+                    <label
+                      key={key}
+                      className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2 text-xs font-semibold text-dhs-dark"
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-dhs-red"
+                        checked={options[key]}
+                        onChange={(e) =>
+                          setOptions((o) => ({ ...o, [key]: e.target.checked }))
+                        }
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <label className="mt-3 flex items-center gap-3 rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2 text-xs font-semibold text-dhs-dark">
+                  <span className="shrink-0">Watermark transparency</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="30"
+                    className="flex-1 accent-dhs-red"
+                    value={options.watermarkOpacity}
+                    onChange={(e) =>
+                      setOptions((o) => ({ ...o, watermarkOpacity: Number(e.target.value) }))
+                    }
+                  />
+                  <span className="w-9 text-right font-extrabold text-dhs-red">
+                    {options.watermarkOpacity}%
+                  </span>
+                </label>
+              </div>
+
+              <div className="h-px bg-dhs-border" />
+
+              {/* LOCAL EXCEL AUTO-LOG SECTION */}
+              <div>
+                <div className="mb-2.5 text-[11px] font-extrabold uppercase tracking-wider text-[#6b6b6b]">
+                  Local Excel Auto-Log
+                </div>
+
+                <label className="mb-3 flex cursor-pointer items-center gap-2.5 rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-xs font-semibold text-dhs-dark">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-dhs-red"
+                    checked={options.autoExcelOnPdf}
+                    onChange={(e) =>
+                      setOptions((o) => ({ ...o, autoExcelOnPdf: e.target.checked }))
+                    }
+                  />
+                  <span>Auto-update local Excel after download</span>
+                </label>
+
+                {excelFileName && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-xs font-semibold text-green-900">
+                    <span className="truncate" title={excelFileName}>
+                      Linked: <b>{excelFileName}</b>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="rounded-md bg-green-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-green-800"
+                        onClick={handleSyncLinkedExcelNow}
+                      >
+                        Sync Now
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                        onClick={handleUnlinkExcel}
+                      >
+                        Unlink
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    className="w-full rounded-lg bg-[#16a34a] px-3.5 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#15803d]"
+                    onClick={() => handleLinkExistingExcel({ resumePending: false })}
+                  >
+                    Link Existing Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full rounded-lg bg-dhs-dark px-3.5 py-2.5 text-xs font-extrabold text-white transition hover:bg-black"
+                    onClick={() => handleCreateMasterExcel({ resumePending: false })}
+                  >
+                    Create Master Excel (.xlsx)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                onClick={closeAllModals}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === First-Time / Unlinked Local Excel Setup Modal (Shown Before Download) === */}
+      {activeModal === "excel-setup" && !isSalesMode && (
+        <div
+          className="nocap fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[1px]"
+          onClick={() => {
+            setPendingDownload(null);
+            closeAllModals();
+          }}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
+              <h3 className="m-0 text-base font-extrabold">Set Up Local Excel Auto-Log</h3>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={() => {
+                  setPendingDownload(null);
+                  closeAllModals();
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+              <p className="m-0">
+                <b>Auto-update local Excel after download</b> is enabled, but no local Excel (<code>.xlsx</code>) sheet is currently linked.
+              </p>
+              <div className="rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-950">
+                <ul className="m-0 list-disc space-y-1.5 pl-4">
+                  <li>
+                    If you already have a <b>blank</b> <code>.xlsx</code> sheet and want to link it, click <b>Link Existing Excel (.xlsx)</b>.
+                  </li>
+                  <li>
+                    If you do not have a blank sheet yet, click <b>Create Master Excel (.xlsx)</b> to automatically create and link a new master log file.
+                  </li>
+                </ul>
+              </div>
+              <p className="m-0 text-xs text-[#6b6b6b]">
+                Once linked or created, your selected report will download immediately and automatically log this VM delivery.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="mr-auto rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs font-bold text-[#6b6b6b] hover:bg-gray-50"
+                onClick={async () => {
+                  const nextJob = pendingDownload;
+                  setPendingDownload(null);
+                  if (nextJob?.source === "admin") {
+                    setActiveModal("admin");
+                  } else {
+                    closeAllModals();
+                  }
+                  if (nextJob) {
+                    await resumePendingDownloadJob(nextJob, { skipExcel: true });
+                  }
+                }}
+              >
+                Skip Excel &amp; Download
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-[#16a34a] px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-[#15803d]"
+                onClick={() => handleLinkExistingExcel({ resumePending: true })}
+              >
+                Link Existing Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-dhs-red px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-dhs-redHover"
+                onClick={() => handleCreateMasterExcel({ resumePending: true })}
+              >
+                Create Master Excel (.xlsx)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === Non-Blank Sheet Rejection Modal === */}
+      {activeModal === "excel-nonblank" && !isSalesMode && (
+        <div
+          className="nocap fixed inset-0 z-[10001] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[1px]"
+          onClick={() => {
+            setPendingDownload(null);
+            closeAllModals();
+          }}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
+              <h3 className="m-0 text-base font-extrabold">Unable to Link Selected Sheet</h3>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={() => {
+                  setPendingDownload(null);
+                  closeAllModals();
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+              <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-red-600 text-xs font-extrabold text-white">
+                  !
+                </span>
+                <div>
+                  <div className="font-bold">
+                    The file &ldquo;{nonBlankFileName}&rdquo; cannot be linked because it already contains existing data.
+                  </div>
+                  <p className="mt-1 mb-0 leading-relaxed text-red-800">
+                    To protect your existing records and prevent formatting conflicts, only a completely blank <code>.xlsx</code> sheet can be linked.
+                  </p>
+                </div>
+              </div>
+
+              <p className="m-0 text-xs text-[#4a4a4a]">
+                Please use the <b>Create Master Excel (.xlsx)</b> option below to generate a fresh master sheet automatically, or create a brand-new blank <code>.xlsx</code> file on your computer and link it.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-3.5 py-2 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                onClick={() => {
+                  setPendingDownload(null);
+                  closeAllModals();
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-green-600 bg-green-50 px-3.5 py-2 text-xs font-extrabold text-green-900 hover:bg-green-100"
+                onClick={() => handleLinkExistingExcel({ resumePending: Boolean(pendingDownload) })}
+              >
+                Select Another Blank Sheet
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-dhs-red px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-dhs-redHover"
+                onClick={() => handleCreateMasterExcel({ resumePending: Boolean(pendingDownload) })}
+              >
+                Create Master Excel (.xlsx)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === Countries Multi-Select Modal === */}
+      {activeModal === "countries" && countryModalVmIdx !== null && report.vms[countryModalVmIdx] && (
+        <div
+          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
+          onClick={closeAllModals}
+        >
+          {(() => {
+            const vm = report.vms[countryModalVmIdx];
+            const selectedCountries = String(vm.countriesAllowed || "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const filteredCountries = ALL_COUNTRIES.filter((c) =>
+              c.toLowerCase().includes(countrySearch.trim().toLowerCase())
+            );
+            const toggleCountry = (country) => {
+              const exists = selectedCountries.includes(country);
+              const next = exists
+                ? selectedCountries.filter((c) => c !== country)
+                : [...selectedCountries, country];
+              updateVm(countryModalVmIdx, "countriesAllowed", next.join(", "));
+            };
+
+            return (
+              <div
+                className="flex max-h-[86vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3 text-white">
+                  <div>
+                    <h3 className="m-0 text-sm font-extrabold">
+                      Countries Allowed &mdash; VM {countryModalVmIdx + 1}
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-gray-300">
+                      {selectedCountries.length} selected
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                    onClick={closeAllModals}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="border-b border-dhs-border bg-[#faf8f7] p-3">
+                  <input
+                    type="text"
+                    className="mb-2 w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                    placeholder="Search country..."
+                    value={countrySearch}
+                    onChange={(e) => setCountrySearch(e.target.value)}
+                    autoFocus
+                  />
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      className="rounded-md bg-dhs-dark px-2.5 py-1 text-[11px] font-bold text-white hover:bg-black"
+                      onClick={() => updateVm(countryModalVmIdx, "countriesAllowed", "All Countries")}
+                    >
+                      All Countries
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                      onClick={() => updateVm(countryModalVmIdx, "countriesAllowed", "")}
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 space-y-1 overflow-y-auto p-3">
+                  {filteredCountries.map((c) => {
+                    const checked = selectedCountries.includes(c);
+                    return (
+                      <label
+                        key={c}
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs transition ${
+                          checked
+                            ? "bg-green-50 font-bold text-green-900"
+                            : "hover:bg-gray-100"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-dhs-red"
+                          checked={checked}
+                          onChange={() => toggleCountry(c)}
+                        />
+                        <span>{c}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-4 py-3">
+                  <button
+                    type="button"
+                    className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
+                    onClick={closeAllModals}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* === Mobile Navigation Modal === */}
+      {activeModal === "mobile-menu" && !isSalesMode && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px] md:hidden"
+          onClick={closeAllModals}
+        >
+          <div
+            className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3.5 text-white">
+              <h3 className="m-0 text-sm font-extrabold tracking-wide">PORTAL MENU</h3>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={closeAllModals}
+              >
+                ×
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 p-4">
+              <button
+                type="button"
+                className="rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
+                onClick={closeAllModals}
+              >
+                Sheet View
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
+                onClick={() => {
+                  closeAllModals();
+                  setActiveModal("admin");
+                  refreshRecords().catch(() => {});
+                }}
+              >
+                Admin ({totalSavedVms})
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-dhs-red/40 bg-dhs-red/10 px-3 py-2.5 text-left text-xs font-bold text-dhs-red"
+                onClick={handleAddVm}
+              >
+                + Add VM
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-green-600 px-3 py-2.5 text-left text-xs font-bold text-white"
+                onClick={() => {
+                  closeAllModals();
+                  handleSave();
+                }}
+              >
+                Save to DB
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-dhs-border bg-white px-3 py-2.5 text-left text-xs font-bold text-dhs-dark"
+                onClick={() => {
+                  closeAllModals();
+                  setShareTokenSeed(report.shareToken || Math.random().toString(36).slice(2, 8));
+                  setActiveModal("share");
+                }}
+              >
+                Share Link
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-dhs-border bg-white px-3 py-2.5 text-left text-xs font-bold text-dhs-dark"
+                onClick={() => {
+                  closeAllModals();
+                  handleToggleSalesPreview();
+                }}
+              >
+                Sales Preview
+              </button>
+              <button
+                type="button"
+                className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-center text-xs font-bold text-amber-900"
+                onClick={handleAutoFillTest}
+              >
+                ⚡ Auto-Fill Random Test Data
+              </button>
+              <button
+                type="button"
+                className="col-span-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-center text-xs font-bold text-red-700"
+                onClick={handleReset}
+              >
+                Reset Form
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === Reusable Confirmation Modal (Reset Form / Delete All / Logout) === */}
+      {activeModal === "confirm" && confirmModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="nocap fixed inset-0 z-[10002] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          onClick={() => {
+            const back = confirmModal.returnTo;
+            setConfirmModal(null);
+            setActiveModal(back || null);
+          }}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
+              <h3 className="m-0 text-base font-extrabold">{confirmModal.title}</h3>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={() => {
+                  const back = confirmModal.returnTo;
+                  setConfirmModal(null);
+                  setActiveModal(back || null);
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+              {confirmModal.message}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                onClick={() => {
+                  const back = confirmModal.returnTo;
+                  setConfirmModal(null);
+                  setActiveModal(back || null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white ${
+                  confirmModal.danger
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-dhs-red hover:bg-dhs-redHover"
+                }`}
+                onClick={async () => {
+                  const fn = confirmModal.onConfirm;
+                  const back = confirmModal.returnTo;
+                  setConfirmModal(null);
+                  setActiveModal(back || null);
+                  if (fn) await fn();
+                }}
+              >
+                {confirmModal.confirmLabel || "Confirm"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === MongoDB Save Error Modal === */}
+      {activeModal === "db-error" && dbErrorModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="nocap fixed inset-0 z-[10005] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          onClick={closeAllModals}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
+              <h3 className="m-0 text-base font-extrabold">{dbErrorModal.title}</h3>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={closeAllModals}
+              >
+                ×
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 font-mono text-xs font-bold text-red-900">
+                {dbErrorModal.message}
+              </div>
+              <p className="m-0 text-xs text-[#4a4a4a]">{dbErrorModal.hint}</p>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                onClick={closeAllModals}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
+                onClick={() => {
+                  closeAllModals();
+                  handleSave();
+                }}
+              >
+                Retry Save to MongoDB
               </button>
             </div>
           </div>

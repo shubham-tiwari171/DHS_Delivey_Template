@@ -89,8 +89,6 @@ export const RAM_OPTIONS = [
 
 export const DRIVE_LETTERS = [
   "A:", "B:", "C:", "D:", "E:", "F:", "G:", "H:", "I:", "J:", "K:", "L:", "M:", "N:", "O:", "P:", "Q:", "R:", "S:", "T:", "U:", "V:", "W:", "X:", "Y:", "Z:",
-  "/ (Root)",
-  "/data",
 ];
 
 export const BACKUP_PRESETS = [
@@ -105,7 +103,7 @@ export const DEFAULT_FIREWALL_PORTS =
   "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030";
 
 export const RECORD_STATUSES = [
-  { value: "DRAFT", label: "Draft" },
+  { value: "SAVED", label: "Saved" },
   { value: "PENDING_SALES", label: "Pending Sales" },
   { value: "SUBMITTED", label: "Submitted" },
   { value: "DELIVERED", label: "Delivered" },
@@ -178,7 +176,7 @@ export function createEmptyVm() {
 export function createInitialReport() {
   return {
     id: "",
-    status: "DRAFT",
+    status: "SAVED",
     updatedAt: "",
     shareToken: "",
     shareRevoked: false,

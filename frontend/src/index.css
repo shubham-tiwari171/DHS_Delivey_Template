@@ -6,18 +6,62 @@
   body {
     @apply m-0 bg-dhs-bg font-sans text-[#2e2e2e] overflow-x-hidden;
   }
+  /* Fix html2canvas + Tailwind Preflight text baseline shift:
+     html2canvas measures font ascent using an inline <span> + <img> probe in document.body.
+     Tailwind Preflight's `img { display: block }` forces that probe onto a new line,
+     shifting EVERY text node in exported PDF/Word/PNG downward by ~6-8px. */
+  img {
+    display: inline-block;
+  }
 }
 
-/* Capture & Print mode visibility rules for PDF/PNG export */
-body.cap .nocap,
-body.cap .ctl-input {
+/* Capture & Print mode visibility rules for PDF/Word/PNG export */
+body.cap > div > img {
+  display: inline !important;
+}
+body.cap .page .nocap,
+body.cap .page .ctl-input {
   display: none !important;
 }
 body.cap .ctl-print {
   display: inline !important;
+  line-height: 1.4 !important;
+}
+body.cap .ctl-print-block {
+  display: block !important;
+  line-height: 1.4 !important;
 }
 body.cap .dhs-rep-hide {
   display: none !important;
+}
+body.cap .page {
+  width: 800px !important;
+  min-width: 800px !important;
+  max-width: 800px !important;
+  min-height: 1131px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-shadow: none !important;
+}
+body.cap .dhs-badge-vm {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1.1 !important;
+  padding: 4px 10px !important;
+}
+body.cap .dhs-badge-ready {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1.1 !important;
+  padding: 5px 12px !important;
+}
+body.cap .dhs-step-num {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1 !important;
 }
 
 @media print {
@@ -31,13 +75,15 @@ body.cap .dhs-rep-hide {
   .ctl-print {
     display: inline !important;
   }
+  .ctl-print-block {
+    display: block !important;
+  }
   .page {
     box-shadow: none !important;
     margin: 0 !important;
     page-break-after: always;
   }
 }
-
 
 /* iPhone / iPad & Mobile Viewport Polish */
 html {
@@ -60,4 +106,15 @@ html {
     padding-left: max(12px, env(safe-area-inset-left));
     padding-right: max(12px, env(safe-area-inset-right));
   }
+}
+
+/* Hide browser up/down spinner arrows on all numeric inputs */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }

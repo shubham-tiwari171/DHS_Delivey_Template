@@ -69,8 +69,8 @@ function validateHostName(val, strict) {
   if (!s) return strict ? "This field is required" : "";
   if (/\s/.test(s)) return "Spaces are not allowed. Use letters, numbers and hyphen (-), e.g. DHS-VM01";
   if (!/^[a-zA-Z0-9-]+$/.test(s)) return "Only letters, numbers and hyphen (-) are allowed, e.g. DHS-VM01";
-  if (!/\d/.test(s)) return `Add at least one number, e.g. ${s}-6789`;
-  if (!/[a-zA-Z]/.test(s)) return `Add at least one letter, e.g. VM-${s} (it must be a combination of letters and numbers)`;
+  if (!/\d/.test(s)) return `Add at least one number, e.g. ${s}6789`;
+  if (!/[a-zA-Z]/.test(s)) return `Add at least one letter, e.g. WIN-DHSCS${s} (it must be a combination of letters and numbers)`;
   return "";
 }
 
@@ -202,9 +202,7 @@ export function validateReport(report, savedRecords = [], { strict = false } = {
       setErr(`vm.${idx}.customerId`, "2 to 30 characters: letters, numbers and - _ . only. Example: CUST-1042");
     }
 
-    if (strict && !String(vm.firewallPorts || "").trim()) {
-      setErr(`vm.${idx}.firewallPorts`, "This field is required");
-    }
+    // Firewall ports / access is fixed & non-editable (DEFAULT_FIREWALL_PORTS)
 
     const countries = String(vm.countriesAllowed || "").trim();
     if (!countries) {

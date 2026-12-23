@@ -1,0 +1,4117 @@
+[
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Rajesh Sharma",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811223337",
+      "email": "rajesh.sharma@apexenterprises.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9820679875",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-101",
+      "ticketId": "TKT-88001",
+      "serviceType": "DHS Cloud \u2013 VM Hosting",
+      "deliveryDate": "2026-11-10"
+    },
+    "vms": [
+      {
+        "id": "vm_test_1",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "2691",
+        "hostName": "WIN-DHSCS2691",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.65.10",
+        "privateIp": "10.10.20.15",
+        "cpu": "1 vCPU",
+        "cpuOther": "",
+        "ram": "4 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1001",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India",
+        "username": "administrator",
+        "password": "Apex#2026!Vm01!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_apex",
+        "sqlPassword": "Sqlape#2026!Vm01!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00\nRetention: 7 days (21 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "Tally Prime and ODBC ports whitelisted.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-11-10"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Priya Verma",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9650128890",
+      "email": "priya.verma@vermatech.co.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-102",
+      "ticketId": "TKT-88002",
+      "serviceType": "DHS Cloud \u2013 Tally VM Hosting",
+      "deliveryDate": "2026-11-11"
+    },
+    "vms": [
+      {
+        "id": "vm_test_2",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "5487",
+        "hostName": "LNX-DHSCS5487",
+        "os": "Ubuntu 22.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.65.17",
+        "privateIp": "10.10.20.26",
+        "cpu": "4 vCPU",
+        "cpuOther": "",
+        "ram": "8 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1002",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Arab Emirates",
+        "username": "vermatech_admin",
+        "password": "Vermat$2026&Vm02!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 02:00 to 03:00\nRetention: 7 days (7 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 1,
+        "startHour": 2,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Busy Accounting server setup completed.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-11-11"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Amitabh Joshi",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9717644384",
+      "email": "amitabh.joshi@joshilogistics.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9650659685",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-103",
+      "ticketId": "TKT-88003",
+      "serviceType": "DHS Cloud \u2013 Busy Server Hosting",
+      "deliveryDate": "2026-11-12"
+    },
+    "vms": [
+      {
+        "id": "vm_test_3",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "2246",
+        "hostName": "WIN-DHSCS2246",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.65.24",
+        "privateIp": "10.10.20.37",
+        "cpu": "8 vCPU",
+        "cpuOther": "",
+        "ram": "12 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "400",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1003",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore",
+        "username": "joshilog_admin",
+        "password": "Joshil!2026@Vm03!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 01:00 to 02:00, 13:00 to 14:00\nRetention: 15 days (30 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 2,
+        "startHour": 1,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Production API node with daily snapshots.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-11-12"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Neha Kapoor",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958422951",
+      "email": "neha.kapoor@kapoorfinserv.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-104",
+      "ticketId": "TKT-88004",
+      "serviceType": "DHS Cloud \u2013 ERP Hosting",
+      "deliveryDate": "2026-11-13"
+    },
+    "vms": [
+      {
+        "id": "vm_test_4",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "5135",
+        "hostName": "WIN-DHSCS5135",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.65.31",
+        "privateIp": "10.10.20.48",
+        "cpu": "16 vCPU",
+        "cpuOther": "",
+        "ram": "16 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "2",
+            "unit": "TB"
+          },
+          {
+            "letter": "F:",
+            "size": "2",
+            "unit": "TB"
+          },
+          {
+            "letter": "I:",
+            "size": "2",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1004",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United States",
+        "username": "kapoorfin_admin",
+        "password": "Kapoor&2026#Vm04!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_kapoorfi",
+        "sqlPassword": "Sqlkap&2026#Vm04!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00, 18:00 to 19:00\nRetention: 7 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 4,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "SQL Server Express pre-installed.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-11-13"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Sandeep Malhotra",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "8800476469",
+      "email": "sandeep.malhotra@malhotramfg.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9958938161",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-105",
+      "ticketId": "TKT-88005",
+      "serviceType": "DHS Cloud \u2013 Managed Linux VM",
+      "deliveryDate": "2026-11-14"
+    },
+    "vms": [
+      {
+        "id": "vm_test_5",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "4481",
+        "hostName": "LNX-DHSCS4481",
+        "os": "CentOS Stream 9",
+        "osOther": "",
+        "publicIp": "103.255.66.38",
+        "privateIp": "10.10.20.59",
+        "cpu": "32 vCPU",
+        "cpuOther": "",
+        "ram": "24 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "120",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1005",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Kingdom",
+        "username": "administrator",
+        "password": "Malhot@2026$Vm05!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 8 hours\nBackup time: 00:00 to 01:00, 08:00 to 09:00, 16:00 to 17:00\nRetention: 30 days (90 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 8
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Dedicated high-IOPS NVMe storage provisioned.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-11-14"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Vikram Patel",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810720222",
+      "email": "vikram.patel@patelinfra.co.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-106",
+      "ticketId": "TKT-88006",
+      "serviceType": "DHS Cloud \u2013 High Performance VM",
+      "deliveryDate": "2026-11-15"
+    },
+    "vms": [
+      {
+        "id": "vm_test_6",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "2019",
+        "hostName": "WIN-DHSCS2019",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.66.45",
+        "privateIp": "10.10.21.70",
+        "cpu": "2 vCPU",
+        "cpuOther": "",
+        "ram": "32 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "500",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1006",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore, United States",
+        "username": "patelinfra_admin",
+        "password": "Pateli#2026!Vm06!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 10 hours\nBackup time: 03:00 to 04:00, 13:00 to 14:00\nRetention: 14 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 14,
+        "copiesPerDay": 2,
+        "startHour": 3,
+        "intervalHours": 10
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "ERP client access verified over RDP port.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-11-15"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Ananya Iyer",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "8800225144",
+      "email": "ananya.iyer@iyeranalytics.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "8800736431",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-107",
+      "ticketId": "TKT-88007",
+      "serviceType": "DHS Cloud \u2013 SQL Server VM",
+      "deliveryDate": "2026-11-16"
+    },
+    "vms": [
+      {
+        "id": "vm_test_7",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "9612",
+        "hostName": "LNX-DHSCS9612",
+        "os": "Rocky Linux 9",
+        "osOther": "",
+        "publicIp": "103.255.66.52",
+        "privateIp": "10.10.21.81",
+        "cpu": "6 vCPU",
+        "cpuOther": "",
+        "ram": "48 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "300",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1007",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Germany, United Kingdom",
+        "username": "iyeranalytics_admin",
+        "password": "Iyeran$2026&Vm07!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "sa_iyeranal",
+        "sqlPassword": "Sqliye$2026&Vm07!"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 01:00 to 02:00\nRetention: 10 days (10 restore points)",
+      "backupSchedule": {
+        "retentionDays": 10,
+        "copiesPerDay": 1,
+        "startHour": 1,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Windows Defender exclusions added for database folder.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-11-16"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Rohan Gupta",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958279615",
+      "email": "rohan.gupta@guptatraders.com",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-108",
+      "ticketId": "TKT-88008",
+      "serviceType": "DHS Cloud \u2013 Web App Hosting",
+      "deliveryDate": "2026-11-17"
+    },
+    "vms": [
+      {
+        "id": "vm_test_8",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "7355",
+        "hostName": "DHS-VM7355",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.66.59",
+        "privateIp": "10.10.21.92",
+        "cpu": "12 vCPU",
+        "cpuOther": "",
+        "ram": "64 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "120",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "500",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "H:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1008",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Australia",
+        "username": "guptatraders_admin",
+        "password": "Guptat!2026@Vm08!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 5 hours\nBackup time: 02:00 to 03:00, 07:00 to 08:00, 12:00 to 13:00, 17:00 to 18:00\nRetention: 30 days (120 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 4,
+        "startHour": 2,
+        "intervalHours": 5
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Automated off-site backup retention enabled.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-11-17"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Kavita Nair",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958344419",
+      "email": "kavita.nair@nairmedicals.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9810566623",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-109",
+      "ticketId": "TKT-88009",
+      "serviceType": "DHS Cloud \u2013 Accounting Cloud VM",
+      "deliveryDate": "2026-11-18"
+    },
+    "vms": [
+      {
+        "id": "vm_test_9",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "5137",
+        "hostName": "WIN-DHSCS5137",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.67.66",
+        "privateIp": "10.10.21.103",
+        "cpu": "24 vCPU",
+        "cpuOther": "",
+        "ram": "128 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1009",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Canada, United States",
+        "username": "administrator",
+        "password": "Nairme&2026#Vm09!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 00:00 to 01:00, 12:00 to 13:00\nRetention: 21 days (42 restore points)",
+      "backupSchedule": {
+        "retentionDays": 21,
+        "copiesPerDay": 2,
+        "startHour": 0,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "Firewall geo-restriction rules applied.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-11-18"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Deepak Singh",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810857309",
+      "email": "deepak.singh@singhautotech.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-110",
+      "ticketId": "TKT-88010",
+      "serviceType": "DHS Cloud \u2013 Production Cluster VM",
+      "deliveryDate": "2026-11-19"
+    },
+    "vms": [
+      {
+        "id": "vm_test_10",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "2046",
+        "hostName": "LNX-DHSCS2046",
+        "os": "Ubuntu 22.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.67.73",
+        "privateIp": "10.10.21.114",
+        "cpu": "1 vCPU",
+        "cpuOther": "",
+        "ram": "2 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1010",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Saudi Arabia, Qatar",
+        "username": "singhauto_admin",
+        "password": "Singha@2026$Vm10!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "sa_singhaut",
+        "sqlPassword": "Sqlsin@2026$Vm10!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 7 hours\nBackup time: 01:00 to 02:00, 08:00 to 09:00, 15:00 to 16:00\nRetention: 15 days (45 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 3,
+        "startHour": 1,
+        "intervalHours": 7
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Monitoring alerts configured for CPU and RAM.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-11-19"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Manish Agarwal",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9910440324",
+      "email": "manish.agarwal@agarwaltextiles.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9958106688",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-111",
+      "ticketId": "TKT-88011",
+      "serviceType": "DHS Cloud \u2013 VM Hosting",
+      "deliveryDate": "2026-11-20"
+    },
+    "vms": [
+      {
+        "id": "vm_test_11",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "9359",
+        "hostName": "WIN-DHSCS9359",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.67.80",
+        "privateIp": "10.10.22.125",
+        "cpu": "4 vCPU",
+        "cpuOther": "",
+        "ram": "4 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "150",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1011",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Nepal, Bangladesh",
+        "username": "agarwaltextile_admin",
+        "password": "Agarwa#2026!Vm11!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00\nRetention: 7 days (21 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "Tally Prime and ODBC ports whitelisted.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-11-20"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Sneha Kulkarni",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "8800623922",
+      "email": "sneha.kulkarni@kulkarnisoft.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-112",
+      "ticketId": "TKT-88012",
+      "serviceType": "DHS Cloud \u2013 Tally VM Hosting",
+      "deliveryDate": "2026-11-21"
+    },
+    "vms": [
+      {
+        "id": "vm_test_12",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "2077",
+        "hostName": "LNX-DHSCS2077",
+        "os": "Debian 12",
+        "osOther": "",
+        "publicIp": "103.255.67.87",
+        "privateIp": "10.10.22.136",
+        "cpu": "8 vCPU",
+        "cpuOther": "",
+        "ram": "8 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "1",
+            "unit": "TB"
+          },
+          {
+            "letter": "F:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "250",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1012",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Japan, Singapore",
+        "username": "kulkarnisoft_admin",
+        "password": "Kulkar$2026&Vm12!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 02:00 to 03:00\nRetention: 7 days (7 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 1,
+        "startHour": 2,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Busy Accounting server setup completed.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-11-21"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Arjun Mehta",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9820666057",
+      "email": "arjun.mehta@mehtacapital.co.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9820768880",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-113",
+      "ticketId": "TKT-88013",
+      "serviceType": "DHS Cloud \u2013 Busy Server Hosting",
+      "deliveryDate": "2026-12-13"
+    },
+    "vms": [
+      {
+        "id": "vm_test_13",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "5969",
+        "hostName": "DHS-VM5969",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.68.94",
+        "privateIp": "10.10.22.147",
+        "cpu": "16 vCPU",
+        "cpuOther": "",
+        "ram": "12 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1013",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Netherlands, France",
+        "username": "administrator",
+        "password": "Mehtac!2026@Vm13!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_mehtacap",
+        "sqlPassword": "Sqlmeh!2026@Vm13!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 01:00 to 02:00, 13:00 to 14:00\nRetention: 15 days (30 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 2,
+        "startHour": 1,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Production API node with daily snapshots.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-12-13"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Pooja Bansal",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9717439624",
+      "email": "pooja.bansal@bansalexports.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-114",
+      "ticketId": "TKT-88014",
+      "serviceType": "DHS Cloud \u2013 ERP Hosting",
+      "deliveryDate": "2026-12-14"
+    },
+    "vms": [
+      {
+        "id": "vm_test_14",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "1950",
+        "hostName": "WIN-DHSCS1950",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.68.101",
+        "privateIp": "10.10.22.158",
+        "cpu": "32 vCPU",
+        "cpuOther": "",
+        "ram": "16 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "400",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1014",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "All Countries",
+        "username": "bansalexports_admin",
+        "password": "Bansal&2026#Vm14!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00, 18:00 to 19:00\nRetention: 7 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 4,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "SQL Server Express pre-installed.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-12-14"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Karan Khanna",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811371172",
+      "email": "karan.khanna@khannalogistics.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9810410426",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-115",
+      "ticketId": "TKT-88015",
+      "serviceType": "DHS Cloud \u2013 Managed Linux VM",
+      "deliveryDate": "2026-12-15"
+    },
+    "vms": [
+      {
+        "id": "vm_test_15",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "5587",
+        "hostName": "LNX-DHSCS5587",
+        "os": "Rocky Linux 9",
+        "osOther": "",
+        "publicIp": "103.255.68.108",
+        "privateIp": "10.10.22.169",
+        "cpu": "2 vCPU",
+        "cpuOther": "",
+        "ram": "24 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "J:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1015",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India",
+        "username": "khannalogistics_admin",
+        "password": "Khanna@2026$Vm15!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 8 hours\nBackup time: 00:00 to 01:00, 08:00 to 09:00, 16:00 to 17:00\nRetention: 30 days (90 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 8
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Dedicated high-IOPS NVMe storage provisioned.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-12-15"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Divya Menon",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810843466",
+      "email": "divya.menon@menonlabs.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-116",
+      "ticketId": "TKT-88016",
+      "serviceType": "DHS Cloud \u2013 High Performance VM",
+      "deliveryDate": "2026-12-16"
+    },
+    "vms": [
+      {
+        "id": "vm_test_16",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "6641",
+        "hostName": "DHS-VM6641",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.68.115",
+        "privateIp": "10.10.23.180",
+        "cpu": "6 vCPU",
+        "cpuOther": "",
+        "ram": "32 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1016",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Arab Emirates",
+        "username": "menonlabs_admin",
+        "password": "Menonl#2026!Vm16!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_menonlab",
+        "sqlPassword": "Sqlmen#2026!Vm16!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 10 hours\nBackup time: 03:00 to 04:00, 13:00 to 14:00\nRetention: 14 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 14,
+        "copiesPerDay": 2,
+        "startHour": 3,
+        "intervalHours": 10
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "ERP client access verified over RDP port.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-12-16"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Nikhil Jain",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9820338036",
+      "email": "nikhil.jain@jainhardware.co.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9820266400",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-117",
+      "ticketId": "TKT-88017",
+      "serviceType": "DHS Cloud \u2013 SQL Server VM",
+      "deliveryDate": "2026-12-17"
+    },
+    "vms": [
+      {
+        "id": "vm_test_17",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "5896",
+        "hostName": "LNX-DHSCS5896",
+        "os": "Ubuntu 20.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.69.122",
+        "privateIp": "10.10.23.191",
+        "cpu": "12 vCPU",
+        "cpuOther": "",
+        "ram": "48 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1017",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore",
+        "username": "administrator",
+        "password": "Jainha$2026&Vm17!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 01:00 to 02:00\nRetention: 10 days (10 restore points)",
+      "backupSchedule": {
+        "retentionDays": 10,
+        "copiesPerDay": 1,
+        "startHour": 1,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Windows Defender exclusions added for database folder.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-17"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Ritu Bhatia",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9717904412",
+      "email": "ritu.bhatia@bhatiafoods.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-118",
+      "ticketId": "TKT-88018",
+      "serviceType": "DHS Cloud \u2013 Web App Hosting",
+      "deliveryDate": "2026-12-18"
+    },
+    "vms": [
+      {
+        "id": "vm_test_18",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "6448",
+        "hostName": "DHS-VM6448",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.69.129",
+        "privateIp": "10.10.23.202",
+        "cpu": "24 vCPU",
+        "cpuOther": "",
+        "ram": "64 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1018",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United States",
+        "username": "bhatiafoods_admin",
+        "password": "Bhatia!2026@Vm18!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 5 hours\nBackup time: 02:00 to 03:00, 07:00 to 08:00, 12:00 to 13:00, 17:00 to 18:00\nRetention: 30 days (120 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 4,
+        "startHour": 2,
+        "intervalHours": 5
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Automated off-site backup retention enabled.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-18"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Saurabh Mishra",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9820371585",
+      "email": "saurabh.mishra@mishraengineering.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9820841424",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-119",
+      "ticketId": "TKT-88019",
+      "serviceType": "DHS Cloud \u2013 Accounting Cloud VM",
+      "deliveryDate": "2026-12-19"
+    },
+    "vms": [
+      {
+        "id": "vm_test_19",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "9988",
+        "hostName": "DHS-VM9988",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.69.136",
+        "privateIp": "10.10.23.213",
+        "cpu": "1 vCPU",
+        "cpuOther": "",
+        "ram": "128 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "250",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1019",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Kingdom",
+        "username": "mishraengg_admin",
+        "password": "Mishra&2026#Vm19!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_mishraen",
+        "sqlPassword": "Sqlmis&2026#Vm19!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 00:00 to 01:00, 12:00 to 13:00\nRetention: 21 days (42 restore points)",
+      "backupSchedule": {
+        "retentionDays": 21,
+        "copiesPerDay": 2,
+        "startHour": 0,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "Firewall geo-restriction rules applied.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-12-19"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Meera Reddy",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811401271",
+      "email": "meera.reddy@reddysystems.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-120",
+      "ticketId": "TKT-88020",
+      "serviceType": "DHS Cloud \u2013 Production Cluster VM",
+      "deliveryDate": "2026-12-20"
+    },
+    "vms": [
+      {
+        "id": "vm_test_20",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "4341",
+        "hostName": "LNX-DHSCS4341",
+        "os": "Debian 12",
+        "osOther": "",
+        "publicIp": "103.255.69.143",
+        "privateIp": "10.10.23.224",
+        "cpu": "4 vCPU",
+        "cpuOther": "",
+        "ram": "2 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "2",
+            "unit": "TB"
+          },
+          {
+            "letter": "J:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "K:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1020",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore, United States",
+        "username": "reddysystems_admin",
+        "password": "Reddys@2026$Vm20!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 7 hours\nBackup time: 01:00 to 02:00, 08:00 to 09:00, 15:00 to 16:00\nRetention: 15 days (45 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 3,
+        "startHour": 1,
+        "intervalHours": 7
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Monitoring alerts configured for CPU and RAM.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-12-20"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Harsh Vardhan",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9910678621",
+      "email": "harsh.vardhan@vardhansteel.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9871379072",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-121",
+      "ticketId": "TKT-88021",
+      "serviceType": "DHS Cloud \u2013 VM Hosting",
+      "deliveryDate": "2026-12-21"
+    },
+    "vms": [
+      {
+        "id": "vm_test_21",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "5073",
+        "hostName": "WIN-DHSCS5073",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.70.150",
+        "privateIp": "10.10.24.25",
+        "cpu": "8 vCPU",
+        "cpuOther": "",
+        "ram": "4 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "120",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1021",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Germany, United Kingdom",
+        "username": "administrator",
+        "password": "Vardha#2026!Vm21!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00\nRetention: 7 days (21 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "Tally Prime and ODBC ports whitelisted.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-12-21"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Swati Deshmukh",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811832740",
+      "email": "swati.deshmukh@deshmukhagro.co.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-122",
+      "ticketId": "TKT-88022",
+      "serviceType": "DHS Cloud \u2013 Tally VM Hosting",
+      "deliveryDate": "2026-12-22"
+    },
+    "vms": [
+      {
+        "id": "vm_test_22",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "1588",
+        "hostName": "LNX-DHSCS1588",
+        "os": "AlmaLinux 9",
+        "osOther": "",
+        "publicIp": "103.255.70.157",
+        "privateIp": "10.10.24.36",
+        "cpu": "16 vCPU",
+        "cpuOther": "",
+        "ram": "8 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1022",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Australia",
+        "username": "deshmukhagro_admin",
+        "password": "Deshmu$2026&Vm22!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "sa_deshmukh",
+        "sqlPassword": "Sqldes$2026&Vm22!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 02:00 to 03:00\nRetention: 7 days (7 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 1,
+        "startHour": 2,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Busy Accounting server setup completed.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-12-22"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Gaurav Chawla",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958325615",
+      "email": "gaurav.chawla@chawlaelectronics.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9717793092",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-123",
+      "ticketId": "TKT-88023",
+      "serviceType": "DHS Cloud \u2013 Busy Server Hosting",
+      "deliveryDate": "2026-12-23"
+    },
+    "vms": [
+      {
+        "id": "vm_test_23",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "1591",
+        "hostName": "DHS-VM1591",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.70.164",
+        "privateIp": "10.10.24.47",
+        "cpu": "32 vCPU",
+        "cpuOther": "",
+        "ram": "12 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1023",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Canada, United States",
+        "username": "chawlaelec_admin",
+        "password": "Chawla!2026@Vm23!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 01:00 to 02:00, 13:00 to 14:00\nRetention: 15 days (30 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 2,
+        "startHour": 1,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Production API node with daily snapshots.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-12-23"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Nandini Bose",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811742484",
+      "email": "nandini.bose@bosestudio.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-124",
+      "ticketId": "TKT-88024",
+      "serviceType": "DHS Cloud \u2013 ERP Hosting",
+      "deliveryDate": "2026-12-01"
+    },
+    "vms": [
+      {
+        "id": "vm_test_24",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "6453",
+        "hostName": "DHS-VM6453",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.70.171",
+        "privateIp": "10.10.24.58",
+        "cpu": "2 vCPU",
+        "cpuOther": "",
+        "ram": "16 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "500",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "I:",
+            "size": "500",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1024",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Saudi Arabia, Qatar",
+        "username": "bosestudio_admin",
+        "password": "Bosest&2026#Vm24!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00, 18:00 to 19:00\nRetention: 7 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 4,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "SQL Server Express pre-installed.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-01"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Abhishek Tiwari",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810274381",
+      "email": "abhishek.tiwari@tiwaripharma.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9811100907",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-125",
+      "ticketId": "TKT-88025",
+      "serviceType": "DHS Cloud \u2013 Managed Linux VM",
+      "deliveryDate": "2026-12-02"
+    },
+    "vms": [
+      {
+        "id": "vm_test_25",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "5917",
+        "hostName": "LNX-DHSCS5917",
+        "os": "Ubuntu 20.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.71.178",
+        "privateIp": "10.10.24.69",
+        "cpu": "6 vCPU",
+        "cpuOther": "",
+        "ram": "24 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1025",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Nepal, Bangladesh",
+        "username": "administrator",
+        "password": "Tiwari@2026$Vm25!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "sa_tiwariph",
+        "sqlPassword": "Sqltiw@2026$Vm25!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 8 hours\nBackup time: 00:00 to 01:00, 08:00 to 09:00, 16:00 to 17:00\nRetention: 30 days (90 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 8
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Dedicated high-IOPS NVMe storage provisioned.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-02"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Sunita Rao",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958196876",
+      "email": "sunita.rao@raoconstructions.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-126",
+      "ticketId": "TKT-88026",
+      "serviceType": "DHS Cloud \u2013 High Performance VM",
+      "deliveryDate": "2026-12-03"
+    },
+    "vms": [
+      {
+        "id": "vm_test_26",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "3997",
+        "hostName": "WIN-DHSCS3997",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.71.185",
+        "privateIp": "10.10.25.80",
+        "cpu": "12 vCPU",
+        "cpuOther": "",
+        "ram": "32 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "300",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1026",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Japan, Singapore",
+        "username": "raoconst_admin",
+        "password": "Raocon#2026!Vm26!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 10 hours\nBackup time: 03:00 to 04:00, 13:00 to 14:00\nRetention: 14 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 14,
+        "copiesPerDay": 2,
+        "startHour": 3,
+        "intervalHours": 10
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "ERP client access verified over RDP port.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-12-03"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Prateek Saxena",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958421987",
+      "email": "prateek.saxena@saxenaerp.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9650609534",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-127",
+      "ticketId": "TKT-88027",
+      "serviceType": "DHS Cloud \u2013 SQL Server VM",
+      "deliveryDate": "2026-12-04"
+    },
+    "vms": [
+      {
+        "id": "vm_test_27",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "2724",
+        "hostName": "LNX-DHSCS2724",
+        "os": "Ubuntu 24.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.71.192",
+        "privateIp": "10.10.25.91",
+        "cpu": "24 vCPU",
+        "cpuOther": "",
+        "ram": "48 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "1",
+            "unit": "TB"
+          },
+          {
+            "letter": "F:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1027",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Netherlands, France",
+        "username": "saxenaerp_admin",
+        "password": "Saxena$2026&Vm27!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 01:00 to 02:00\nRetention: 10 days (10 restore points)",
+      "backupSchedule": {
+        "retentionDays": 10,
+        "copiesPerDay": 1,
+        "startHour": 1,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Windows Defender exclusions added for database folder.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-12-04"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Ishita Banerjee",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811383831",
+      "email": "ishita.banerjee@banerjeedigital.co.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-128",
+      "ticketId": "TKT-88028",
+      "serviceType": "DHS Cloud \u2013 Web App Hosting",
+      "deliveryDate": "2026-12-05"
+    },
+    "vms": [
+      {
+        "id": "vm_test_28",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "8348",
+        "hostName": "DHS-VM8348",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.71.199",
+        "privateIp": "10.10.25.102",
+        "cpu": "1 vCPU",
+        "cpuOther": "",
+        "ram": "64 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "300",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "1",
+            "unit": "TB"
+          },
+          {
+            "letter": "H:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1028",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "All Countries",
+        "username": "banerjeedigital_admin",
+        "password": "Banerj!2026@Vm28!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_banerjee",
+        "sqlPassword": "Sqlban!2026@Vm28!"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 5 hours\nBackup time: 02:00 to 03:00, 07:00 to 08:00, 12:00 to 13:00, 17:00 to 18:00\nRetention: 30 days (120 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 4,
+        "startHour": 2,
+        "intervalHours": 5
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Automated off-site backup retention enabled.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-12-05"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Vivek Chauhan",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810304860",
+      "email": "vivek.chauhan@chauhanmotors.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9717429352",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-129",
+      "ticketId": "TKT-88029",
+      "serviceType": "DHS Cloud \u2013 Accounting Cloud VM",
+      "deliveryDate": "2026-12-06"
+    },
+    "vms": [
+      {
+        "id": "vm_test_29",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "5927",
+        "hostName": "WIN-DHSCS5927",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.72.206",
+        "privateIp": "10.10.25.113",
+        "cpu": "4 vCPU",
+        "cpuOther": "",
+        "ram": "128 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1029",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India",
+        "username": "administrator",
+        "password": "Chauha&2026#Vm29!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 00:00 to 01:00, 12:00 to 13:00\nRetention: 21 days (42 restore points)",
+      "backupSchedule": {
+        "retentionDays": 21,
+        "copiesPerDay": 2,
+        "startHour": 0,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "Firewall geo-restriction rules applied.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-12-06"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Anjali Sinha",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9820268610",
+      "email": "anjali.sinha@sinhagroup.edu.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-130",
+      "ticketId": "TKT-88030",
+      "serviceType": "DHS Cloud \u2013 Production Cluster VM",
+      "deliveryDate": "2026-12-07"
+    },
+    "vms": [
+      {
+        "id": "vm_test_30",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "6805",
+        "hostName": "LNX-DHSCS6805",
+        "os": "AlmaLinux 9",
+        "osOther": "",
+        "publicIp": "103.255.72.213",
+        "privateIp": "10.10.25.124",
+        "cpu": "8 vCPU",
+        "cpuOther": "",
+        "ram": "2 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "500",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1030",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Arab Emirates",
+        "username": "sinhaedu_admin",
+        "password": "Sinhae@2026$Vm30!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 7 hours\nBackup time: 01:00 to 02:00, 08:00 to 09:00, 15:00 to 16:00\nRetention: 15 days (45 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 3,
+        "startHour": 1,
+        "intervalHours": 7
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Monitoring alerts configured for CPU and RAM.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-12-07"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Tushar Goyal",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811378161",
+      "email": "tushar.goyal@goyalchemicals.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9899857892",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-131",
+      "ticketId": "TKT-88031",
+      "serviceType": "DHS Cloud \u2013 VM Hosting",
+      "deliveryDate": "2026-12-08"
+    },
+    "vms": [
+      {
+        "id": "vm_test_31",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "6634",
+        "hostName": "DHS-VM6634",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.72.220",
+        "privateIp": "10.10.26.135",
+        "cpu": "16 vCPU",
+        "cpuOther": "",
+        "ram": "4 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "300",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1031",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore",
+        "username": "goyalchem_admin",
+        "password": "Goyalc#2026!Vm31!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_goyalche",
+        "sqlPassword": "Sqlgoy#2026!Vm31!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00\nRetention: 7 days (21 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "Tally Prime and ODBC ports whitelisted.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-08"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Rhea Sethi",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9650104658",
+      "email": "rhea.sethi@sethiretail.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-132",
+      "ticketId": "TKT-88032",
+      "serviceType": "DHS Cloud \u2013 Tally VM Hosting",
+      "deliveryDate": "2026-12-09"
+    },
+    "vms": [
+      {
+        "id": "vm_test_32",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "1899",
+        "hostName": "LNX-DHSCS1899",
+        "os": "Red Hat Enterprise Linux 9",
+        "osOther": "",
+        "publicIp": "103.255.72.227",
+        "privateIp": "10.10.26.146",
+        "cpu": "32 vCPU",
+        "cpuOther": "",
+        "ram": "8 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "2",
+            "unit": "TB"
+          },
+          {
+            "letter": "F:",
+            "size": "1",
+            "unit": "TB"
+          },
+          {
+            "letter": "G:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1032",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United States",
+        "username": "sethiretail_admin",
+        "password": "Sethir$2026&Vm32!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 02:00 to 03:00\nRetention: 7 days (7 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 1,
+        "startHour": 2,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Busy Accounting server setup completed.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-09"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Alok Dubey",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958359068",
+      "email": "alok.dubey@dubeytransport.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9811244833",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-133",
+      "ticketId": "TKT-88033",
+      "serviceType": "DHS Cloud \u2013 Busy Server Hosting",
+      "deliveryDate": "2026-12-10"
+    },
+    "vms": [
+      {
+        "id": "vm_test_33",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "3497",
+        "hostName": "DHS-VM3497",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.73.14",
+        "privateIp": "10.10.26.157",
+        "cpu": "2 vCPU",
+        "cpuOther": "",
+        "ram": "12 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1033",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Kingdom",
+        "username": "administrator",
+        "password": "Dubeyt!2026@Vm33!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 01:00 to 02:00, 13:00 to 14:00\nRetention: 15 days (30 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 2,
+        "startHour": 1,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Production API node with daily snapshots.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-12-10"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Shruti Pandya",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9899178480",
+      "email": "shruti.pandya@pandyajewels.co.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-134",
+      "ticketId": "TKT-88034",
+      "serviceType": "DHS Cloud \u2013 ERP Hosting",
+      "deliveryDate": "2026-12-11"
+    },
+    "vms": [
+      {
+        "id": "vm_test_34",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "3883",
+        "hostName": "DHS-VM3883",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.73.21",
+        "privateIp": "10.10.26.168",
+        "cpu": "6 vCPU",
+        "cpuOther": "",
+        "ram": "16 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "120",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1034",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore, United States",
+        "username": "pandyajewels_admin",
+        "password": "Pandya&2026#Vm34!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_pandyaje",
+        "sqlPassword": "Sqlpan&2026#Vm34!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00, 18:00 to 19:00\nRetention: 7 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 4,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "SQL Server Express pre-installed.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-12-11"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Mohit Arora",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "8800669520",
+      "email": "mohit.arora@arorapackaging.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9910593079",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-135",
+      "ticketId": "TKT-88035",
+      "serviceType": "DHS Cloud \u2013 Managed Linux VM",
+      "deliveryDate": "2026-12-12"
+    },
+    "vms": [
+      {
+        "id": "vm_test_35",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "1094",
+        "hostName": "LNX-DHSCS1094",
+        "os": "Ubuntu 24.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.73.28",
+        "privateIp": "10.10.26.179",
+        "cpu": "12 vCPU",
+        "cpuOther": "",
+        "ram": "24 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "400",
+            "unit": "GB"
+          },
+          {
+            "letter": "J:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1035",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Germany, United Kingdom",
+        "username": "arorapack_admin",
+        "password": "Arorap@2026$Vm35!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 8 hours\nBackup time: 00:00 to 01:00, 08:00 to 09:00, 16:00 to 17:00\nRetention: 30 days (90 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 8
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Dedicated high-IOPS NVMe storage provisioned.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-12-12"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Tanvi Joshi",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9871924028",
+      "email": "tanvi.joshi@joshiconsulting.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-136",
+      "ticketId": "TKT-88036",
+      "serviceType": "DHS Cloud \u2013 High Performance VM",
+      "deliveryDate": "2026-12-13"
+    },
+    "vms": [
+      {
+        "id": "vm_test_36",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "4845",
+        "hostName": "DHS-VM4845",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.73.35",
+        "privateIp": "10.10.27.190",
+        "cpu": "24 vCPU",
+        "cpuOther": "",
+        "ram": "32 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "500",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "150",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1036",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Australia",
+        "username": "joshiconsult_admin",
+        "password": "Joshic#2026!Vm36!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 10 hours\nBackup time: 03:00 to 04:00, 13:00 to 14:00\nRetention: 14 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 14,
+        "copiesPerDay": 2,
+        "startHour": 3,
+        "intervalHours": 10
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "ERP client access verified over RDP port.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-12-13"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Siddharth Pillai",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9871994337",
+      "email": "siddharth.pillai@pillaisolar.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9910249298",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-137",
+      "ticketId": "TKT-88037",
+      "serviceType": "DHS Cloud \u2013 SQL Server VM",
+      "deliveryDate": "2026-12-14"
+    },
+    "vms": [
+      {
+        "id": "vm_test_37",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "6250",
+        "hostName": "LNX-DHSCS6250",
+        "os": "CentOS Stream 9",
+        "osOther": "",
+        "publicIp": "103.255.74.42",
+        "privateIp": "10.10.27.201",
+        "cpu": "1 vCPU",
+        "cpuOther": "",
+        "ram": "48 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1037",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Canada, United States",
+        "username": "administrator",
+        "password": "Pillai$2026&Vm37!",
+        "remoteAccess": "RDP and SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "sa_pillaiso",
+        "sqlPassword": "Sqlpil$2026&Vm37!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 01:00 to 02:00\nRetention: 10 days (10 restore points)",
+      "backupSchedule": {
+        "retentionDays": 10,
+        "copiesPerDay": 1,
+        "startHour": 1,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Windows Defender exclusions added for database folder.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-12-14"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Komal Thakur",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811828616",
+      "email": "komal.thakur@thakuragritech.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-138",
+      "ticketId": "TKT-88038",
+      "serviceType": "DHS Cloud \u2013 Web App Hosting",
+      "deliveryDate": "2026-12-15"
+    },
+    "vms": [
+      {
+        "id": "vm_test_38",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "8564",
+        "hostName": "WIN-DHSCS8564",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.74.49",
+        "privateIp": "10.10.27.212",
+        "cpu": "4 vCPU",
+        "cpuOther": "",
+        "ram": "64 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1038",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Saudi Arabia, Qatar",
+        "username": "thakuragri_admin",
+        "password": "Thakur!2026@Vm38!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 5 hours\nBackup time: 02:00 to 03:00, 07:00 to 08:00, 12:00 to 13:00, 17:00 to 18:00\nRetention: 30 days (120 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 4,
+        "startHour": 2,
+        "intervalHours": 5
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Automated off-site backup retention enabled.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-15"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Raghav Kapoor",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9717954910",
+      "email": "raghav.kapoor@kapoormotors.co.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "8800978004",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-139",
+      "ticketId": "TKT-88039",
+      "serviceType": "DHS Cloud \u2013 Accounting Cloud VM",
+      "deliveryDate": "2026-12-16"
+    },
+    "vms": [
+      {
+        "id": "vm_test_39",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "3477",
+        "hostName": "DHS-VM3477",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.74.56",
+        "privateIp": "10.10.27.223",
+        "cpu": "8 vCPU",
+        "cpuOther": "",
+        "ram": "128 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "1",
+            "unit": "TB"
+          },
+          {
+            "letter": "F:",
+            "size": "150",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1039",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Nepal, Bangladesh",
+        "username": "kapoormotors_admin",
+        "password": "Kapoor&2026#Vm39!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 00:00 to 01:00, 12:00 to 13:00\nRetention: 21 days (42 restore points)",
+      "backupSchedule": {
+        "retentionDays": 21,
+        "copiesPerDay": 2,
+        "startHour": 0,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "Firewall geo-restriction rules applied.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-16"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Aarti Sharma",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811453476",
+      "email": "aarti.sharma@sharmacomputers.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-140",
+      "ticketId": "TKT-88040",
+      "serviceType": "DHS Cloud \u2013 Production Cluster VM",
+      "deliveryDate": "2026-12-17"
+    },
+    "vms": [
+      {
+        "id": "vm_test_40",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "6990",
+        "hostName": "LNX-DHSCS6990",
+        "os": "Red Hat Enterprise Linux 9",
+        "osOther": "",
+        "publicIp": "103.255.74.63",
+        "privateIp": "10.10.27.24",
+        "cpu": "16 vCPU",
+        "cpuOther": "",
+        "ram": "2 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "80",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "J:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "K:",
+            "size": "300",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1040",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Japan, Singapore",
+        "username": "sharmacomputers_admin",
+        "password": "Sharma@2026$Vm40!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "sa_sharmaco",
+        "sqlPassword": "Sqlsha@2026$Vm40!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 7 hours\nBackup time: 01:00 to 02:00, 08:00 to 09:00, 15:00 to 16:00\nRetention: 15 days (45 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 3,
+        "startHour": 1,
+        "intervalHours": 7
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Monitoring alerts configured for CPU and RAM.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-12-17"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Yashwant Kumar",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810360415",
+      "email": "yashwant.kumar@kumarenergy.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9650492176",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-141",
+      "ticketId": "TKT-88041",
+      "serviceType": "DHS Cloud \u2013 VM Hosting",
+      "deliveryDate": "2026-12-18"
+    },
+    "vms": [
+      {
+        "id": "vm_test_41",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "4280",
+        "hostName": "WIN-DHSCS4280",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.75.70",
+        "privateIp": "10.10.28.35",
+        "cpu": "32 vCPU",
+        "cpuOther": "",
+        "ram": "4 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1041",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Netherlands, France",
+        "username": "administrator",
+        "password": "Kumare#2026!Vm41!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00\nRetention: 7 days (21 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "Tally Prime and ODBC ports whitelisted.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-12-18"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Bhavna Shah",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9820875325",
+      "email": "bhavna.shah@shahimpex.com",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-142",
+      "ticketId": "TKT-88042",
+      "serviceType": "DHS Cloud \u2013 Tally VM Hosting",
+      "deliveryDate": "2026-12-19"
+    },
+    "vms": [
+      {
+        "id": "vm_test_42",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "7826",
+        "hostName": "LNX-DHSCS7826",
+        "os": "Ubuntu 22.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.75.77",
+        "privateIp": "10.10.28.46",
+        "cpu": "2 vCPU",
+        "cpuOther": "",
+        "ram": "8 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "400",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1042",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "All Countries",
+        "username": "shahimpex_admin",
+        "password": "Shahim$2026&Vm42!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 02:00 to 03:00\nRetention: 7 days (7 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 1,
+        "startHour": 2,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Busy Accounting server setup completed.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-12-19"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Devendra Yadav",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9910309244",
+      "email": "devendra.yadav@yadavbuilders.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9811990253",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-143",
+      "ticketId": "TKT-88043",
+      "serviceType": "DHS Cloud \u2013 Busy Server Hosting",
+      "deliveryDate": "2026-12-20"
+    },
+    "vms": [
+      {
+        "id": "vm_test_43",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "1172",
+        "hostName": "DHS-VM1172",
+        "os": "Windows Server 2022",
+        "osOther": "",
+        "publicIp": "103.255.75.84",
+        "privateIp": "10.10.28.57",
+        "cpu": "6 vCPU",
+        "cpuOther": "",
+        "ram": "12 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "150",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "400",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "300",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1043",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India",
+        "username": "yadavbuild_admin",
+        "password": "Yadavb!2026@Vm43!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_yadavbui",
+        "sqlPassword": "Sqlyad!2026@Vm43!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 01:00 to 02:00, 13:00 to 14:00\nRetention: 15 days (30 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 2,
+        "startHour": 1,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Production API node with daily snapshots.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-12-20"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Nisha Rawat",
+      "accountManager": "Jatin Baluni",
+      "accountManagerOther": "",
+      "accountManagerEmail": "jatin@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9958269506",
+      "email": "nisha.rawat@rawattours.co.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-144",
+      "ticketId": "TKT-88044",
+      "serviceType": "DHS Cloud \u2013 ERP Hosting",
+      "deliveryDate": "2026-12-21"
+    },
+    "vms": [
+      {
+        "id": "vm_test_44",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "1123",
+        "hostName": "DHS-VM1123",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.75.91",
+        "privateIp": "10.10.28.68",
+        "cpu": "12 vCPU",
+        "cpuOther": "",
+        "ram": "16 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "1",
+            "unit": "TB"
+          },
+          {
+            "letter": "I:",
+            "size": "400",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1044",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Arab Emirates",
+        "username": "rawattours_admin",
+        "password": "Rawatt&2026#Vm44!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "Plesk",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 6 hours\nBackup time: 00:00 to 01:00, 06:00 to 07:00, 12:00 to 13:00, 18:00 to 19:00\nRetention: 7 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 7,
+        "copiesPerDay": 4,
+        "startHour": 0,
+        "intervalHours": 6
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "SQL Server Express pre-installed.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Jatin Baluni",
+      "signatureDataUrl": "",
+      "date": "2026-12-21"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Kunal Oberoi",
+      "accountManager": "Arpit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "arpit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9811907312",
+      "email": "kunal.oberoi@oberoitech.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9871736672",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-145",
+      "ticketId": "TKT-88045",
+      "serviceType": "DHS Cloud \u2013 Managed Linux VM",
+      "deliveryDate": "2026-12-22"
+    },
+    "vms": [
+      {
+        "id": "vm_test_45",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "9110",
+        "hostName": "LNX-DHSCS9110",
+        "os": "CentOS Stream 9",
+        "osOther": "",
+        "publicIp": "103.255.76.98",
+        "privateIp": "10.10.28.79",
+        "cpu": "24 vCPU",
+        "cpuOther": "",
+        "ram": "24 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1045",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore",
+        "username": "administrator",
+        "password": "Oberoi@2026$Vm45!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 8 hours\nBackup time: 00:00 to 01:00, 08:00 to 09:00, 16:00 to 17:00\nRetention: 30 days (90 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 3,
+        "startHour": 0,
+        "intervalHours": 8
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Dedicated high-IOPS NVMe storage provisioned.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Arpit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-22"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Pallavi Chatterjee",
+      "accountManager": "Shobhit Varshney",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Shobhit.Varshney@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9899829210",
+      "email": "pallavi.chatterjee@chatterjeefin.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-146",
+      "ticketId": "TKT-88046",
+      "serviceType": "DHS Cloud \u2013 High Performance VM",
+      "deliveryDate": "2026-12-23"
+    },
+    "vms": [
+      {
+        "id": "vm_test_46",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "9794",
+        "hostName": "WIN-DHSCS9794",
+        "os": "Windows Server 2019",
+        "osOther": "",
+        "publicIp": "103.255.76.105",
+        "privateIp": "10.10.29.90",
+        "cpu": "1 vCPU",
+        "cpuOther": "",
+        "ram": "32 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "200",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1046",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United States",
+        "username": "chatterjeefin_admin",
+        "password": "Chatte#2026!Vm46!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_chatterj",
+        "sqlPassword": "Sqlcha#2026!Vm46!"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 10 hours\nBackup time: 03:00 to 04:00, 13:00 to 14:00\nRetention: 14 days (28 restore points)",
+      "backupSchedule": {
+        "retentionDays": 14,
+        "copiesPerDay": 2,
+        "startHour": 3,
+        "intervalHours": 10
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "No",
+      "specialNotes": "ERP client access verified over RDP port.",
+      "serviceTenure": "Demo",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Shobhit Varshney",
+      "signatureDataUrl": "",
+      "date": "2026-12-23"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Ashish Mahajan",
+      "accountManager": "Sukriti Pandey",
+      "accountManagerOther": "",
+      "accountManagerEmail": "sukriti@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9810331849",
+      "email": "ashish.mahajan@mahajanpharma.co.in",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9717615848",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-147",
+      "ticketId": "TKT-88047",
+      "serviceType": "DHS Cloud \u2013 SQL Server VM",
+      "deliveryDate": "2026-12-01"
+    },
+    "vms": [
+      {
+        "id": "vm_test_47",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "5985",
+        "hostName": "LNX-DHSCS5985",
+        "os": "Rocky Linux 9",
+        "osOther": "",
+        "publicIp": "103.255.76.112",
+        "privateIp": "10.10.29.101",
+        "cpu": "4 vCPU",
+        "cpuOther": "",
+        "ram": "48 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "E:",
+            "size": "2",
+            "unit": "TB"
+          },
+          {
+            "letter": "F:",
+            "size": "1",
+            "unit": "TB"
+          }
+        ],
+        "customerId": "CUST-1047",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, United Kingdom",
+        "username": "mahajanpharma_admin",
+        "password": "Mahaja$2026&Vm47!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "cPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 1 copy per day\nBackup time: 01:00 to 02:00\nRetention: 10 days (10 restore points)",
+      "backupSchedule": {
+        "retentionDays": 10,
+        "copiesPerDay": 1,
+        "startHour": 1,
+        "intervalHours": 0
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Standard SSL",
+      "specialNotes": "Windows Defender exclusions added for database folder.",
+      "serviceTenure": "Monthly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Sukriti Pandey",
+      "signatureDataUrl": "",
+      "date": "2026-12-01"
+    }
+  },
+  {
+    "customer": {
+      "title": "Ms.",
+      "name": "Simran Gill",
+      "accountManager": "Ankit",
+      "accountManagerOther": "",
+      "accountManagerEmail": "ankit@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9910154712",
+      "email": "simran.gill@gillmedia.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-148",
+      "ticketId": "TKT-88048",
+      "serviceType": "DHS Cloud \u2013 Web App Hosting",
+      "deliveryDate": "2026-12-02"
+    },
+    "vms": [
+      {
+        "id": "vm_test_48",
+        "hostPrefix": "WIN-DHSCS",
+        "hostSuffix": "8699",
+        "hostName": "WIN-DHSCS8699",
+        "os": "Windows Server 2025",
+        "osOther": "",
+        "publicIp": "103.255.76.119",
+        "privateIp": "10.10.29.112",
+        "cpu": "8 vCPU",
+        "cpuOther": "",
+        "ram": "64 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "100",
+            "unit": "GB"
+          },
+          {
+            "letter": "D:",
+            "size": "300",
+            "unit": "GB"
+          },
+          {
+            "letter": "G:",
+            "size": "300",
+            "unit": "GB"
+          },
+          {
+            "letter": "H:",
+            "size": "400",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1048",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Singapore, United States",
+        "username": "gillmedia_admin",
+        "password": "Gillme!2026@Vm48!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "SolidCP",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 4 copies per day, every 5 hours\nBackup time: 02:00 to 03:00, 07:00 to 08:00, 12:00 to 13:00, 17:00 to 18:00\nRetention: 30 days (120 restore points)",
+      "backupSchedule": {
+        "retentionDays": 30,
+        "copiesPerDay": 4,
+        "startHour": 2,
+        "intervalHours": 5
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Wildcard SSL",
+      "specialNotes": "Automated off-site backup retention enabled.",
+      "serviceTenure": "Quarterly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Ankit",
+      "signatureDataUrl": "",
+      "date": "2026-12-02"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mr.",
+      "name": "Pankaj Tripathi",
+      "accountManager": "Amit Gaurav",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Amit.Gaurav@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "8800591994",
+      "email": "pankaj.tripathi@tripathitools.com",
+      "extraContacts": [
+        {
+          "label": "Alt Contact",
+          "phone": "9871818552",
+          "email": ""
+        }
+      ],
+      "orderRef": "ORD-2026-149",
+      "ticketId": "TKT-88049",
+      "serviceType": "DHS Cloud \u2013 Accounting Cloud VM",
+      "deliveryDate": "2026-12-03"
+    },
+    "vms": [
+      {
+        "id": "vm_test_49",
+        "hostPrefix": "DHS-VM",
+        "hostSuffix": "5731",
+        "hostName": "DHS-VM5731",
+        "os": "Windows Server 2016",
+        "osOther": "",
+        "publicIp": "103.255.77.126",
+        "privateIp": "10.10.29.123",
+        "cpu": "16 vCPU",
+        "cpuOther": "",
+        "ram": "128 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "D:",
+            "size": "100",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1049",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Germany, United Kingdom",
+        "username": "administrator",
+        "password": "Tripat&2026#Vm49!",
+        "remoteAccess": "RDP",
+        "rdpPort": "18526",
+        "controlPanel": "N/A",
+        "sqlUser": "sa_tripathi",
+        "sqlPassword": "Sqltri&2026#Vm49!"
+      }
+    ],
+    "security": {
+      "antivirus": "No",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 2 copies per day, every 12 hours\nBackup time: 00:00 to 01:00, 12:00 to 13:00\nRetention: 21 days (42 restore points)",
+      "backupSchedule": {
+        "retentionDays": 21,
+        "copiesPerDay": 2,
+        "startHour": 0,
+        "intervalHours": 12
+      },
+      "firewallProtection": "Shared Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "EV SSL",
+      "specialNotes": "Firewall geo-restriction rules applied.",
+      "serviceTenure": "Half-yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Amit Gaurav",
+      "signatureDataUrl": "",
+      "date": "2026-12-03"
+    }
+  },
+  {
+    "customer": {
+      "title": "Mrs.",
+      "name": "Rekha Sundaram",
+      "accountManager": "Varun Kumar",
+      "accountManagerOther": "",
+      "accountManagerEmail": "Varun@dhscloudservices.com",
+      "accountManagerEmailOther": "",
+      "contact": "9910552661",
+      "email": "rekha.sundaram@sundaramtextiles.in",
+      "extraContacts": [],
+      "orderRef": "ORD-2026-150",
+      "ticketId": "TKT-88050",
+      "serviceType": "DHS Cloud \u2013 Production Cluster VM",
+      "deliveryDate": "2026-12-04"
+    },
+    "vms": [
+      {
+        "id": "vm_test_50",
+        "hostPrefix": "LNX-DHSCS",
+        "hostSuffix": "7095",
+        "hostName": "LNX-DHSCS7095",
+        "os": "Ubuntu 22.04 LTS",
+        "osOther": "",
+        "publicIp": "103.255.77.133",
+        "privateIp": "10.10.29.134",
+        "cpu": "32 vCPU",
+        "cpuOther": "",
+        "ram": "2 GB",
+        "ramOther": "",
+        "drives": [
+          {
+            "letter": "C:",
+            "size": "250",
+            "unit": "GB"
+          },
+          {
+            "letter": "F:",
+            "size": "200",
+            "unit": "GB"
+          }
+        ],
+        "customerId": "CUST-1050",
+        "firewallPorts": "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030",
+        "countriesAllowed": "India, Australia",
+        "username": "sundaramtex_admin",
+        "password": "Sundar@2026$Vm50!",
+        "remoteAccess": "SSH",
+        "rdpPort": "18526",
+        "controlPanel": "CloudPanel",
+        "sqlUser": "N/A",
+        "sqlPassword": "N/A"
+      }
+    ],
+    "security": {
+      "antivirus": "Yes",
+      "monitoring": "Enabled",
+      "backupPolicy": "Daily backup: 3 copies per day, every 7 hours\nBackup time: 01:00 to 02:00, 08:00 to 09:00, 15:00 to 16:00\nRetention: 15 days (45 restore points)",
+      "backupSchedule": {
+        "retentionDays": 15,
+        "copiesPerDay": 3,
+        "startHour": 1,
+        "intervalHours": 7
+      },
+      "firewallProtection": "Dedicated Firewall",
+      "rdpSshAccess": "Enabled",
+      "sslAddons": "Multi-Domain SSL",
+      "specialNotes": "Monitoring alerts configured for CPU and RAM.",
+      "serviceTenure": "Yearly",
+      "serviceTenureRequired": true
+    },
+    "acceptance": {
+      "representativeName": "Varun Kumar",
+      "signatureDataUrl": "",
+      "date": "2026-12-04"
+    }
+  }
+]
