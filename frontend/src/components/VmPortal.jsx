@@ -101,6 +101,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   const [draftBanner, setDraftBanner] = useState(null);
   const [isDirty, setIsDirty] = useState(false);
   const [errors, setErrors] = useState({});
+  const [hasValidated, setHasValidated] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -149,6 +150,51 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   const sigFileRef = useRef(null);
 
   const skipFirstDraft = useRef(true);
+  const [scrollToVmId, setScrollToVmId] = useState(null);
+
+  const scrollToFirstError = (vErrs) => {
+    const firstKey = Object.keys(vErrs)[0];
+    if (!firstKey) return;
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-err-key="${firstKey}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        const focusable = el.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])");
+        if (focusable) {
+          setTimeout(() => focusable.focus({ preventScroll: true }), 250);
+        }
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (!scrollToVmId) return;
+    const timer = setTimeout(() => {
+      const el = document.querySelector(`[data-vm-id="${scrollToVmId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      setScrollToVmId(null);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [scrollToVmId, report.vms.length]);
+
+  // Live validation: always check format/duplicate IP errors; after first submit attempt, re-check all required fields live
+  useEffect(() => {
+    const nextErrs = validateReport(report, records, { strict: hasValidated });
+    setErrors(nextErrs);
+  }, [report, records, hasValidated]);
+
+  const runStrictValidation = () => {
+    setHasValidated(true);
+    const vErrs = validateReport(report, records, { strict: true });
+    setErrors(vErrs);
+    if (Object.keys(vErrs).length > 0) {
+      scrollToFirstError(vErrs);
+      return false;
+    }
+    return true;
+  };
 
   const notify = (msg, type = "ok") => {
     setToast({ msg, type });
@@ -496,12 +542,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
       return;
     }
 
-    const vErrs = validateReport(report, records, { strict: false });
-    setErrors(vErrs);
-    if (Object.keys(vErrs).length > 0) {
-      notify(Object.values(vErrs)[0], "err");
-      return;
-    }
+    if (!runStrictValidation()) return;
 
     try {
       const saved = await vmApi.saveVm(report);
@@ -539,7 +580,10 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   const handleAddVm = () => {
-    setReport((prev) => ({ ...prev, vms: [...prev.vms, createEmptyVm()] }));
+    const newVm = createEmptyVm();
+    setShowDashboard(false);
+    setReport((prev) => ({ ...prev, vms: [...prev.vms, newVm] }));
+    setScrollToVmId(newVm.id);
     notify("Added another VM page.");
   };
 
@@ -555,6 +599,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     if (!window.confirm("Reset all fields to blank?")) return;
     setReport(createInitialReport());
     setErrors({});
+    setHasValidated(false);
     await vmApi.clearDraft().catch(() => {});
     setIsDirty(false);
     notify("Form reset to blank.", "warn");
@@ -676,18 +721,14 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
     if (options.autoResetAfterDownload) {
       setReport(createInitialReport());
       setErrors({});
+    setHasValidated(false);
       await vmApi.clearDraft().catch(() => {});
       setIsDirty(false);
     }
   };
 
   const runPdfExport = async (withPassword) => {
-    const vErrs = validateReport(report, records, { strict: true });
-    setErrors(vErrs);
-    if (Object.keys(vErrs).length > 0) {
-      notify(`Please fix required fields: ${Object.values(vErrs)[0]}`, "err");
-      return;
-    }
+    if (!runStrictValidation()) return;
 
     let password = "";
     if (withPassword) {
@@ -710,6 +751,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   const runZipExport = async () => {
+    if (!runStrictValidation()) return;
     setExporting(true);
     try {
       const name = (report.customer.name || "Report").replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -724,6 +766,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   const runPngExport = async () => {
+    if (!runStrictValidation()) return;
     setExporting(true);
     try {
       await exportPagesToPng("DHS-Delivery-Page");
@@ -871,10 +914,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
   };
 
   // === Render Helper: A4 Page Frame ===
-  const renderPage = ({ key, isFirstPage = false, pageNumber, content }) => (
+  const renderPage = ({ key, vmId = null, isFirstPage = false, pageNumber, content }) => (
     <div
       key={key}
-      className="page relative mx-auto mb-6 flex min-h-0 w-[calc(100%-16px)] flex-col bg-white shadow-md md:min-h-[1131px] md:w-[800px]"
+      data-vm-id={vmId || undefined}
+      className="page relative mx-auto mb-6 flex min-h-0 w-[calc(100%-16px)] max-w-[800px] scroll-mt-20 flex-col bg-white shadow-md lg:min-h-[1131px] lg:w-[800px]"
     >
       {isFirstPage ? (
         <div className="relative flex-none overflow-hidden bg-white px-4 py-4 md:h-[214px] md:px-[30px] md:pt-8 md:pb-0">
@@ -1250,7 +1294,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             ["PDF (No Password)", () => runPdfExport(false)],
                             ["PNG Images in ZIP", () => runZipExport()],
                             ["PNG Images (Individual)", () => runPngExport()],
-                            ["Print / Save as PDF", () => window.print()],
+                            ["Print / Save as PDF", () => { if (runStrictValidation()) window.print(); }],
                           ].map(([label, fn]) => (
                             <button
                               key={label}
@@ -1513,6 +1557,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
           onNewSheet={() => {
             setReport(createInitialReport());
             setErrors({});
+    setHasValidated(false);
             setIsDirty(false);
             setShowDashboard(false);
             notify("Started a new blank sheet.");
@@ -1520,6 +1565,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
           onEditRecord={(rec) => {
             setReport(rec);
             setErrors({});
+    setHasValidated(false);
             setIsDirty(false);
             setShowDashboard(false);
             notify(`Loaded record ${rec.id}`);
@@ -1601,8 +1647,9 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         Customer name <span className="nocap ml-1 text-red-600">*</span>
                       </div>
                       <div
+                        data-err-key="customer.name"
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.name"] ? "bg-red-50" : ""
+                          errors["customer.name"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
                         } ${isFieldLocked("customer.name") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
@@ -1633,9 +1680,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                     {/* Account manager */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Account manager</div>
+                      <div className={CLS_LABEL}>Account manager<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
+                        data-err-key="customer.accountManager"
                         className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
+                          errors["customer.accountManager"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.accountManager") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
@@ -1669,14 +1719,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             onChange={(e) => updateCustomer("accountManagerOther", e.target.value)}
                           />
                         )}
+                        {errors["customer.accountManager"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.accountManager"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {/* Account manager email */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Account manager email</div>
+                      <div className={CLS_LABEL}>Account manager email<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
+                        data-err-key="customer.accountManagerEmail"
                         className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
+                          errors["customer.accountManagerEmail"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.accountManagerEmail")
                             ? "bg-[#f3f0ef] opacity-75"
                             : ""
@@ -1715,14 +1773,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             }
                           />
                         )}
+                        {errors["customer.accountManagerEmail"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.accountManagerEmail"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {/* Customer contact (side-by-side extra contacts) */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Customer contact</div>
+                      <div className={CLS_LABEL}>Customer contact<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
+                        data-err-key="customer.contact"
                         className={`${CLS_VAL} flex-wrap items-center gap-2 md:col-span-3 ${
+                          errors["customer.contact"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.contact") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
@@ -1766,15 +1832,21 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             + Add More Contact
                           </button>
                         )}
+                        {errors["customer.contact"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.contact"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {/* Customer email */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Customer email</div>
+                      <div className={CLS_LABEL}>Customer email<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
+                        data-err-key="customer.email"
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.email"] ? "bg-red-50" : ""
+                          errors["customer.email"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
                         } ${isFieldLocked("customer.email") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <input
@@ -1795,9 +1867,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                     {/* Order Ref + Ticket ID */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Order / Ref No.</div>
+                      <div className={CLS_LABEL}>Order / Ref No.<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
-                        className={`${CLS_VAL} ${
+                        data-err-key="customer.orderRef"
+                        className={`${CLS_VAL} flex-wrap ${
+                          errors["customer.orderRef"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.orderRef") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
@@ -1810,10 +1885,18 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           }
                           onChange={(e) => updateCustomer("orderRef", e.target.value)}
                         />
+                        {errors["customer.orderRef"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.orderRef"]}
+                          </span>
+                        )}
                       </div>
-                      <div className={CLS_LABEL}>Ticket ID</div>
+                      <div className={CLS_LABEL}>Ticket ID<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
-                        className={`${CLS_VAL} ${
+                        data-err-key="customer.ticketId"
+                        className={`${CLS_VAL} flex-wrap ${
+                          errors["customer.ticketId"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.ticketId") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
@@ -1826,14 +1909,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           }
                           onChange={(e) => updateCustomer("ticketId", e.target.value)}
                         />
+                        {errors["customer.ticketId"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.ticketId"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {/* Service type */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Service type</div>
+                      <div className={CLS_LABEL}>Service type<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
-                        className={`${CLS_VAL} md:col-span-3 ${
+                        data-err-key="customer.serviceType"
+                        className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                          errors["customer.serviceType"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.serviceType") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
@@ -1846,14 +1937,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           }
                           onChange={(e) => updateCustomer("serviceType", e.target.value)}
                         />
+                        {errors["customer.serviceType"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.serviceType"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {/* Date of delivery */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Date of delivery</div>
+                      <div className={CLS_LABEL}>Date of delivery<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
-                        className={`${CLS_VAL} md:col-span-3 ${
+                        data-err-key="customer.deliveryDate"
+                        className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                          errors["customer.deliveryDate"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        } ${
                           isFieldLocked("customer.deliveryDate") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
@@ -1869,6 +1968,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <span className="ctl-print hidden font-semibold">
                           {customer.deliveryDate}
                         </span>
+                        {errors["customer.deliveryDate"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["customer.deliveryDate"]}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1930,11 +2034,17 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
             const vmLocked = isSectionLocked("vms");
             const totalStorage = calcTotalStorage(vm.drives);
             const hostErr = errors[`vm.${index}.hostName`];
+            const osErr = errors[`vm.${index}.os`];
             const pubIpErr = errors[`vm.${index}.publicIp`];
             const privIpErr = errors[`vm.${index}.privateIp`];
+            const cpuErr = errors[`vm.${index}.cpu`];
+            const ramErr = errors[`vm.${index}.ram`];
+            const storageErr = errors[`vm.${index}.storage`];
+            const countriesErr = errors[`vm.${index}.countriesAllowed`];
 
             return renderPage({
               key: vm.id,
+              vmId: vm.id,
               pageNumber: 2 + index,
               content: (
                 <>
@@ -1992,50 +2102,86 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           VM / Host name<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className={`${CLS_VAL} flex-wrap gap-1.5 ${hostErr ? "bg-red-50" : ""}`}>
-                          <select
-                            className={`${CLS_SELECT} shrink-0`}
-                            value={vm.hostPrefix || "WIN-DHSCS"}
-                            disabled={vmLocked}
-                            onChange={(e) => {
-                              const prefix = e.target.value;
-                              const suffix = vm.hostSuffix || "";
-                              const combined = prefix === "Custom" ? suffix : prefix;
-                              setReport((r) => ({
-                                ...r,
-                                vms: r.vms.map((item, i) =>
-                                  i === index
-                                    ? { ...item, hostPrefix: prefix, hostName: combined }
-                                    : item
-                                ),
-                              }));
-                            }}
-                          >
-                            {VM_HOST_PREFIXES.map((p) => (
-                              <option key={p} value={p}>
-                                {p}
-                              </option>
-                            ))}
-                          </select>
-                          {(vm.hostPrefix || "WIN-DHSCS") === "Custom" && (
-                            <input
-                              className={`${CLS_INPUT} min-w-[85px] flex-1`}
-                              placeholder="Custom Hostname"
-                              value={vm.hostSuffix ?? ""}
+                        <div
+                          data-err-key={`vm.${index}.hostName`}
+                          className={`${CLS_VAL} flex-col items-stretch justify-center gap-1 ${
+                            hostErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
+                          <div className="flex w-full items-center gap-1.5">
+                            <select
+                              className={`${CLS_SELECT} shrink-0`}
+                              value={vm.hostPrefix || "WIN-DHSCS"}
                               disabled={vmLocked}
                               onChange={(e) => {
-                                const suffix = e.target.value;
+                                const prefix = e.target.value;
+                                const suffix = vm.hostSuffix || "";
+                                const combined =
+                                  prefix === "Custom"
+                                    ? suffix
+                                    : suffix
+                                    ? `${prefix}-${suffix}`
+                                    : prefix;
                                 setReport((r) => ({
                                   ...r,
                                   vms: r.vms.map((item, i) =>
                                     i === index
-                                      ? { ...item, hostSuffix: suffix, hostName: suffix }
+                                      ? { ...item, hostPrefix: prefix, hostName: combined }
+                                      : item
+                                  ),
+                                }));
+                              }}
+                            >
+                              {VM_HOST_PREFIXES.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+
+                            {(vm.hostPrefix || "WIN-DHSCS") !== "Custom" && (
+                              <input
+                                className={`${CLS_INPUT} min-w-[64px] flex-1`}
+                                placeholder="e.g. 6789"
+                                value={vm.hostSuffix ?? ""}
+                                disabled={vmLocked}
+                                onChange={(e) => {
+                                  const suffix = e.target.value;
+                                  const prefix = vm.hostPrefix || "WIN-DHSCS";
+                                  const combined = suffix ? `${prefix}-${suffix}` : prefix;
+                                  setReport((r) => ({
+                                    ...r,
+                                    vms: r.vms.map((item, i) =>
+                                      i === index
+                                        ? { ...item, hostSuffix: suffix, hostName: combined }
+                                        : item
+                                    ),
+                                  }));
+                                }}
+                              />
+                            )}
+                          </div>
+
+                          {(vm.hostPrefix || "WIN-DHSCS") === "Custom" && (
+                            <input
+                              className={`${CLS_INPUT} w-full`}
+                              placeholder="Enter full PC / Host name"
+                              value={vm.hostSuffix ?? ""}
+                              disabled={vmLocked}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setReport((r) => ({
+                                  ...r,
+                                  vms: r.vms.map((item, i) =>
+                                    i === index
+                                      ? { ...item, hostSuffix: val, hostName: val }
                                       : item
                                   ),
                                 }));
                               }}
                             />
                           )}
+
                           <span className="ctl-print hidden font-semibold">{vm.hostName}</span>
                           {hostErr && (
                             <span className="nocap w-full text-[11px] font-semibold text-red-700">
@@ -2047,7 +2193,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           Operating system<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className={`${CLS_VAL} flex-col items-stretch justify-center`}>
+                        <div
+                          data-err-key={`vm.${index}.os`}
+                          className={`${CLS_VAL} flex-col items-stretch justify-center ${
+                            osErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <select
                             className={CLS_SELECT}
                             value={vm.os}
@@ -2078,6 +2229,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                               onChange={(e) => updateVm(index, "osOther", e.target.value)}
                             />
                           )}
+                          {osErr && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {osErr}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2086,7 +2242,7 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           Public IP address<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-red-50" : ""}`}>
+                        <div data-err-key={`vm.${index}.publicIp`} className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""}`}>
                           <input
                             className={CLS_INPUT}
                             placeholder="Public IP Address"
@@ -2101,8 +2257,8 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           )}
                         </div>
 
-                        <div className={CLS_LABEL}>Private IP address</div>
-                        <div className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-red-50" : ""}`}>
+                        <div className={CLS_LABEL}>Private IP address<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div data-err-key={`vm.${index}.privateIp`} className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""}`}>
                           <input
                             className={CLS_INPUT}
                             placeholder="Private IP Address"
@@ -2123,7 +2279,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           CPU / vCPU<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className={`${CLS_VAL} flex-col items-stretch justify-center`}>
+                        <div
+                          data-err-key={`vm.${index}.cpu`}
+                          className={`${CLS_VAL} flex-col items-stretch justify-center ${
+                            cpuErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <select
                             className={CLS_SELECT}
                             value={vm.cpu}
@@ -2150,12 +2311,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                               onChange={(e) => updateVm(index, "cpuOther", e.target.value)}
                             />
                           )}
+                          {cpuErr && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {cpuErr}
+                            </span>
+                          )}
                         </div>
 
                         <div className={CLS_LABEL}>
                           RAM<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className={`${CLS_VAL} flex-col items-stretch justify-center`}>
+                        <div
+                          data-err-key={`vm.${index}.ram`}
+                          className={`${CLS_VAL} flex-col items-stretch justify-center ${
+                            ramErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <select
                             className={CLS_SELECT}
                             value={vm.ram}
@@ -2182,6 +2353,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                               onChange={(e) => updateVm(index, "ramOther", e.target.value)}
                             />
                           )}
+                          {ramErr && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {ramErr}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2190,7 +2366,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           Storage<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className={CLS_VAL}>
+                        <div
+                          data-err-key={`vm.${index}.storage`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            storageErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <span
                             className={`text-[13px] ${
                               totalStorage ? "font-bold text-dhs-dark" : "text-gray-400"
@@ -2198,9 +2379,19 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           >
                             {totalStorage || "Auto-calculated from Drives"}
                           </span>
+                          {storageErr && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {storageErr}
+                            </span>
+                          )}
                         </div>
-                        <div className={CLS_LABEL}>Customer ID</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>Customer ID<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.customerId`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.customerId`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="Customer Code"
@@ -2208,6 +2399,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked}
                             onChange={(e) => updateVm(index, "customerId", e.target.value)}
                           />
+                          {errors[`vm.${index}.customerId`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.customerId`]}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2288,8 +2484,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                       {/* Firewall Ports */}
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Firewall ports / access</div>
-                        <div className={`${CLS_VAL} md:col-span-3`}>
+                        <div className={CLS_LABEL}>Firewall ports / access<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.firewallPorts`}
+                          className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                            errors[`vm.${index}.firewallPorts`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <textarea
                             className={CLS_TEXTAREA}
                             rows={4}
@@ -2297,6 +2498,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked}
                             onChange={(e) => updateVm(index, "firewallPorts", e.target.value)}
                           />
+                          {errors[`vm.${index}.firewallPorts`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.firewallPorts`]}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2305,7 +2511,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <div className={CLS_LABEL}>
                           Countries allowed<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className="relative flex min-w-0 flex-col items-start gap-1.5 bg-white px-3 py-2 text-[13.5px] md:col-span-3">
+                        <div
+                          data-err-key={`vm.${index}.countriesAllowed`}
+                          className={`relative flex min-w-0 flex-col items-start gap-1.5 px-3 py-2 text-[13.5px] md:col-span-3 ${
+                            countriesErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : "bg-white"
+                          }`}
+                        >
                           {(() => {
                             const selectedCountries = String(vm.countriesAllowed || "")
                               .split(",")
@@ -2413,6 +2624,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                                 <div className="text-[13.5px] font-medium text-dhs-dark">
                                   {vm.countriesAllowed || "—"}
                                 </div>
+                                {countriesErr && (
+                                  <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                                    {countriesErr}
+                                  </span>
+                                )}
                               </>
                             );
                           })()}
@@ -2457,8 +2673,13 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
 
                     <div className="divide-y divide-[#eee7e5]">
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Username</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>Username<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.username`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.username`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="Username"
@@ -2466,9 +2687,19 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked}
                             onChange={(e) => updateVm(index, "username", e.target.value)}
                           />
+                          {errors[`vm.${index}.username`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.username`]}
+                            </span>
+                          )}
                         </div>
-                        <div className={CLS_LABEL}>Password</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>Password<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.password`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.password`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="Password"
@@ -2476,13 +2707,23 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked || options.hidePasswords}
                             onChange={(e) => updateVm(index, "password", e.target.value)}
                           />
+                          {errors[`vm.${index}.password`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.password`]}
+                            </span>
+                          )}
 
                         </div>
                       </div>
 
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Remote access</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>Remote access<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.remoteAccess`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.remoteAccess`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <select
                             className={CLS_SELECT}
                             value={vm.remoteAccess}
@@ -2495,9 +2736,19 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             <option>RDP and SSH</option>
                           </select>
                           <span className="ctl-print hidden font-semibold">{vm.remoteAccess}</span>
+                          {errors[`vm.${index}.remoteAccess`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.remoteAccess`]}
+                            </span>
+                          )}
                         </div>
-                        <div className={CLS_LABEL}>RDP port</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>RDP port<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.rdpPort`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.rdpPort`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="18526"
@@ -2505,12 +2756,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked}
                             onChange={(e) => updateVm(index, "rdpPort", e.target.value)}
                           />
+                          {errors[`vm.${index}.rdpPort`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.rdpPort`]}
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Control panel</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>Control panel<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.controlPanel`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.controlPanel`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="Panel name / N/A"
@@ -2518,9 +2779,19 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked}
                             onChange={(e) => updateVm(index, "controlPanel", e.target.value)}
                           />
+                          {errors[`vm.${index}.controlPanel`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.controlPanel`]}
+                            </span>
+                          )}
                         </div>
-                        <div className={CLS_LABEL}>SQL user</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>SQL user<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.sqlUser`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.sqlUser`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="SQL User / N/A"
@@ -2528,12 +2799,22 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked}
                             onChange={(e) => updateVm(index, "sqlUser", e.target.value)}
                           />
+                          {errors[`vm.${index}.sqlUser`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.sqlUser`]}
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>SQL password</div>
-                        <div className={CLS_VAL}>
+                        <div className={CLS_LABEL}>SQL password<span className="nocap ml-0.5 text-red-600">*</span></div>
+                        <div
+                          data-err-key={`vm.${index}.sqlPassword`}
+                          className={`${CLS_VAL} flex-wrap ${
+                            errors[`vm.${index}.sqlPassword`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          }`}
+                        >
                           <input
                             className={CLS_INPUT}
                             placeholder="SQL Password / N/A"
@@ -2545,6 +2826,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             disabled={vmLocked || options.hidePasswords}
                             onChange={(e) => updateVm(index, "sqlPassword", e.target.value)}
                           />
+                          {errors[`vm.${index}.sqlPassword`] && (
+                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                              {errors[`vm.${index}.sqlPassword`]}
+                            </span>
+                          )}
                         </div>
                         <div className={CLS_LABEL}>Server status</div>
                         <div className={CLS_VAL}>
@@ -2587,7 +2873,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       <div className={CLS_LABEL}>
                         Antivirus / Security<span className="nocap ml-1 text-red-600">*</span>
                       </div>
-                      <div className={CLS_VAL}>
+                      <div
+                        data-err-key="security.antivirus"
+                        className={`${CLS_VAL} flex-wrap ${
+                          errors["security.antivirus"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        }`}
+                      >
                         <select
                           className={CLS_SELECT}
                           value={security.antivirus}
@@ -2599,11 +2890,21 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           <option>No</option>
                         </select>
                         <span className="ctl-print hidden font-semibold">{security.antivirus}</span>
+                        {errors["security.antivirus"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["security.antivirus"]}
+                          </span>
+                        )}
                       </div>
                       <div className={CLS_LABEL}>
                         Monitoring<span className="nocap ml-0.5 text-red-600">*</span>
                       </div>
-                      <div className={CLS_VAL}>
+                      <div
+                        data-err-key="security.monitoring"
+                        className={`${CLS_VAL} flex-wrap ${
+                          errors["security.monitoring"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        }`}
+                      >
                         <select
                           className={CLS_SELECT}
                           value={security.monitoring}
@@ -2615,6 +2916,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           <option>Disabled</option>
                         </select>
                         <span className="ctl-print hidden font-semibold">{security.monitoring}</span>
+                        {errors["security.monitoring"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["security.monitoring"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -2623,7 +2929,12 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                       <div className={CLS_LABEL}>
                         Firewall protection<span className="nocap ml-1 text-red-600">*</span>
                       </div>
-                      <div className={CLS_VAL}>
+                      <div
+                        data-err-key="security.firewallProtection"
+                        className={`${CLS_VAL} flex-wrap ${
+                          errors["security.firewallProtection"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        }`}
+                      >
                         <select
                           className={CLS_SELECT}
                           value={security.firewallProtection}
@@ -2638,11 +2949,21 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <span className="ctl-print hidden font-semibold">
                           {security.firewallProtection}
                         </span>
+                        {errors["security.firewallProtection"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["security.firewallProtection"]}
+                          </span>
+                        )}
                       </div>
                       <div className={CLS_LABEL}>
                         RDP / SSH access<span className="nocap ml-0.5 text-red-600">*</span>
                       </div>
-                      <div className={CLS_VAL}>
+                      <div
+                        data-err-key="security.rdpSshAccess"
+                        className={`${CLS_VAL} flex-wrap ${
+                          errors["security.rdpSshAccess"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                        }`}
+                      >
                         <select
                           className={CLS_SELECT}
                           value={security.rdpSshAccess}
@@ -2656,6 +2977,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                         <span className="ctl-print hidden font-semibold">
                           {security.rdpSshAccess}
                         </span>
+                        {errors["security.rdpSshAccess"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["security.rdpSshAccess"]}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -2789,7 +3115,14 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                           <span className="nocap ml-0.5 text-red-600">*</span>
                         )}
                       </div>
-                      <div className={`${CLS_VAL} flex-wrap gap-2`}>
+                      <div
+                        data-err-key="security.serviceTenure"
+                        className={`${CLS_VAL} flex-wrap gap-2 ${
+                          errors["security.serviceTenure"]
+                            ? "bg-red-50 ring-1 ring-inset ring-red-400"
+                            : ""
+                        }`}
+                      >
                         <select
                           className={CLS_SELECT}
                           value={security.serviceTenure}
@@ -2818,6 +3151,11 @@ export default function VmPortal({ adminUser = null, onLogout = null }) {
                             />
                             <span>Required</span>
                           </label>
+                        )}
+                        {errors["security.serviceTenure"] && (
+                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
+                            {errors["security.serviceTenure"]}
+                          </span>
                         )}
                       </div>
                     </div>

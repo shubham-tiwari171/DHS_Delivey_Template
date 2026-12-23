@@ -37,3 +37,27 @@ body.cap .dhs-rep-hide {
     page-break-after: always;
   }
 }
+
+
+/* iPhone / iPad & Mobile Viewport Polish */
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+/* Prevent iOS Safari auto-zoom on input/select/textarea focus */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Safe-area padding for iPhone notch / home indicator */
+@supports (padding: max(0px)) {
+  #dhsUnifiedHeader {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+}
