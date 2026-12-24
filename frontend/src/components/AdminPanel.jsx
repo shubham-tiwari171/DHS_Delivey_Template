@@ -2,18 +2,11 @@ import { useEffect, useState } from "react";
 import { RECORD_STATUSES } from "../constants/defaults";
 import { exportRecordsToExcel } from "../utils/storage";
 import { getFirstMobilePassword } from "../utils/exportPdf";
-import { verifySuperUserCredentials } from "./Login";
-
-function getLinkState(rec) {
-  if (!rec.shareToken) return "NONE";
-  if (rec.shareRevoked) return "REVOKED";
-  if (rec.shareExpiresAt && Date.now() > rec.shareExpiresAt) return "EXPIRED";
-  return "ACTIVE";
-}
 
 function getEffectiveVmStatus(rec, vm) {
   const raw = vm?.status || rec?.status || "SAVED";
-  return raw === "DRAFT" ? "SAVED" : raw;
+  if (raw === "DRAFT" || raw === "PENDING_SALES" || raw === "SUBMITTED") return "SAVED";
+  return raw;
 }
 
 function getStatusLabel(statusVal) {
@@ -21,7 +14,18 @@ function getStatusLabel(statusVal) {
   return match ? match.label : statusVal || "Saved";
 }
 
+function formatStorageBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return "0 KB";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function getStatusBadgeClasses(statusVal) {
+  if (statusVal === "VM_REQUESTED") {
+    return "border-purple-300 bg-purple-50 text-purple-900 hover:border-purple-500 hover:bg-purple-100";
+  }
   if (statusVal === "DELIVERED") {
     return "border-green-300 bg-green-50 text-green-800 hover:border-green-500 hover:bg-green-100";
   }
@@ -38,7 +42,16 @@ export default function AdminPanel({
   records,
   activeId,
   dbStatus,
+  dbStorage = null,
+  onRefreshStorage = null,
   isSuperUser = false,
+  currentUserEmail = "",
+  initialTab = "records",
+  portalUsers = [],
+  onRefreshUsers = null,
+  onPreApproveUser = null,
+  onUpdateUserAccess = null,
+  onDeleteUser = null,
   excelFileName = "",
   onSyncExcel = null,
   onLinkExcel = null,
@@ -49,14 +62,21 @@ export default function AdminPanel({
   onEditRecord,
   onExportRecord,
   onStatusChange,
-  onCopyLink,
-  onRevokeRecord,
   onDeleteRecord,
   onDeleteAll,
 }) {
+  const [activeTab, setActiveTab] = useState(
+    isSuperUser && initialTab === "users" ? "users" : "records"
+  );
+  const [userSearch, setUserSearch] = useState("");
+  const [newUserEmail, setNewUserEmail] = useState("");
+  const [newUserName, setNewUserName] = useState("");
+  const [newUserRole, setNewUserRole] = useState("SALES");
+  const [addingUser, setAddingUser] = useState(false);
+  const [superSubmitting, setSuperSubmitting] = useState(false);
+
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [linkFilter, setLinkFilter] = useState("ALL");
   const [exportModalRow, setExportModalRow] = useState(null);
   const [rowExportScope, setRowExportScope] = useState("single"); // "single" | "separate" | "combined"
   const [subConfirm, setSubConfirm] = useState(null);
@@ -98,15 +118,12 @@ export default function AdminPanel({
   });
 
   const totalVms = allVmRows.length;
-  const pendingCount = allVmRows.filter(({ rowStatus }) => rowStatus === "PENDING_SALES").length;
-  const completedCount = allVmRows.filter(
-    ({ rowStatus }) => rowStatus === "DELIVERED" || rowStatus === "SUBMITTED"
-  ).length;
+  const vmRequestedCount = allVmRows.filter(({ rowStatus }) => rowStatus === "VM_REQUESTED").length;
+  const savedCount = allVmRows.filter(({ rowStatus }) => rowStatus === "SAVED").length;
+  const deliveredCount = allVmRows.filter(({ rowStatus }) => rowStatus === "DELIVERED").length;
 
   const filteredRows = allVmRows.filter(({ rec, vm, rowStatus }) => {
     if (statusFilter !== "ALL" && rowStatus !== statusFilter) return false;
-    const ls = getLinkState(rec);
-    if (linkFilter !== "ALL" && ls !== linkFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     const text = [
@@ -128,20 +145,59 @@ export default function AdminPanel({
   const modalVm = exportModalRow?.vm || null;
   const modalVmCount = exportModalRow?.vmCount || 1;
 
+  const pendingUsersList = (portalUsers || []).filter((u) => u.status === "PENDING");
+  const managedUsersList = (portalUsers || []).filter((u) => {
+    if (u.status === "PENDING") return false;
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [u.name, u.email, u.role, u.status].join(" ").toLowerCase().includes(q);
+  });
+
+  const handlePreApproveSubmit = async (e) => {
+    e.preventDefault();
+    if (!onPreApproveUser || !newUserEmail.trim()) return;
+    setAddingUser(true);
+    try {
+      const ok = await onPreApproveUser({
+        email: newUserEmail.trim(),
+        name: newUserName.trim(),
+        role: newUserRole,
+      });
+      if (ok) {
+        setNewUserEmail("");
+        setNewUserName("");
+        setNewUserRole("SALES");
+      }
+    } finally {
+      setAddingUser(false);
+    }
+  };
+
   const handleSuperAuthorizeSubmit = async (e) => {
     e.preventDefault();
     setSuperErr("");
-    if (!verifySuperUserCredentials(superUserInput, superPassInput)) {
-      setSuperErr("Invalid Super Admin credentials. Only Super Admin can manually change status.");
+    const u = superUserInput.trim();
+    const p = superPassInput.trim();
+    if (!u || !p) {
+      setSuperErr("Enter both Super Admin username and password.");
       return;
     }
     const target = superUnlockRow;
     const nextSt = superTargetStatus;
-    setSuperUnlockRow(null);
-    setSuperUserInput("");
-    setSuperPassInput("");
-    setSuperErr("");
-    await onStatusChange(target.rec.id, nextSt, target.vmIdx, true);
+    setSuperSubmitting(true);
+    try {
+      await onStatusChange(target.rec.id, nextSt, target.vmIdx, { username: u, password: p });
+      setSuperUnlockRow(null);
+      setSuperUserInput("");
+      setSuperPassInput("");
+      setSuperErr("");
+    } catch (err) {
+      setSuperErr(
+        err?.message || "Invalid Super Admin credentials. Only Super Admin can manually change status."
+      );
+    } finally {
+      setSuperSubmitting(false);
+    }
   };
 
   return (
@@ -221,35 +277,467 @@ export default function AdminPanel({
             </div>
           </div>
 
+          {/* Super Admin Only Tab Bar (System Admins never see Users & Approvals) */}
+          {isSuperUser && (
+            <div className="flex flex-none items-center gap-2 border-b border-dhs-border bg-[#faf8f7] px-5 py-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab("records")}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  activeTab === "records"
+                    ? "bg-dhs-dark text-white shadow-xs"
+                    : "border border-dhs-border bg-white text-dhs-dark hover:bg-gray-50"
+                }`}
+              >
+                VM Records ({totalVms})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("users");
+                  if (onRefreshUsers) onRefreshUsers();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  activeTab === "users"
+                    ? "bg-dhs-red text-white shadow-xs"
+                    : "border border-dhs-border bg-white text-dhs-dark hover:bg-gray-50"
+                }`}
+              >
+                <span>Users &amp; Access Approvals</span>
+                <span
+                  className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                    pendingUsersList.length > 0
+                      ? activeTab === "users"
+                        ? "bg-white text-dhs-red"
+                        : "bg-dhs-red text-white animate-pulse"
+                      : activeTab === "users"
+                      ? "bg-black/25 text-white"
+                      : "bg-gray-200 text-dhs-dark"
+                  }`}
+                >
+                  {pendingUsersList.length > 0 ? `${pendingUsersList.length} pending` : portalUsers.length}
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Scrollable Modal Body */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            {isSuperUser && activeTab === "users" ? (
+              <div className="space-y-5">
+                {/* Pending Google Access Requests Queue */}
+                <div className="rounded-xl border border-amber-300 bg-amber-50/60 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="m-0 text-sm font-extrabold text-amber-950">
+                        Pending Super Admin Approvals ({pendingUsersList.length})
+                      </h3>
+                      <p className="mt-0.5 mb-0 text-[11px] text-amber-800">
+                        First-time Google Sign-In users stay blocked until you assign them Sales View or System Admin View.
+                      </p>
+                    </div>
+                    {onRefreshUsers && (
+                      <button
+                        type="button"
+                        onClick={onRefreshUsers}
+                        className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100"
+                      >
+                        ↻ Refresh Users
+                      </button>
+                    )}
+                  </div>
+
+                  {pendingUsersList.length === 0 ? (
+                    <div className="rounded-lg border border-amber-200 bg-white px-4 py-4 text-center text-xs font-medium text-[#6b6b6b]">
+                      No pending access requests right now.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {pendingUsersList.map((u) => (
+                        <div
+                          key={u.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 shadow-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            {u.picture ? (
+                              <img
+                                src={u.picture}
+                                alt={u.name}
+                                referrerPolicy="no-referrer"
+                                className="h-9 w-9 shrink-0 rounded-full border border-dhs-border object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-600 text-xs font-extrabold text-white">
+                                {String(u.name || u.email || "U").slice(0, 1).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-extrabold text-dhs-dark">{u.name}</span>
+                                {u.requestedRole && (
+                                  <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-900">
+                                    Requested: {u.requestedRole === "SALES" ? "Sales Team" : "System Admin"}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate font-mono text-[11px] text-[#555]">{u.email}</div>
+                              <div className="text-[10.5px] text-[#777]">
+                                Requested: {u.createdAt ? new Date(u.createdAt).toLocaleString() : "Just now"}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              className="rounded-lg bg-green-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-green-700"
+                              onClick={() =>
+                                onUpdateUserAccess &&
+                                onUpdateUserAccess(u.id, { role: "SALES", status: "APPROVED" })
+                              }
+                            >
+                              ✓ Approve as Sales
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-blue-700"
+                              onClick={() =>
+                                onUpdateUserAccess &&
+                                onUpdateUserAccess(u.id, { role: "USER", status: "APPROVED" })
+                              }
+                            >
+                              ✓ Approve as System Admin
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                              onClick={() =>
+                                onUpdateUserAccess &&
+                                onUpdateUserAccess(u.id, { status: "DISABLED" })
+                              }
+                            >
+                              Reject / Disable
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pre-Approve an Employee Email Before First Login */}
+                <form
+                  onSubmit={handlePreApproveSubmit}
+                  className="rounded-xl border border-dhs-border bg-[#faf8f7] p-4"
+                >
+                  <div className="mb-2.5 text-xs font-extrabold text-dhs-dark">
+                    Pre-Approve Employee Email (Zero waiting on first Google Sign-In)
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.4fr_1fr_170px_auto]">
+                    <input
+                      type="email"
+                      required
+                      placeholder="Employee Google email (e.g. rahul@gmail.com)"
+                      className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                      value={newUserEmail}
+                      onChange={(e) => setNewUserEmail(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Full Name (optional)"
+                      className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                      value={newUserName}
+                      onChange={(e) => setNewUserName(e.target.value)}
+                    />
+                    <select
+                      className="rounded-lg border border-[#d9d2d0] bg-white px-2.5 py-2 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
+                      value={newUserRole}
+                      onChange={(e) => setNewUserRole(e.target.value)}
+                    >
+                      <option value="SALES">Sales View</option>
+                      <option value="USER">System Admin View</option>
+                      <option value="SUPER_USER">Super Admin</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={addingUser}
+                      className="whitespace-nowrap rounded-lg bg-dhs-dark px-4 py-2 text-xs font-extrabold text-white hover:bg-black disabled:opacity-60"
+                    >
+                      {addingUser ? "Saving..." : "+ Pre-Approve"}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Approved & Disabled Users Table */}
+                <div>
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="m-0 text-sm font-extrabold text-dhs-dark">
+                      Registered Google Users ({managedUsersList.length})
+                    </h3>
+                    <input
+                      type="text"
+                      placeholder="Search user name, email, role..."
+                      className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-1.5 text-xs outline-none focus:border-dhs-red focus:bg-white sm:max-w-xs"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                    />
+                  </div>
+
+                  {managedUsersList.length === 0 ? (
+                    <div className="rounded-xl border border-dhs-border bg-[#faf8f7] px-4 py-6 text-center text-xs text-[#6b6b6b]">
+                      No approved or disabled Google users yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-dhs-border">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="bg-[#1e2028] text-white">
+                            <th className="whitespace-nowrap px-3.5 py-2.5 font-bold">User</th>
+                            <th className="whitespace-nowrap px-3.5 py-2.5 font-bold">Assigned View / Role</th>
+                            <th className="whitespace-nowrap px-3.5 py-2.5 font-bold">Status</th>
+                            <th className="whitespace-nowrap px-3.5 py-2.5 font-bold">Last Login</th>
+                            <th className="whitespace-nowrap px-3.5 py-2.5 font-bold">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {managedUsersList.map((u) => {
+                            const isSelf =
+                              currentUserEmail &&
+                              u.email.toLowerCase() === currentUserEmail.toLowerCase();
+                            return (
+                              <tr key={u.id} className="border-t border-[#eee7e5] bg-white hover:bg-[#faf8f7]">
+                                <td className="px-3.5 py-2.5">
+                                  <div className="font-bold text-dhs-dark">
+                                    {u.name}
+                                    {isSelf && (
+                                      <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-amber-900">
+                                        YOU
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-[#6b6b6b]">{u.email}</div>
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5">
+                                  <select
+                                    disabled={isSelf}
+                                    value={u.role}
+                                    onChange={(e) =>
+                                      onUpdateUserAccess &&
+                                      onUpdateUserAccess(u.id, { role: e.target.value })
+                                    }
+                                    className="rounded-md border border-dhs-border bg-white px-2 py-1 text-xs font-bold text-dhs-dark disabled:cursor-not-allowed disabled:bg-gray-100"
+                                  >
+                                    <option value="SALES">Sales View</option>
+                                    <option value="USER">System Admin</option>
+                                    <option value="SUPER_USER">Super Admin</option>
+                                  </select>
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5">
+                                  <span
+                                    className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                                      u.status === "APPROVED"
+                                        ? "bg-green-100 text-green-800"
+                                        : "bg-red-100 text-red-800"
+                                    }`}
+                                  >
+                                    {u.status}
+                                  </span>
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-[11px] text-[#6b6b6b]">
+                                  {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never"}
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5">
+                                  <div className="flex items-center gap-1.5">
+                                    {!isSelf && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className={`rounded-md border px-2.5 py-1 text-[11px] font-bold ${
+                                            u.status === "APPROVED"
+                                              ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                              : "border-green-300 bg-green-50 text-green-800 hover:bg-green-100"
+                                          }`}
+                                          onClick={() =>
+                                            onUpdateUserAccess &&
+                                            onUpdateUserAccess(u.id, {
+                                              status: u.status === "APPROVED" ? "DISABLED" : "APPROVED",
+                                            })
+                                          }
+                                        >
+                                          {u.status === "APPROVED" ? "Disable" : "Re-Enable"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                                          onClick={() =>
+                                            setSubConfirm({
+                                              title: "Remove User Account",
+                                              message: `Remove ${u.name} (${u.email}) from portal users? If they sign in with Google again, they will be placed back into Pending Approval.`,
+                                              confirmLabel: "Yes, Remove",
+                                              danger: true,
+                                              onConfirm: () => onDeleteUser && onDeleteUser(u.id),
+                                            })
+                                          }
+                                        >
+                                          Delete
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+            <>
+            {/* Pending Sales VM Creation Alert Banner */}
+            {vmRequestedCount > 0 && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-300 bg-purple-50 px-4 py-3 text-xs text-purple-950">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-purple-600 text-[11px] font-extrabold text-white">
+                    {vmRequestedCount}
+                  </span>
+                  <span>
+                    <b>New VM Creation Request{vmRequestedCount > 1 ? "s" : ""} from Sales!</b>{" "}
+                    Click <b>Edit</b> on a requested row to fill Hostname, IPs &amp; Credentials and deliver.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-lg bg-purple-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-purple-800"
+                  onClick={() => setStatusFilter(statusFilter === "VM_REQUESTED" ? "ALL" : "VM_REQUESTED")}
+                >
+                  {statusFilter === "VM_REQUESTED" ? "Show All" : `Filter Requests (${vmRequestedCount})`}
+                </button>
+              </div>
+            )}
+
             {/* KPI Cards */}
             <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
               <div className="rounded-xl border border-dhs-border bg-dhs-label px-4 py-3">
                 <div className="text-2xl font-extrabold text-dhs-dark">{totalVms}</div>
                 <div className="text-[11px] font-bold uppercase tracking-wide text-[#6b6b6b]">
-                  Total VMs
+                  Total VMs ({records.length} sheets)
                 </div>
               </div>
-              <div className="rounded-xl border border-dhs-border bg-dhs-label px-4 py-3">
-                <div className="text-2xl font-extrabold text-dhs-dark">{records.length}</div>
-                <div className="text-[11px] font-bold uppercase tracking-wide text-[#6b6b6b]">
-                  Total Sheets
+              <button
+                type="button"
+                onClick={() => setStatusFilter(statusFilter === "VM_REQUESTED" ? "ALL" : "VM_REQUESTED")}
+                className="rounded-xl border border-purple-200 bg-purple-50/80 px-4 py-3 text-left transition hover:border-purple-400"
+              >
+                <div className="text-2xl font-extrabold text-purple-900">{vmRequestedCount}</div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-purple-700">
+                  VM Requests (Sales)
                 </div>
-              </div>
-              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
-                <div className="text-2xl font-extrabold text-amber-900">{pendingCount}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter(statusFilter === "SAVED" ? "ALL" : "SAVED")}
+                className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-left transition hover:border-amber-400"
+              >
+                <div className="text-2xl font-extrabold text-amber-900">{savedCount}</div>
                 <div className="text-[11px] font-bold uppercase tracking-wide text-amber-700">
-                  Pending Sales
+                  In Progress / Saved
                 </div>
-              </div>
-              <div className="rounded-xl border border-green-200 bg-green-50/70 px-4 py-3">
-                <div className="text-2xl font-extrabold text-green-900">{completedCount}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter(statusFilter === "DELIVERED" ? "ALL" : "DELIVERED")}
+                className="rounded-xl border border-green-200 bg-green-50/70 px-4 py-3 text-left transition hover:border-green-400"
+              >
+                <div className="text-2xl font-extrabold text-green-900">{deliveredCount}</div>
                 <div className="text-[11px] font-bold uppercase tracking-wide text-green-700">
-                  Submitted / Delivered
+                  Delivered
                 </div>
-              </div>
+              </button>
             </div>
+
+            {/* Live MongoDB Storage Usage Meter (512 MB Atlas M0 Free Tier) */}
+            {dbStorage && (() => {
+              const pct = Math.min(100, Math.max(0, Number(dbStorage.usedPercent || 0)));
+              const barWidth = pct > 0 ? Math.max(pct, 1) : 0;
+              const isDanger = pct >= 85;
+              const isWarn = pct >= 70 && pct < 85;
+              const barColor = isDanger
+                ? "bg-red-600"
+                : isWarn
+                ? "bg-amber-500"
+                : "bg-green-600";
+              const boxBorder = isDanger
+                ? "border-red-300 bg-red-50/60"
+                : isWarn
+                ? "border-amber-300 bg-amber-50/60"
+                : "border-dhs-border bg-[#faf8f7]";
+              return (
+                <div className={`mb-4 rounded-xl border px-4 py-3 ${boxBorder}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-extrabold text-dhs-dark">
+                        MongoDB Storage ({dbStorage.dbName || "DHS_Project"})
+                      </span>
+                      <span className="rounded-full border border-dhs-border bg-white px-2.5 py-0.5 text-[11px] font-bold text-dhs-dark shadow-xs">
+                        Used: <b>{formatStorageBytes(dbStorage.totalUsedBytes)}</b> / {dbStorage.limitMb || 512} MB ({pct.toFixed(2)}%)
+                      </span>
+                      <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-[11px] font-bold text-green-900">
+                        Free: {formatStorageBytes(dbStorage.remainingBytes)}
+                      </span>
+                    </div>
+                    {onRefreshStorage && (
+                      <button
+                        type="button"
+                        className="rounded-md border border-[#d9d2d0] bg-white px-2.5 py-1 text-[11px] font-bold text-dhs-dark hover:bg-gray-50"
+                        onClick={onRefreshStorage}
+                      >
+                        ↻ Check Storage
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#555]">
+                    <span>
+                      {dbStorage.dbName || "DHS_Project"}: <b>{formatStorageBytes(dbStorage.dataSizeBytes)}</b> data +{" "}
+                      <b>{formatStorageBytes(dbStorage.indexSizeBytes)}</b> indexes
+                      {dbStorage.avgRecordBytes > 0
+                        ? ` · Avg ~${formatStorageBytes(dbStorage.avgRecordBytes)} / sheet`
+                        : ""}
+                    </span>
+                    <span className="font-semibold text-dhs-dark">
+                      Est. capacity left: ~{Number(dbStorage.estimatedRemainingRecords || 0).toLocaleString("en-IN")} more sheets
+                    </span>
+                  </div>
+
+                  {dbStorage.otherDbsUsedBytes > 0 && (
+                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-950">
+                      <b>Extra DBs detected ({formatStorageBytes(dbStorage.otherDbsUsedBytes)}):</b>{" "}
+                      {(dbStorage.otherDbNames || []).join(", ")} &mdash; Drop unused sample databases in Atlas/Compass to reclaim full 512 MB.
+                    </div>
+                  )}
+
+                  {(isWarn || isDanger) && (
+                    <div className={`mt-2 rounded-lg px-3 py-1.5 text-[11px] font-bold ${
+                      isDanger ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"
+                    }`}>
+                      {isDanger
+                        ? "⚠ Storage almost full (85%+). Click Export Excel (.xlsx) first to backup, then delete old delivered records."
+                        : "⚠ Storage above 70%. Export Excel (.xlsx) backup and clear old records soon."}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Filter & Action Toolbar */}
             <div className="mb-4 flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center">
@@ -271,17 +759,7 @@ export default function AdminPanel({
                   </option>
                 ))}
               </select>
-              <select
-                className="w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-[13px] md:w-40"
-                value={linkFilter}
-                onChange={(e) => setLinkFilter(e.target.value)}
-              >
-                <option value="ALL">All Share Links</option>
-                <option value="ACTIVE">Active Link</option>
-                <option value="REVOKED">Revoked</option>
-                <option value="EXPIRED">Expired</option>
-                <option value="NONE">No Link</option>
-              </select>
+
 
               <div className="flex flex-wrap items-center gap-2 md:ml-auto">
                 {excelFileName ? (
@@ -347,14 +825,13 @@ export default function AdminPanel({
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Status</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Customer</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Public IP</th>
-                      <th className="whitespace-nowrap px-3.5 py-3 font-bold">Share Link</th>
+                      <th className="whitespace-nowrap px-3.5 py-3 font-bold">Account Manager</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Updated</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredRows.map(({ rowKey, rec, vm, vmIdx, vmCount, rowStatus }) => {
-                      const ls = getLinkState(rec);
                       const isStatusLocked = !isSuperUser;
                       return (
                         <tr
@@ -388,7 +865,9 @@ export default function AdminPanel({
                             ) : (
                               <select
                                 className={`rounded-md border px-2 py-1 text-xs font-semibold ${
-                                  rowStatus === "DELIVERED"
+                                  rowStatus === "VM_REQUESTED"
+                                    ? "border-purple-400 bg-purple-50 text-purple-900"
+                                    : rowStatus === "DELIVERED"
                                     ? "border-green-400 bg-green-50 text-green-900"
                                     : rowStatus === "PENDING_SALES"
                                     ? "border-amber-300 bg-amber-50 text-amber-900"
@@ -398,7 +877,7 @@ export default function AdminPanel({
                                 }`}
                                 value={rowStatus}
                                 onChange={(e) =>
-                                  onStatusChange(rec.id, e.target.value, vmIdx, isSuperUser)
+                                  onStatusChange(rec.id, e.target.value, vmIdx, null)
                                 }
                               >
                                 {RECORD_STATUSES.map((s) => (
@@ -419,17 +898,14 @@ export default function AdminPanel({
                             </code>
                           </td>
                           <td className="px-3.5 py-3">
-                            <span
-                              className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
-                                ls === "ACTIVE"
-                                  ? "bg-green-100 text-green-800"
-                                  : ls === "REVOKED" || ls === "EXPIRED"
-                                  ? "bg-red-100 text-red-800"
-                                  : "bg-gray-100 text-gray-600"
-                              }`}
-                            >
-                              {ls}
-                            </span>
+                            <div className="font-semibold text-dhs-dark">
+                              {rec.customer?.accountManager === "Other"
+                                ? rec.customer?.accountManagerOther || "—"
+                                : rec.customer?.accountManager || rec.salesSubmittedBy || "—"}
+                            </div>
+                            <div className="text-[11px] text-[#6b6b6b]">
+                              {rec.customer?.ticketId ? `TKT: ${rec.customer.ticketId}` : ""}
+                            </div>
                           </td>
                           <td className="whitespace-nowrap px-3.5 py-3 text-[11px] text-[#6b6b6b]">
                             {vm.deliveredAt
@@ -467,30 +943,7 @@ export default function AdminPanel({
                                 </button>
                               )}
 
-                              <button
-                                type="button"
-                                className="rounded-md border border-[#d9d2d0] bg-white px-2.5 py-1 text-[11px] font-bold text-dhs-dark hover:bg-gray-50"
-                                onClick={() => onCopyLink(rec)}
-                              >
-                                Copy Link
-                              </button>
-                              {ls === "ACTIVE" && (
-                                <button
-                                  type="button"
-                                  className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
-                                  onClick={() =>
-                                    setSubConfirm({
-                                      title: "Revoke Share Link",
-                                      message: `Are you sure you want to revoke the active Sales share link for ${rec.id}? Anyone opening it will no longer have access.`,
-                                      confirmLabel: "Yes, Revoke Link",
-                                      danger: true,
-                                      onConfirm: () => onRevokeRecord(rec.id),
-                                    })
-                                  }
-                                >
-                                  Revoke
-                                </button>
-                              )}
+
                               <button
                                 type="button"
                                 className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
@@ -517,6 +970,8 @@ export default function AdminPanel({
                   </tbody>
                 </table>
               </div>
+            )}
+            </>
             )}
           </div>
 
@@ -776,8 +1231,8 @@ export default function AdminPanel({
               <button
                 type="submit"
                 className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
-              >
-                Authorize &amp; Change Status
+               disabled={superSubmitting}>
+                {superSubmitting ? "Verifying..." : "Authorize & Change Status"}
               </button>
             </div>
           </form>

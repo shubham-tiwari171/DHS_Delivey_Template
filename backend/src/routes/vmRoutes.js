@@ -1,39 +1,76 @@
+import mongoose from "mongoose";
 import { Router } from "express";
-import { requireAdminKey } from "../middleware/auth.js";
 import {
-  clearDraft,
+  authenticateSession,
+  requireApproved,
+  requireSuperAdmin,
+  requireSystemAdmin,
+} from "../middleware/auth.js";
+import {
+  createOrPreApproveUser,
+  deleteUser,
+  getAuthConfig,
+  getMe,
+  googleLogin,
+  listUsers,
+  passwordLogin,
+  setRequestedRole,
+  updateUserAccess,
+} from "../controllers/authController.js";
+import {
+  createSalesRequest,
   deleteAllVms,
   deleteVm,
-  getDraft,
-  getShare,
+  getStorage,
   getVm,
   listVms,
-  saveDraft,
+  markAllNotificationsRead,
+  markNotificationRead,
   saveVm,
-  submitShare,
-  updateShare,
   updateStatus,
 } from "../controllers/vmController.js";
 
 const router = Router();
 
+// Public health & auth endpoints
 router.get("/health", (req, res) => {
-  res.json({ data: { ok: true, time: new Date().toISOString() } });
+  const connected = mongoose.connection.readyState === 1;
+  res.json({
+    data: {
+      ok: connected,
+      dbConnected: connected,
+      dbName: mongoose.connection.name || "",
+      time: new Date().toISOString(),
+    },
+  });
 });
 
-router.get("/vms", requireAdminKey, listVms);
-router.get("/vms/:id", requireAdminKey, getVm);
-router.post("/vms", requireAdminKey, saveVm);
-router.patch("/vms/:id/status", requireAdminKey, updateStatus);
-router.patch("/vms/:id/share", requireAdminKey, updateShare);
-router.delete("/vms/:id", requireAdminKey, deleteVm);
-router.delete("/vms", requireAdminKey, deleteAllVms);
+router.get("/auth/config", getAuthConfig);
+router.post("/auth/google", googleLogin);
+router.post("/auth/login", passwordLogin);
 
-router.get("/draft", requireAdminKey, getDraft);
-router.put("/draft", requireAdminKey, saveDraft);
-router.delete("/draft", requireAdminKey, clearDraft);
+// Authenticated session endpoints (also accessible to PENDING users checking status)
+router.get("/auth/me", authenticateSession, getMe);
+router.patch("/auth/request-role", authenticateSession, setRequestedRole);
 
-router.get("/share/:token", getShare);
-router.patch("/share/:token", submitShare);
+// Sales & Admin approved users can submit new VM creation requests
+router.post("/sales-request", authenticateSession, requireApproved, createSalesRequest);
+
+// System Admin & Super Admin only VM routes (SALES & PENDING receive 403)
+router.get("/storage", authenticateSession, requireSystemAdmin, getStorage);
+router.get("/vms", authenticateSession, requireSystemAdmin, listVms);
+router.get("/vms/:id", authenticateSession, requireSystemAdmin, getVm);
+router.post("/vms", authenticateSession, requireSystemAdmin, saveVm);
+router.patch("/vms/:id/status", authenticateSession, requireSystemAdmin, updateStatus);
+router.delete("/vms/:id", authenticateSession, requireSystemAdmin, deleteVm);
+router.delete("/vms", authenticateSession, requireSystemAdmin, deleteAllVms);
+router.patch("/vms/:id/read", authenticateSession, requireSystemAdmin, markNotificationRead);
+router.patch("/notifications/read-all", authenticateSession, requireSystemAdmin, markAllNotificationsRead);
+
+// Super Admin ONLY user management & approval routes
+router.get("/users", authenticateSession, requireSuperAdmin, listUsers);
+router.post("/users", authenticateSession, requireSuperAdmin, createOrPreApproveUser);
+router.patch("/users/:id", authenticateSession, requireSuperAdmin, updateUserAccess);
+router.delete("/users/:id", authenticateSession, requireSuperAdmin, deleteUser);
 
 export default router;

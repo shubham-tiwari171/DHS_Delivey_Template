@@ -105,7 +105,9 @@ function recordToExcelRows(rec) {
     const rawVmStatus = vm?.status || fallbackStatus;
     const status = rawVmStatus === "DRAFT" ? "SAVED" : rawVmStatus;
     const deliveredAt = formatTimestamp(
-      vm?.deliveredAt || rec?.deliveredAt || rec?.updatedAt || new Date().toISOString()
+      status === "DELIVERED"
+        ? vm?.deliveredAt || rec?.deliveredAt || rec?.updatedAt || new Date().toISOString()
+        : vm?.updatedAt || rec?.updatedAt || new Date().toISOString()
     );
     const os = vm.os === "Other" ? vm.osOther : vm.os;
     const cpu = vm.cpu === "Other" ? vm.cpuOther : vm.cpu;

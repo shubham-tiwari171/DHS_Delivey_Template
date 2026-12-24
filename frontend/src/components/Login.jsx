@@ -1,16 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import logoImg from "../assets/logo.png";
-
-const DEFAULT_USER = import.meta.env.VITE_ADMIN_USER || "admin";
-const DEFAULT_PASS = import.meta.env.VITE_ADMIN_PASS || "DHS@1234";
-const SUPER_USER = import.meta.env.VITE_SUPER_USER || "superadmin";
-const SUPER_PASS = import.meta.env.VITE_SUPER_PASS || "SUPER@1234";
-
-export function verifySuperUserCredentials(username, password) {
-  const u = String(username || "").trim();
-  const p = String(password || "").trim();
-  return u.toLowerCase() === SUPER_USER.toLowerCase() && p === SUPER_PASS;
-}
+import { vmApi } from "../api/vmApi";
 
 export default function Login({ onLoginSuccess }) {
   const [username, setUsername] = useState("");
@@ -18,6 +8,14 @@ export default function Login({ onLoginSuccess }) {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const [googleClientId, setGoogleClientId] = useState(
+    () => String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim()
+  );
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const googleBtnRef = useRef(null);
+  const onLoginSuccessRef = useRef(onLoginSuccess);
+  onLoginSuccessRef.current = onLoginSuccess;
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -27,7 +25,99 @@ export default function Login({ onLoginSuccess }) {
     };
   }, []);
 
-  const handleSubmit = (e) => {
+  // Auto-load GOOGLE_CLIENT_ID from backend/.env if not set in frontend/.env
+  useEffect(() => {
+    let active = true;
+    vmApi
+      .getAuthConfig()
+      .then((cfg) => {
+        if (!active) return;
+        if (cfg?.googleClientId && !import.meta.env.VITE_GOOGLE_CLIENT_ID) {
+          setGoogleClientId(String(cfg.googleClientId).trim());
+        }
+      })
+      .catch(() => {
+        // Ignore if backend is still starting
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Render official Google Identity Services button
+  useEffect(() => {
+    if (!googleClientId) return;
+    let cancelled = false;
+    let pollTimer = null;
+
+    const handleCredentialResponse = async (response) => {
+      if (cancelled) return;
+      const credential = response?.credential;
+      if (!credential) {
+        setError("Google sign-in did not return a credential. Please try again.");
+        return;
+      }
+      setError("");
+      setGoogleLoading(true);
+      try {
+        const data = await vmApi.loginWithGoogle(credential);
+        if (data?.user) {
+          onLoginSuccessRef.current(data.user);
+        } else {
+          setError("Sign-in succeeded but user profile was missing.");
+        }
+      } catch (err) {
+        setError(err.message || "Google Sign-In failed.");
+      } finally {
+        if (!cancelled) setGoogleLoading(false);
+      }
+    };
+
+    const initGoogle = () => {
+      if (cancelled || !googleBtnRef.current) return false;
+      const gsi = window.google?.accounts?.id;
+      if (!gsi) return false;
+
+      gsi.initialize({
+        client_id: googleClientId,
+        callback: handleCredentialResponse,
+        auto_select: false,
+        cancel_on_tap_outside: true,
+      });
+
+      const targetWidth = Math.min(
+        400,
+        Math.max(260, Math.floor(googleBtnRef.current.offsetWidth || 384))
+      );
+      googleBtnRef.current.innerHTML = "";
+      gsi.renderButton(googleBtnRef.current, {
+        theme: "outline",
+        size: "large",
+        shape: "rectangular",
+        text: "signin_with",
+        logo_alignment: "center",
+        width: targetWidth,
+      });
+      return true;
+    };
+
+    if (!initGoogle()) {
+      let attempts = 0;
+      pollTimer = setInterval(() => {
+        attempts += 1;
+        if (initGoogle() || attempts >= 40) {
+          clearInterval(pollTimer);
+        }
+      }, 200);
+    }
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [googleClientId]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     const u = username.trim();
@@ -39,24 +129,18 @@ export default function Login({ onLoginSuccess }) {
     }
 
     setLoading(true);
-    setTimeout(() => {
-      if (verifySuperUserCredentials(u, p)) {
-        onLoginSuccess({
-          username: u,
-          role: "SUPER_USER",
-          loggedInAt: new Date().toISOString(),
-        });
-      } else if (u.toLowerCase() === DEFAULT_USER.toLowerCase() && p === DEFAULT_PASS) {
-        onLoginSuccess({
-          username: u,
-          role: "USER",
-          loggedInAt: new Date().toISOString(),
-        });
+    try {
+      const data = await vmApi.loginWithPassword(u, p);
+      if (data?.user) {
+        onLoginSuccess(data.user);
       } else {
         setError("Invalid username or password. Please try again.");
       }
+    } catch (err) {
+      setError(err.message || "Invalid username or password. Please try again.");
+    } finally {
       setLoading(false);
-    }, 200);
+    }
   };
 
   return (
@@ -80,7 +164,7 @@ export default function Login({ onLoginSuccess }) {
             DHS DELIVERY PORTAL
           </h1>
           <p className="mt-1 text-xs text-gray-400">
-            User &amp; Super User Sign In &middot; Virtual Machine Hosting Services
+            Admin, Super Admin &amp; Sales Team Sign In &middot; VM Hosting Services
           </p>
         </div>
 
@@ -136,6 +220,47 @@ export default function Login({ onLoginSuccess }) {
           >
             {loading ? "Signing in..." : "Sign In to Portal"}
           </button>
+
+          {/* Clean Divider + Sign in with Google */}
+          <div className="relative flex items-center py-0.5">
+            <div className="flex-grow border-t border-dhs-border" />
+            <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#888]">
+              OR
+            </span>
+            <div className="flex-grow border-t border-dhs-border" />
+          </div>
+
+          {googleClientId ? (
+            <div className="flex flex-col items-center">
+              <div
+                ref={googleBtnRef}
+                className="flex min-h-[42px] w-full items-center justify-center"
+              />
+              {googleLoading && (
+                <div className="mt-1.5 text-xs font-bold text-dhs-dark">
+                  Signing in with Google...
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                setError(
+                  "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In."
+                )
+              }
+              className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark shadow-xs transition hover:bg-[#faf8f7]"
+            >
+              <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+              </svg>
+              <span>Sign in with Google</span>
+            </button>
+          )}
         </form>
 
         <div className="border-t border-dhs-border bg-dhs-label px-6 py-2.5 text-center text-[11px] font-medium text-[#6b6b6b]">

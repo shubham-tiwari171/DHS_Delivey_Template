@@ -269,3 +269,104 @@ export function validateReport(report, savedRecords = [], { strict = false } = {
 
   return errors;
 }
+
+export function validateSalesRequest(report, { strict = false } = {}) {
+  const errors = {};
+  const setErr = (k, msg) => {
+    if (msg) errors[k] = msg;
+  };
+
+  const c = report.customer || {};
+  const sec = report.security || {};
+
+  // Section 1: Customer & Service Details
+  setErr("customer.name", validatePersonName(c.name, strict));
+
+  const amVal = c.accountManager === "Other" ? c.accountManagerOther : c.accountManager;
+  if (c.accountManager === "Other") {
+    setErr("customer.accountManager", validatePersonName(amVal, strict));
+  } else if (strict && !String(amVal || "").trim()) {
+    setErr("customer.accountManager", "This field is required");
+  }
+
+  const amEmailVal =
+    c.accountManagerEmail === "Other" ? c.accountManagerEmailOther : c.accountManagerEmail;
+  setErr("customer.accountManagerEmail", validateEmail(amEmailVal, strict));
+
+  setErr("customer.contact", validatePhone(c.contact, strict));
+  if (!errors["customer.contact"] && Array.isArray(c.extraContacts)) {
+    for (let i = 0; i < c.extraContacts.length; i++) {
+      const ecPhone = String(c.extraContacts[i]?.phone || "").trim();
+      if (ecPhone) {
+        const ecErr = validatePhone(ecPhone, true);
+        if (ecErr) {
+          setErr("customer.contact", `Extra number ${i + 2}: ${ecErr}`);
+          break;
+        }
+      }
+    }
+  }
+
+  setErr("customer.email", validateEmail(c.email, strict));
+
+  const orderRef = String(c.orderRef || "").trim();
+  if (!orderRef) {
+    if (strict) setErr("customer.orderRef", "This field is required");
+  } else if (!/^[a-zA-Z0-9\-_/]+$/.test(orderRef)) {
+    setErr("customer.orderRef", "Only letters, numbers and - _ / are allowed. Example: ORD-102");
+  }
+
+  const ticketId = String(c.ticketId || "").trim();
+  if (!ticketId) {
+    if (strict) setErr("customer.ticketId", "This field is required");
+  } else if (!/^[a-zA-Z0-9\-_/]+$/.test(ticketId)) {
+    setErr("customer.ticketId", "Only letters, numbers and - _ / are allowed. Example: TKT-102");
+  }
+
+  const serviceType = String(c.serviceType || "").trim();
+  if (!serviceType) {
+    if (strict) setErr("customer.serviceType", "This field is required");
+  } else if (serviceType.length < 2 || serviceType.length > 60) {
+    setErr("customer.serviceType", "Letters, numbers and basic punctuation only (2 to 60).");
+  }
+
+  if (strict && !String(c.deliveryDate || "").trim()) {
+    setErr("customer.deliveryDate", "Select the expected delivery date");
+  }
+
+  // Section 2: Requested VM Specs (OS, CPU, RAM, Storage/Drives, Countries — Technical IPs/Credentials skipped for Admin!)
+  (report.vms || []).forEach((vm, idx) => {
+    const osVal = vm.os === "Other" ? String(vm.osOther || "").trim() : String(vm.os || "").trim();
+    if (!osVal && strict) setErr(`vm.${idx}.os`, "Select requested OS");
+
+    const cpuVal = vm.cpu === "Other" ? String(vm.cpuOther || "").trim() : String(vm.cpu || "").trim();
+    if (!cpuVal && strict) setErr(`vm.${idx}.cpu`, "Select requested CPU");
+
+    const ramVal = vm.ram === "Other" ? String(vm.ramOther || "").trim() : String(vm.ram || "").trim();
+    if (!ramVal && strict) setErr(`vm.${idx}.ram`, "Select requested RAM");
+
+    const totalStorage = calcTotalStorage(vm.drives);
+    if (strict && !totalStorage) {
+      setErr(`vm.${idx}.storage`, "Enter at least one drive size (e.g. C: 100 GB)");
+    }
+
+    const countries = String(vm.countriesAllowed || "").trim();
+    if (!countries && strict) {
+      setErr(`vm.${idx}.countriesAllowed`, "Select at least one country");
+    }
+  });
+
+  // Section 3: Security, Backup & Tenure Requirements
+  if (strict) {
+    if (!String(sec.antivirus || "").trim()) setErr("security.antivirus", "This field is required");
+    if (!String(sec.monitoring || "").trim()) setErr("security.monitoring", "This field is required");
+    if (!String(sec.firewallProtection || "").trim()) setErr("security.firewallProtection", "This field is required");
+    if (!String(sec.rdpSshAccess || "").trim()) setErr("security.rdpSshAccess", "This field is required");
+    if (!String(sec.backupPolicy || "").trim()) setErr("security.backupPolicy", "This field is required");
+    if (sec.serviceTenureRequired !== false && !String(sec.serviceTenure || "").trim()) {
+      setErr("security.serviceTenure", "Select service tenure");
+    }
+  }
+
+  return errors;
+}

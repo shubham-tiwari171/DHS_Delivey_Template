@@ -1,5 +1,7 @@
+import mongoose from "mongoose";
 import { nanoid } from "nanoid";
 import { VmRecord } from "../models/VmRecord.js";
+import { verifySuperPasswordCredentials } from "../utils/authTokens.js";
 
 function sanitizeAcceptanceForDb(acc) {
   if (!acc || typeof acc !== "object") return {};
@@ -26,6 +28,11 @@ function serializeRecord(doc) {
     acceptance: sanitizeAcceptanceForDb(obj.acceptance),
     lastDownloadedFormat: obj.lastDownloadedFormat || "",
     lastDownloadedFiles: Array.isArray(obj.lastDownloadedFiles) ? obj.lastDownloadedFiles : [],
+    salesRequested: Boolean(obj.salesRequested),
+    salesSubmittedBy: obj.salesSubmittedBy || "",
+    salesSubmittedAt: obj.salesSubmittedAt || null,
+    notificationRead: obj.notificationRead !== false,
+    notificationMessage: obj.notificationMessage || "",
     deliveredAt: obj.deliveredAt || null,
     createdAt: obj.createdAt,
     updatedAt: obj.updatedAt,
@@ -35,6 +42,83 @@ function serializeRecord(doc) {
 function generateRecordId() {
   const year = new Date().getFullYear();
   return `DHS-${year}-${nanoid(5).toUpperCase()}`;
+}
+
+
+export async function getStorage(req, res) {
+  try {
+    const limitMb = Number(process.env.DB_STORAGE_LIMIT_MB || 512) || 512;
+    const limitBytes = limitMb * 1024 * 1024;
+    const db = mongoose.connection.db;
+    if (!db) {
+      return res.status(503).json({ error: "MongoDB is not connected" });
+    }
+
+    const stats = await db.command({ dbStats: 1 });
+    const dataSizeBytes = Number(stats.dataSize || 0);
+    const indexSizeBytes = Number(stats.indexSize || 0);
+    const storageSizeBytes = Number(stats.storageSize || 0);
+    const dbUsedBytes = dataSizeBytes + indexSizeBytes;
+    const recordCount = await VmRecord.countDocuments();
+    const currentDbName = mongoose.connection.name || stats.db || "DHS_Project";
+
+    let otherDbsUsedBytes = 0;
+    const otherDbNames = [];
+    try {
+      const client = mongoose.connection.getClient();
+      const { databases = [] } = await db.admin().listDatabases();
+      const systemDbs = new Set(["admin", "local", "config", currentDbName]);
+      for (const d of databases) {
+        if (!d?.name || systemDbs.has(d.name)) continue;
+        try {
+          const otherStats = await client.db(d.name).command({ dbStats: 1 });
+          const logical = Number(otherStats.dataSize || 0) + Number(otherStats.indexSize || 0);
+          if (logical > 0) {
+            otherDbsUsedBytes += logical;
+            otherDbNames.push(d.name);
+          }
+        } catch {
+          const fallback = Number(d.sizeOnDisk || 0);
+          if (fallback > 0) {
+            otherDbsUsedBytes += fallback;
+            otherDbNames.push(d.name);
+          }
+        }
+      }
+    } catch {
+      // Non-admin DB user can still inspect its own DB stats
+    }
+
+    const totalUsedBytes = dbUsedBytes + otherDbsUsedBytes;
+    const remainingBytes = Math.max(0, limitBytes - totalUsedBytes);
+    const usedPercent = Number(((totalUsedBytes / limitBytes) * 100).toFixed(2));
+    const avgRecordBytes = recordCount > 0 ? Math.round(dataSizeBytes / recordCount) : 0;
+    const perRecordEstimate = Math.max(avgRecordBytes || 3072, 1024);
+    const estimatedRemainingRecords = Math.floor(remainingBytes / perRecordEstimate);
+
+    res.json({
+      data: {
+        dbName: currentDbName,
+        limitMb,
+        limitBytes,
+        dataSizeBytes,
+        indexSizeBytes,
+        storageSizeBytes,
+        dbUsedBytes,
+        otherDbsUsedBytes,
+        otherDbNames,
+        totalUsedBytes,
+        remainingBytes,
+        usedPercent,
+        recordCount,
+        avgRecordBytes,
+        estimatedRemainingRecords,
+        checkedAt: new Date().toISOString(),
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 }
 
 export async function listVms(req, res) {
@@ -63,7 +147,7 @@ export async function saveVm(req, res) {
     const incomingId = rawId && !rawId.startsWith("LOCAL-") ? rawId : "";
     const recordId = incomingId || generateRecordId();
 
-    const validStatuses = ["SAVED", "PENDING_SALES", "SUBMITTED", "DELIVERED"];
+    const validStatuses = ["VM_REQUESTED", "SAVED", "PENDING_SALES", "SUBMITTED", "DELIVERED"];
     const safeStatus = validStatuses.includes(body.status) ? body.status : "SAVED";
 
     let deliveredAtVal = null;
@@ -94,8 +178,7 @@ export async function saveVm(req, res) {
       deliveredAt: deliveredAtVal,
     };
 
-    const expectedSuper = process.env.SUPER_API_KEY || "change-this-super-key";
-    const superReq = req.headers["x-super-key"] === expectedSuper;
+    const superReq = req.user?.role === "SUPER_USER";
     const hasDownloadProof =
       updatePayload.lastDownloadedFiles.length > 0 && Boolean(updatePayload.lastDownloadedFormat);
 
@@ -125,7 +208,7 @@ export async function saveVm(req, res) {
           return vm;
         });
       }
-      Object.assign(saved, updatePayload);
+      Object.assign(saved, updatePayload, { notificationRead: true });
       saved.markModified("customer");
       saved.markModified("vms");
       saved.markModified("security");
@@ -156,12 +239,17 @@ export async function updateStatus(req, res) {
     const doc = await VmRecord.findOne({ recordId: req.params.id });
     if (!doc) return res.status(404).json({ error: "Record not found" });
 
-    const expectedSuper = process.env.SUPER_API_KEY || "change-this-super-key";
-    const superReq = req.headers["x-super-key"] === expectedSuper;
+    const superOverride = req.body?.superOverride;
+    const verifiedOverride = Boolean(
+      superOverride &&
+        verifySuperPasswordCredentials(superOverride.username, superOverride.password)
+    );
+    const superReq = req.user?.role === "SUPER_USER" || verifiedOverride;
     if (!superReq) {
       return res.status(403).json({
-        error:
-          "Only Super Admin can manually change status. Download the PDF/report to mark as Delivered.",
+        error: superOverride
+          ? "Invalid Super Admin credentials. Only Super Admin can manually change status."
+          : "Only Super Admin can manually change status. Download the PDF/report to mark as Delivered.",
       });
     }
     const vms = Array.isArray(doc.vms) ? doc.vms : [];
@@ -205,32 +293,6 @@ export async function updateStatus(req, res) {
   }
 }
 
-export async function updateShare(req, res) {
-  try {
-    const patch = {};
-    const allowed = [
-      "shareToken",
-      "shareRevoked",
-      "shareExpiresAt",
-      "sharePasswordHash",
-      "shareLockPrefilled",
-      "shareSections",
-    ];
-    for (const key of allowed) {
-      if (req.body && key in req.body) patch[key] = req.body[key];
-    }
-    const doc = await VmRecord.findOneAndUpdate(
-      { recordId: req.params.id },
-      { $set: patch },
-      { new: true }
-    );
-    if (!doc) return res.status(404).json({ error: "Record not found" });
-    res.json({ data: serializeRecord(doc) });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-}
-
 export async function deleteVm(req, res) {
   try {
     const deleted = await VmRecord.findOneAndDelete({ recordId: req.params.id });
@@ -250,258 +312,75 @@ export async function deleteAllVms(req, res) {
   }
 }
 
-const VM_CONFIG_FIELDS = [
-  "hostPrefix", "hostSuffix", "hostName", "os", "osOther", "resolvedOs",
-  "publicIp", "privateIp", "cpu", "cpuOther", "resolvedCpu",
-  "ram", "ramOther", "resolvedRam", "drives", "totalStorage",
-  "customerId", "countriesAllowed",
-];
-const VM_CREDS_FIELDS = [
-  "username", "password", "remoteAccess", "rdpPort", "controlPanel", "sqlUser", "sqlPassword",
-];
-
-function isShareVmPartAllowed(editable, part, vmId) {
-  const src = editable && typeof editable === "object" ? editable : {};
-  const hasGranular = Array.isArray(src.vmConfigIds) || Array.isArray(src.vmCredsIds);
-  if (hasGranular) {
-    const list = part === "config" ? src.vmConfigIds || [] : src.vmCredsIds || [];
-    return Boolean(vmId && list.includes(vmId));
-  }
-  return Boolean(src.vms);
-}
-
-function sanitizeReportForShare(serialized, editable) {
-  const src = editable && typeof editable === "object" ? editable : {};
-  const filteredVms = (serialized.vms || [])
-    .filter(
-      (vm) =>
-        isShareVmPartAllowed(src, "config", vm?.id) ||
-        isShareVmPartAllowed(src, "creds", vm?.id)
-    )
-    .map((vm) => {
-      const safeVm = { id: vm.id };
-      if (isShareVmPartAllowed(src, "config", vm?.id)) {
-        for (const k of VM_CONFIG_FIELDS) if (k in vm) safeVm[k] = vm[k];
-      }
-      if (isShareVmPartAllowed(src, "creds", vm?.id)) {
-        for (const k of VM_CREDS_FIELDS) if (k in vm) safeVm[k] = vm[k];
-      }
-      return safeVm;
-    });
-  return {
-    ...serialized,
-    customer: src.customer ? serialized.customer : {},
-    vms: filteredVms,
-    security: src.security ? serialized.security : {},
-    acceptance: src.acceptance ? serialized.acceptance : {},
-  };
-}
-
-export async function getShare(req, res) {
+export async function createSalesRequest(req, res) {
   try {
-    const doc = await VmRecord.findOne({ shareToken: req.params.token });
-    if (!doc) return res.status(404).json({ error: "Share link not found" });
-    if (doc.shareRevoked) return res.status(403).json({ error: "Share link has been revoked" });
-    if (doc.shareExpiresAt && Date.now() > doc.shareExpiresAt) {
-      return res.status(410).json({ error: "Share link has expired" });
+    const incoming = req.body?.report || req.body || {};
+    const customer = incoming.customer && typeof incoming.customer === "object" ? incoming.customer : {};
+    if (!String(customer.name || "").trim()) {
+      return res.status(400).json({ error: "Customer name is required." });
     }
-    const editable = doc.shareSections || { customer: true };
-    res.json({
-      data: {
-        report: sanitizeReportForShare(serializeRecord(doc), editable),
-        editableSections: editable,
-        lockPrefilled: doc.shareLockPrefilled !== false,
-        pwHash: doc.sharePasswordHash || "",
-        expiresAt: doc.shareExpiresAt || 0,
-      },
+    const rawVms = Array.isArray(incoming.vms) && incoming.vms.length > 0 ? incoming.vms : [{}];
+    const nowIso = new Date().toISOString();
+    const cleanVms = rawVms.map((vm, i) => ({
+      ...vm,
+      id: vm?.id || `vm_${Date.now()}_${i}`,
+      status: "VM_REQUESTED",
+      updatedAt: nowIso,
+    }));
+
+    const recordId = generateRecordId();
+    const authedLabel = req.user?.email
+      ? `${req.user.name || req.user.email} (${req.user.email})`
+      : req.user?.name || req.user?.username || "";
+    const submittedBy =
+      authedLabel ||
+      String(req.body?.salesSubmittedBy || "").trim() ||
+      String(customer.resolvedAccountManager || customer.accountManager || "").trim() ||
+      "Sales Team";
+    const vmCountLabel = `${cleanVms.length} VM${cleanVms.length > 1 ? "s" : ""}`;
+    const msg = `New VM creation request (${vmCountLabel}) for ${customer.name} by ${submittedBy}`;
+
+    const doc = await VmRecord.create({
+      recordId,
+      status: "VM_REQUESTED",
+      salesRequested: true,
+      salesSubmittedBy: submittedBy,
+      salesSubmittedAt: new Date(),
+      notificationRead: false,
+      notificationMessage: msg,
+      customer,
+      vms: cleanVms,
+      security: incoming.security && typeof incoming.security === "object" ? incoming.security : {},
+      acceptance: sanitizeAcceptanceForDb(incoming.acceptance),
     });
+
+    res.status(201).json({ data: serializeRecord(doc) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 }
 
-export async function submitShare(req, res) {
+export async function markNotificationRead(req, res) {
   try {
-    const doc = await VmRecord.findOne({ shareToken: req.params.token });
-    if (!doc) return res.status(404).json({ error: "Share link not found" });
-    if (doc.shareRevoked) return res.status(403).json({ error: "Share link has been revoked" });
-    if (doc.shareExpiresAt && Date.now() > doc.shareExpiresAt) {
-      return res.status(410).json({ error: "Share link has expired" });
-    }
+    const doc = await VmRecord.findOneAndUpdate(
+      { recordId: req.params.id },
+      { $set: { notificationRead: true } },
+      { new: true }
+    );
+    if (!doc) return res.status(404).json({ error: "Record not found" });
+    res.json({ data: serializeRecord(doc) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
 
-    const incoming = req.body?.report || {};
-    const editable = doc.shareSections || {};
-    const nowIso = new Date().toISOString();
-    if (doc.status !== "DELIVERED") doc.status = "SUBMITTED";
-    const lockPrefilled = doc.shareLockPrefilled !== false;
-    const hasVal = (v) => String(v ?? "").trim().length > 0;
-
-    if (editable.customer && incoming.customer) {
-      if (!lockPrefilled) {
-        doc.customer = incoming.customer;
-      } else {
-        const curC = doc.customer && typeof doc.customer === "object" ? doc.customer : {};
-        const inC = incoming.customer;
-        const nextC = { ...curC };
-        if (!hasVal(curC.name)) {
-          if ("title" in inC) nextC.title = inC.title;
-          if ("name" in inC) nextC.name = inC.name;
-          if ("fullName" in inC) nextC.fullName = inC.fullName;
-        }
-        const amLocked = hasVal(curC.accountManager) && (curC.accountManager !== "Other" || hasVal(curC.accountManagerOther));
-        if (!amLocked && "accountManager" in inC) nextC.accountManager = inC.accountManager;
-        if (!hasVal(curC.accountManagerOther) && "accountManagerOther" in inC) nextC.accountManagerOther = inC.accountManagerOther;
-        const ameLocked = hasVal(curC.accountManagerEmail) && (curC.accountManagerEmail !== "Other" || hasVal(curC.accountManagerEmailOther));
-        if (!ameLocked && "accountManagerEmail" in inC) nextC.accountManagerEmail = inC.accountManagerEmail;
-        if (!hasVal(curC.accountManagerEmailOther) && "accountManagerEmailOther" in inC) nextC.accountManagerEmailOther = inC.accountManagerEmailOther;
-
-        ["contact", "email", "orderRef", "ticketId", "serviceType", "deliveryDate"].forEach((k) => {
-          if (!hasVal(curC[k]) && k in inC) nextC[k] = inC[k];
-        });
-        if (Array.isArray(inC.extraContacts)) {
-          const curExtra = Array.isArray(curC.extraContacts) ? curC.extraContacts : [];
-          const mergedExtra = curExtra.map((ec, i) =>
-            hasVal(ec?.phone) ? ec : inC.extraContacts[i] || ec
-          );
-          if (!hasVal(curC.contact) && inC.extraContacts.length > curExtra.length) {
-            mergedExtra.push(...inC.extraContacts.slice(curExtra.length));
-          }
-          nextC.extraContacts = mergedExtra;
-        }
-        nextC.fullName = `${nextC.title || ""} ${nextC.name || ""}`.trim();
-        nextC.resolvedAccountManager = nextC.accountManager === "Other" ? nextC.accountManagerOther : nextC.accountManager;
-        nextC.resolvedAccountManagerEmail = nextC.accountManagerEmail === "Other" ? nextC.accountManagerEmailOther : nextC.accountManagerEmail;
-        doc.customer = nextC;
-      }
-      doc.markModified("customer");
-    }
-
-    // Surgical per-VM merge: ONLY update shared VM(s), shared cards, and (when lockPrefilled=true) ONLY empty fields!
-    if (Array.isArray(incoming.vms) && Array.isArray(doc.vms)) {
-      let vmChanged = false;
-      const mergedVms = doc.vms.map((existingVm) => {
-        const cfgAllowed = isShareVmPartAllowed(editable, "config", existingVm?.id);
-        const credsAllowed = isShareVmPartAllowed(editable, "creds", existingVm?.id);
-        if (!cfgAllowed && !credsAllowed) {
-          return existingVm; // Untouched!
-        }
-        const matchIn = incoming.vms.find((v) => v?.id && existingVm?.id && v.id === existingVm.id);
-        if (!matchIn) return existingVm;
-
-        const nextVm = { ...existingVm };
-        if (cfgAllowed) {
-          if (!lockPrefilled) {
-            for (const k of VM_CONFIG_FIELDS) {
-              if (k in matchIn) nextVm[k] = matchIn[k];
-            }
-          } else {
-            const pref = existingVm.hostPrefix || "WIN-DHSCS";
-            const hostLocked =
-              hasVal(existingVm.hostSuffix) ||
-              (hasVal(existingVm.hostName) && String(existingVm.hostName).trim() !== String(pref).trim());
-            if (!hostLocked) {
-              ["hostPrefix", "hostSuffix", "hostName"].forEach((k) => {
-                if (k in matchIn) nextVm[k] = matchIn[k];
-              });
-            }
-            const osLocked = hasVal(existingVm.os) && (existingVm.os !== "Other" || hasVal(existingVm.osOther));
-            if (!osLocked && "os" in matchIn) nextVm.os = matchIn.os;
-            if (!hasVal(existingVm.osOther) && "osOther" in matchIn) nextVm.osOther = matchIn.osOther;
-            nextVm.resolvedOs = nextVm.os === "Other" ? nextVm.osOther : nextVm.os;
-
-            const cpuLocked = hasVal(existingVm.cpu) && (existingVm.cpu !== "Other" || hasVal(existingVm.cpuOther));
-            if (!cpuLocked && "cpu" in matchIn) nextVm.cpu = matchIn.cpu;
-            if (!hasVal(existingVm.cpuOther) && "cpuOther" in matchIn) nextVm.cpuOther = matchIn.cpuOther;
-            nextVm.resolvedCpu = nextVm.cpu === "Other" ? nextVm.cpuOther : nextVm.cpu;
-
-            const ramLocked = hasVal(existingVm.ram) && (existingVm.ram !== "Other" || hasVal(existingVm.ramOther));
-            if (!ramLocked && "ram" in matchIn) nextVm.ram = matchIn.ram;
-            if (!hasVal(existingVm.ramOther) && "ramOther" in matchIn) nextVm.ramOther = matchIn.ramOther;
-            nextVm.resolvedRam = nextVm.ram === "Other" ? nextVm.ramOther : nextVm.ram;
-
-            ["publicIp", "privateIp", "customerId", "countriesAllowed"].forEach((k) => {
-              if (!hasVal(existingVm[k]) && k in matchIn) nextVm[k] = matchIn[k];
-            });
-
-            if (Array.isArray(matchIn.drives)) {
-              const curDrives = Array.isArray(existingVm.drives) ? existingVm.drives : [];
-              const allDrivesFilled = curDrives.length > 0 && curDrives.every((d) => hasVal(d?.size));
-              if (!allDrivesFilled) {
-                const mergedDrives = curDrives.map((d, di) =>
-                  hasVal(d?.size) ? d : matchIn.drives[di] || d
-                );
-                if (matchIn.drives.length > curDrives.length) {
-                  mergedDrives.push(...matchIn.drives.slice(curDrives.length));
-                }
-                nextVm.drives = mergedDrives;
-                if ("totalStorage" in matchIn) nextVm.totalStorage = matchIn.totalStorage;
-              }
-            }
-          }
-        }
-        if (credsAllowed) {
-          for (const k of VM_CREDS_FIELDS) {
-            if (k in matchIn && (!lockPrefilled || !hasVal(existingVm[k]))) {
-              nextVm[k] = matchIn[k];
-            }
-          }
-        }
-        if (nextVm.status !== "DELIVERED") {
-          nextVm.status = "SUBMITTED";
-        }
-        nextVm.updatedAt = nowIso;
-        vmChanged = true;
-        return nextVm;
-      });
-      if (vmChanged) {
-        doc.vms = mergedVms;
-        doc.markModified("vms");
-      }
-    }
-
-    if (editable.security && incoming.security) {
-      if (!lockPrefilled) {
-        doc.security = { ...incoming.security, serviceTenureRequired: doc.security?.serviceTenureRequired };
-      } else {
-        const curS = doc.security && typeof doc.security === "object" ? doc.security : {};
-        const inS = incoming.security;
-        const nextS = { ...curS };
-        [
-          "antivirus",
-          "monitoring",
-          "firewallProtection",
-          "rdpSshAccess",
-          "backupPolicy",
-          "sslAddons",
-          "serviceTenure",
-          "specialNotes",
-        ].forEach((k) => {
-          if (!hasVal(curS[k]) && k in inS) nextS[k] = inS[k];
-        });
-        if (!hasVal(curS.backupPolicy) && inS.backupSchedule) {
-          nextS.backupSchedule = inS.backupSchedule;
-        }
-        doc.security = nextS;
-      }
-      doc.markModified("security");
-    }
-
-    if (editable.acceptance && incoming.acceptance) {
-      if (!lockPrefilled) {
-        doc.acceptance = sanitizeAcceptanceForDb(incoming.acceptance);
-      } else {
-        const curA = sanitizeAcceptanceForDb(doc.acceptance);
-        const inA = sanitizeAcceptanceForDb(incoming.acceptance);
-        const nextA = { ...curA };
-        ["representativeName", "date"].forEach((k) => {
-          if (!hasVal(curA[k]) && k in inA) nextA[k] = inA[k];
-        });
-        doc.acceptance = nextA;
-      }
-      doc.markModified("acceptance");
-    }
-    await doc.save();
-    res.json({ data: sanitizeReportForShare(serializeRecord(doc), editable) });
+export async function markAllNotificationsRead(req, res) {
+  try {
+    const result = await VmRecord.updateMany(
+      { notificationRead: false },
+      { $set: { notificationRead: true } }
+    );
+    res.json({ data: { markedRead: result.modifiedCount || 0 } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

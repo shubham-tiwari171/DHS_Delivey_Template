@@ -103,19 +103,11 @@ export const DEFAULT_FIREWALL_PORTS =
   "RDP - 18526\nHTTP - 80\nHTTPS - 443\nODBC port range - 8000-8030";
 
 export const RECORD_STATUSES = [
+  { value: "VM_REQUESTED", label: "VM Requested (Sales)" },
   { value: "SAVED", label: "Saved" },
-  { value: "PENDING_SALES", label: "Pending Sales" },
-  { value: "SUBMITTED", label: "Submitted" },
   { value: "DELIVERED", label: "Delivered" },
 ];
 
-export const EXPIRY_OPTIONS = [
-  { value: 6, label: "6 Hours" },
-  { value: 24, label: "24 Hours" },
-  { value: 72, label: "3 Days" },
-  { value: 168, label: "7 Days" },
-  { value: 0, label: "No Expiry" },
-];
 
 export const ESCALATION_MATRIX = [
   {
@@ -178,14 +170,6 @@ export function createInitialReport() {
     id: "",
     status: "SAVED",
     updatedAt: "",
-    shareToken: "",
-    shareRevoked: false,
-    shareSections: {
-      customer: false,
-      vms: false,
-      security: false,
-      acceptance: false,
-    },
     customer: {
       title: "Mr.",
       name: "",

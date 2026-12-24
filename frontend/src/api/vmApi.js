@@ -1,8 +1,7 @@
 import axios from "axios";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-const ADMIN_KEY = import.meta.env.VITE_ADMIN_KEY || "change-this-admin-key";
-const SUPER_KEY = import.meta.env.VITE_SUPER_KEY || "change-this-super-key";
+const TOKEN_STORAGE_KEY = "dhs_portal_session_token_v1";
 
 const apiClient = axios.create({
   baseURL: API_URL,
@@ -12,11 +11,34 @@ const apiClient = axios.create({
   },
 });
 
-async function request(method, url, { data = undefined, admin = false, superUser = false } = {}) {
+export function getStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearStoredToken() {
+  setStoredToken("");
+}
+
+async function request(method, url, { data = undefined, auth = true } = {}) {
   try {
     const headers = {};
-    if (admin) headers["x-admin-key"] = ADMIN_KEY;
-    if (superUser) headers["x-super-key"] = SUPER_KEY;
+    if (auth) {
+      const token = getStoredToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
 
     const res = await apiClient.request({
       method,
@@ -42,38 +64,85 @@ async function request(method, url, { data = undefined, admin = false, superUser
 }
 
 export const vmApi = {
-  health: () => request("get", "/health"),
-  listVms: () => request("get", "/vms", { admin: true }),
-  getVm: (id) => request("get", `/vms/${encodeURIComponent(id)}`, { admin: true }),
-  saveVm: (report, statusOverride = null, { superUser = false } = {}) =>
+  getStoredToken,
+  setStoredToken,
+  clearStoredToken,
+
+  health: () => request("get", "/health", { auth: false }),
+  getAuthConfig: () => request("get", "/auth/config", { auth: false }),
+  loginWithGoogle: async (credential) => {
+    const data = await request("post", "/auth/google", {
+      auth: false,
+      data: { credential },
+    });
+    if (data?.token) setStoredToken(data.token);
+    return data;
+  },
+  loginWithPassword: async (username, password) => {
+    const data = await request("post", "/auth/login", {
+      auth: false,
+      data: { username, password },
+    });
+    if (data?.token) setStoredToken(data.token);
+    return data;
+  },
+  getMe: async () => {
+    const data = await request("get", "/auth/me", { auth: true });
+    if (data?.token) setStoredToken(data.token);
+    return data;
+  },
+  setRequestedRole: (requestedRole) =>
+    request("patch", "/auth/request-role", {
+      auth: true,
+      data: { requestedRole },
+    }),
+
+  // Super Admin ONLY user management
+  listUsers: () => request("get", "/users", { auth: true }),
+  preApproveUser: ({ email, name = "", role = "SALES" }) =>
+    request("post", "/users", {
+      auth: true,
+      data: { email, name, role },
+    }),
+  updateUserAccess: (id, patch) =>
+    request("patch", `/users/${encodeURIComponent(id)}`, {
+      auth: true,
+      data: patch,
+    }),
+  deleteUser: (id) =>
+    request("delete", `/users/${encodeURIComponent(id)}`, { auth: true }),
+
+  // VM & Storage endpoints
+  getStorage: () => request("get", "/storage", { auth: true }),
+  listVms: () => request("get", "/vms", { auth: true }),
+  getVm: (id) => request("get", `/vms/${encodeURIComponent(id)}`, { auth: true }),
+  saveVm: (report, statusOverride = null) =>
     request("post", "/vms", {
-      admin: true,
-      superUser,
+      auth: true,
       data: {
         ...report,
         ...(statusOverride ? { status: statusOverride } : {}),
       },
     }),
-  updateStatus: (id, status, { vmIndex = null, superUser = false } = {}) =>
+  updateStatus: (id, status, { vmIndex = null, superOverride = null } = {}) =>
     request("patch", `/vms/${encodeURIComponent(id)}/status`, {
-      admin: true,
-      superUser,
+      auth: true,
       data: {
         status,
         ...(typeof vmIndex === "number" ? { vmIndex } : {}),
+        ...(superOverride ? { superOverride } : {}),
       },
     }),
-  updateShare: (id, shareConfig) =>
-    request("patch", `/vms/${encodeURIComponent(id)}/share`, {
-      admin: true,
-      data: shareConfig,
-    }),
-  deleteVm: (id) => request("delete", `/vms/${encodeURIComponent(id)}`, { admin: true }),
-  deleteAllVms: () => request("delete", "/vms", { admin: true }),
+  deleteVm: (id) => request("delete", `/vms/${encodeURIComponent(id)}`, { auth: true }),
+  deleteAllVms: () => request("delete", "/vms", { auth: true }),
 
-  getShare: (token) => request("get", `/share/${encodeURIComponent(token)}`),
-  submitShare: (token, report) =>
-    request("patch", `/share/${encodeURIComponent(token)}`, {
-      data: { report },
+  createSalesRequest: (report, submittedBy = "") =>
+    request("post", "/sales-request", {
+      auth: true,
+      data: { report, salesSubmittedBy: submittedBy },
     }),
+  markNotificationRead: (id) =>
+    request("patch", `/vms/${encodeURIComponent(id)}/read`, { auth: true }),
+  markAllNotificationsRead: () =>
+    request("patch", "/notifications/read-all", { auth: true }),
 };
