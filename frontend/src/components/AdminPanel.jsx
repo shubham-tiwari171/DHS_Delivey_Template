@@ -362,6 +362,7 @@ export default function AdminPanel({
   onEditRecord,
   onExportRecord,
   onStatusChange,
+  canDeleteAll = false,
   onDeleteRecord,
   onDeleteAll,
 }) {
@@ -375,6 +376,32 @@ export default function AdminPanel({
   const [syncingExcel, setSyncingExcel] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [openRoleMenuId, setOpenRoleMenuId] = useState(null);
+  const [localDeletePerms, setLocalDeletePerms] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("dhs_user_delete_perms_v1") || "{}") || {};
+    } catch {
+      return {};
+    }
+  });
+  const effectiveCanDeleteAll = Boolean(isSuperUser || canDeleteAll);
+  const toggleUserDeletePerm = (userObj) => {
+    const emailKey = String(userObj?.email || "").trim().toLowerCase();
+    const currentVal = Boolean(userObj?.canDeleteAll || userObj?.canDeleteDelivered || localDeletePerms[emailKey]);
+    const nextVal = !currentVal;
+    const nextMap = { ...localDeletePerms, [emailKey]: nextVal };
+    setLocalDeletePerms(nextMap);
+    try {
+      localStorage.setItem("dhs_user_delete_perms_v1", JSON.stringify(nextMap));
+      window.dispatchEvent(new Event("dhs-delete-perms-updated"));
+    } catch {
+      // ignore storage errors
+    }
+    if (onUpdateUserAccess) {
+      onUpdateUserAccess(userObj.id, { canDeleteAll: nextVal, canDeleteDelivered: nextVal });
+    }
+  };
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserName, setNewUserName] = useState("");
   const [newUserUsername, setNewUserUsername] = useState("");
@@ -1066,19 +1093,89 @@ export default function AdminPanel({
                                   <div className="text-[11px] text-[#6b6b6b]">{u.email}</div>
                                 </td>
                                 <td className="whitespace-nowrap px-3.5 py-2.5">
-                                  <select
-                                    disabled={isSelf}
-                                    value={u.role}
-                                    onChange={(e) =>
-                                      onUpdateUserAccess &&
-                                      onUpdateUserAccess(u.id, { role: e.target.value })
-                                    }
-                                    className="rounded-md border border-dhs-border bg-white px-2 py-1 text-xs font-bold text-dhs-dark disabled:cursor-not-allowed disabled:bg-gray-100"
-                                  >
-                                    <option value="SALES">Sales View</option>
-                                    <option value="USER">System Admin</option>
-                                    <option value="SUPER_USER">Super Admin</option>
-                                  </select>
+                                  <div className="relative inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={isSelf}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenRoleMenuId((prev) => (prev === u.id ? null : u.id));
+                                      }}
+                                      className={`inline-flex min-w-[132px] items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                                        isSelf
+                                          ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
+                                          : u.role === "SUPER_USER"
+                                          ? "border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100/70"
+                                          : u.role === "SALES"
+                                          ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                                          : "border-slate-300 bg-white text-dhs-dark hover:border-slate-400 hover:bg-slate-50"
+                                      }`}
+                                    >
+                                      <span>
+                                        {u.role === "SALES"
+                                          ? "Sales View"
+                                          : u.role === "SUPER_USER"
+                                          ? "Super Admin"
+                                          : "System Admin"}
+                                      </span>
+                                      <svg className="h-3.5 w-3.5 opacity-70" viewBox="0 0 20 20" fill="currentColor">
+                                        <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                                      </svg>
+                                    </button>
+                                    {openRoleMenuId === u.id && !isSelf && (
+                                      <div
+                                        className="absolute left-0 top-full z-[10025] mt-1 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl ring-1 ring-black/5"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {[
+                                          { value: "SALES", label: "Sales View", dot: "bg-emerald-500" },
+                                          { value: "USER", label: "System Admin", dot: "bg-sky-500" },
+                                          { value: "SUPER_USER", label: "Super Admin", dot: "bg-amber-500" },
+                                        ].map((opt) => {
+                                          const active = u.role === opt.value;
+                                          return (
+                                            <button
+                                              key={opt.value}
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenRoleMenuId(null);
+                                                if (u.role !== opt.value && onUpdateUserAccess) {
+                                                  onUpdateUserAccess(u.id, { role: opt.value });
+                                                }
+                                              }}
+                                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                                                active
+                                                  ? "bg-dhs-dark text-white"
+                                                  : "text-slate-700 hover:bg-slate-100"
+                                              }`}
+                                            >
+                                              <span className="inline-flex items-center gap-2">
+                                                <span className={`h-1.5 w-1.5 rounded-full ${opt.dot}`} />
+                                                <span>{opt.label}</span>
+                                              </span>
+                                              {active && <span className="text-[11px]">✓</span>}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                    {u.role !== "SUPER_USER" && !isSelf && (
+                                      <button
+                                        type="button"
+                                        title="Grant or revoke permission to Delete All & delete Delivered VMs"
+                                        onClick={() => toggleUserDeletePerm(u)}
+                                        className={`rounded-lg border px-2 py-1 text-[10.5px] font-bold transition ${
+                                          u.canDeleteAll || u.canDeleteDelivered || localDeletePerms[String(u.email || "").trim().toLowerCase()]
+                                            ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
+                                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {u.canDeleteAll || u.canDeleteDelivered || localDeletePerms[String(u.email || "").trim().toLowerCase()]
+                                          ? "✓ Can Delete All/Delivered"
+                                          : "Saved Delete Only"}
+                                      </button>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="whitespace-nowrap px-3.5 py-2.5">
                                   <span
@@ -1466,14 +1563,36 @@ export default function AdminPanel({
                     <span>{exportingExcel ? "Exporting..." : "Export Excel (.xlsx)"}</span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                  disabled={records.length === 0}
-                  onClick={onDeleteAll}
-                >
-                  Delete All
-                </button>
+                {effectiveCanDeleteAll && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                    disabled={records.length === 0 || deletingAll}
+                    onClick={() =>
+                      setSubConfirm({
+                        title: "Delete All Saved Records",
+                        message:
+                          "This will permanently delete all saved & delivered VM records. Continue?",
+                        confirmLabel: "Yes, Delete All",
+                        danger: true,
+                        closeImmediately: true,
+                        onConfirm: async () => {
+                          const startedAt = Date.now();
+                          setDeletingAll(true);
+                          try {
+                            await waitMinLoader(startedAt, 900);
+                            if (onDeleteAll) await onDeleteAll();
+                          } finally {
+                            setDeletingAll(false);
+                          }
+                        },
+                      })
+                    }
+                  >
+                    {deletingAll && <Spinner className="h-3.5 w-3.5 text-red-600" />}
+                    <span>{deletingAll ? "Deleting..." : "Delete All"}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1588,24 +1707,27 @@ export default function AdminPanel({
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 transition hover:border-red-300 hover:bg-red-100"
-                          onClick={() =>
-                            setSubConfirm({
-                              title: vmCount > 1 ? "Delete VM From Record" : "Delete Record",
-                              message:
-                                vmCount > 1
-                                  ? `Remove VM ${vm.publicIp || `#${vmIdx + 1}`} from record ${rec.id} (${rec.customer?.name || "Customer"})? Other VMs in this sheet will stay saved.`
-                                  : `Permanently delete ${rec.id} (${rec.customer?.name || "Customer"})? This cannot be undone.`,
-                              confirmLabel: vmCount > 1 ? "Yes, Delete VM" : "Yes, Delete",
-                              danger: true,
-                              onConfirm: () => onDeleteRecord(rec.id, vmIdx),
-                            })
-                          }
-                        >
-                          Delete
-                        </button>
+                        {(effectiveCanDeleteAll ||
+                          String(vm?.status || rec?.status || "").toUpperCase() !== "DELIVERED") && (
+                          <button
+                            type="button"
+                            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 transition hover:border-red-300 hover:bg-red-100"
+                            onClick={() =>
+                              setSubConfirm({
+                                title: vmCount > 1 ? "Delete VM From Record" : "Delete Record",
+                                message:
+                                  vmCount > 1
+                                    ? `Remove VM ${vm.publicIp || `#${vmIdx + 1}`} from record ${rec.id} (${rec.customer?.name || "Customer"})? Other VMs in this sheet will stay saved.`
+                                    : `Permanently delete ${rec.id} (${rec.customer?.name || "Customer"})? This cannot be undone.`,
+                                confirmLabel: vmCount > 1 ? "Yes, Delete VM" : "Yes, Delete",
+                                danger: true,
+                                onConfirm: () => onDeleteRecord(rec.id, vmIdx),
+                              })
+                            }
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     );
 
@@ -2195,8 +2317,14 @@ export default function AdminPanel({
                 disabled={confirmBusy}
                 onClick={async () => {
                   const fn = subConfirm.onConfirm;
+                  const immediateClose = Boolean(subConfirm.closeImmediately);
                   if (!fn) {
                     setSubConfirm(null);
+                    return;
+                  }
+                  if (immediateClose) {
+                    setSubConfirm(null);
+                    await fn();
                     return;
                   }
                   const startedAt = Date.now();

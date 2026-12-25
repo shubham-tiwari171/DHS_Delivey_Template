@@ -22,7 +22,7 @@ export async function getAccountManagers(req, res) {
           allowNormalUsersAdd: true,
         },
       },
-      { upsert: true, new: true }
+     { upsert: true, returnDocument: "after" }
     ).lean();
     res.json({ data: formatResponse(doc) });
   } catch (err) {
@@ -111,7 +111,7 @@ export async function updateAccountManagerPermission(req, res) {
         $set: { allowNormalUsersAdd: allow },
         $setOnInsert: { key: SETTINGS_KEY, managers: [] },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     ).lean();
 
     res.json({ data: formatResponse(doc) });

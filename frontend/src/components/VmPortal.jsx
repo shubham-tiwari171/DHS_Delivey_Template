@@ -769,7 +769,6 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const adminNotifications = useMemo(() => {
     return (records || [])
       .filter((r) => {
-        if (r.notificationRead === true) return false;
         const isSalesReq = Boolean(
           r.status === "VM_REQUESTED" || r.salesSubmittedAt || r.salesSubmittedBy
         );
@@ -787,17 +786,26 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       );
   }, [records]);
 
+  // Count total undelivered VMs across active requests so count drops as each VM is delivered and disappears at 0
+  const pendingVmAlertCount = useMemo(() => {
+    return adminNotifications.reduce((sum, r) => {
+      const vms = Array.isArray(r.vms) && r.vms.length ? r.vms : [{}];
+      const undelivered = vms.filter((v) => v?.status !== "DELIVERED").length;
+      return sum + Math.max(undelivered, 0);
+    }, 0);
+  }, [adminNotifications]);
+
   const pendingAccessUsers = useMemo(
     () => (isSuperUser ? (portalUsers || []).filter((u) => u.status === "PENDING") : []),
     [portalUsers, isSuperUser]
   );
 
   const unreadNotificationCount = useMemo(
-    () => adminNotifications.length + pendingAccessUsers.length,
-    [adminNotifications, pendingAccessUsers]
+    () => pendingVmAlertCount + pendingAccessUsers.length,
+    [pendingVmAlertCount, pendingAccessUsers]
   );
 
-  const totalAlertCount = adminNotifications.length + pendingAccessUsers.length;
+  const totalAlertCount = pendingVmAlertCount + pendingAccessUsers.length;
 
   const handlePreApproveUser = async ({ email, name, username = "", password = "", role }) => {
     try {
@@ -1404,7 +1412,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleReset = () => {
-    closeAllModals();
+    closeAllModals(true);
     setConfirmModal({
       title: "Reset Delivery Sheet",
       message: "Are you sure you want to clear all fields back to blank? Unsaved edits will be discarded.",
@@ -1525,7 +1533,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const handleDeleteAll = () => {
     const cameFromAdmin = activeModal === "admin";
-    closeAllModals();
+    closeAllModals(true);
     setConfirmModal({
       title: "Delete All Saved Records",
       message: "This will permanently delete all saved VM records. Continue?",
@@ -1539,7 +1547,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const handleRequestLogout = () => {
     if (!onLogout) return;
-    closeAllModals();
+    closeAllModals(true);
     setConfirmModal({
       title: "Sign Out of DHS Portal",
       message: "Are you sure you want to sign out? You will need to sign in again to access Admin features.",
@@ -3383,7 +3391,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                     type="button"
                                     className="nocap inline-flex items-center gap-2 rounded-md border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-semibold text-dhs-dark transition hover:border-dhs-red hover:bg-[#faf8f7]"
                                     onClick={() => {
-                                      closeAllModals();
+                                      closeAllModals(true);
                                       setCountrySearch("");
                                       setCountryModalVmIdx(index);
                                       setActiveModal("countries");
@@ -4675,29 +4683,26 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             )}
           </div>
 
-          {/* CENTER: Clean Segmented Controls for Sales View OR Admin/Super Admin */}
+          {/* CENTER: Redesigned Sales View Action Bar */}
           {isSalesCreateMode ? (
-            <div className="flex shrink-0 items-center gap-1.5 rounded-2xl border border-emerald-400/20 bg-white/[0.04] p-1 shadow-inner">
+            <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-emerald-400/25 bg-[#0f1f1a]/90 px-2 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.35)] backdrop-blur-md">
+              <div className="hidden items-center gap-1.5 border-r border-white/10 pr-2.5 md:flex">
+                <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                <span className="text-[11px] font-bold tracking-wide text-emerald-200">
+                  {report.vms.length} {report.vms.length === 1 ? "VM" : "VMs"} Ready
+                </span>
+              </div>
               <button
                 type="button"
-                className="shrink-0 whitespace-nowrap rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/25 transition hover:bg-emerald-500 hover:text-white"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500 hover:text-white"
                 onClick={handleAddVm}
               >
-                + Add VM ({report.vms.length})
-              </button>
-              {/* DEV ONLY: Remove this Test Fill button before production */}
-              <button
-                type="button"
-                title="Auto-fill random test data for quick Sales request testing"
-                className="shrink-0 whitespace-nowrap rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20 hover:text-amber-200"
-                onClick={handleAutoFillTest}
-              >
-                ⚡ Test Fill
+                <span>+ Add VM</span>
               </button>
               <button
                 type="button"
                 title="Reset form"
-                className="hidden shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white sm:inline-flex"
+                className="hidden shrink-0 whitespace-nowrap rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white sm:inline-flex"
                 onClick={handleReset}
               >
                 Reset
@@ -4705,16 +4710,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <button
                 type="button"
                 disabled={salesSubmitting}
-                className="shrink-0 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_10px_rgba(16,185,129,0.35)] transition hover:from-emerald-400 hover:to-emerald-500 disabled:opacity-60"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_12px_rgba(16,185,129,0.4)] transition hover:from-emerald-400 hover:to-teal-400 disabled:opacity-60"
                 onClick={handleSalesCreateSubmit}
               >
                 {salesSubmitting ? (
-                  <span className="inline-flex items-center gap-1.5">
+                  <>
                     <Spinner className="h-3.5 w-3.5" />
                     <span>Submitting...</span>
-                  </span>
+                  </>
                 ) : (
-                  "✓ Submit Request"
+                  <span>Submit Request →</span>
                 )}
               </button>
             </div>
@@ -4888,7 +4893,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 className="relative inline-flex shrink-0 items-center whitespace-nowrap rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-xs font-bold text-white lg:hidden"
                 onClick={() => {
                   const opening = activeModal !== "notifications";
-                  closeAllModals();
+                  closeAllModals(opening);
                   if (opening) {
                     setActiveModal("notifications");
                     refreshRecords().catch(() => {});
@@ -5135,7 +5140,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               type="button"
               className="rounded-lg bg-purple-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-purple-800"
               onClick={() => {
-                closeAllModals();
+                closeAllModals(true);
                 setActiveModal("notifications");
               }}
             >
@@ -5415,7 +5420,20 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               mutatingRef.current = false;
             }
           }}
-          onDeleteAll={handleDeleteAll}
+          canDeleteAll={Boolean(
+            isSuperUser ||
+              adminUser?.canDeleteAll ||
+              adminUser?.canDeleteDelivered ||
+              (() => {
+                try {
+                  const m = JSON.parse(localStorage.getItem("dhs_user_delete_perms_v1") || "{}") || {};
+                  return Boolean(m[String(adminUser?.email || "").trim().toLowerCase()]);
+                } catch {
+                  return false;
+                }
+              })()
+          )}
+          onDeleteAll={executeDeleteAll}
         />
       )}
 
@@ -5998,7 +6016,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 type="button"
                 className="rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
                 onClick={() => {
-                  closeAllModals();
+                  closeAllModals(true);
                   setActiveModal("admin");
                   refreshRecords().catch(() => {});
                 }}
@@ -6230,7 +6248,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       type="button"
                       className="rounded-md bg-dhs-dark px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-black"
                       onClick={() => {
-                        closeAllModals();
+                        closeAllModals(true);
                         setAdminInitialTab("users");
                         setActiveModal("admin");
                         refreshUsers().catch(() => {});

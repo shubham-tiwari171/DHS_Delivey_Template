@@ -11,7 +11,7 @@ const portalUserSchema = new mongoose.Schema(
       index: true,
     },
     name: { type: String, default: "" },
-    picture: { type: String, default: "" },
+    // picture: { type: String, default: "" },
     googleSub: { type: String, default: "" },
     role: {
       type: String,
