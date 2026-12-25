@@ -2,12 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import logoImg from "../assets/logo.png";
 import { vmApi } from "../api/vmApi";
 
+const API_BASE = String(import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/+$/, "");
+
 export default function Login({ onLoginSuccess }) {
+  const [mode, setMode] = useState("login"); // "login" | "signup"
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Normal Signup state
+  const [fullName, setFullName] = useState("");
+  const [signupUsername, setSignupUsername] = useState("");
+  const [signupEmail, setSignupEmail] = useState("");
+  const [signupPassword, setSignupPassword] = useState("");
+  const [requestedTeam, setRequestedTeam] = useState("Sales Team");
+
+  // Forgot Password state
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotUsername, setForgotUsername] = useState("");
+  const [forgotNewPassword, setForgotNewPassword] = useState("");
+  const [forgotSuccess, setForgotSuccess] = useState("");
+
+  // Pending Approval Dialog state (with 5-sec auto-refresh polling)
+  const [pendingInfo, setPendingInfo] = useState(null);
 
   const [googleClientId, setGoogleClientId] = useState(
     () => String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim()
@@ -25,6 +44,24 @@ export default function Login({ onLoginSuccess }) {
     };
   }, []);
 
+  // Auto-refresh polling every 5 seconds while Pending Approval dialog is open
+  useEffect(() => {
+    if (!pendingInfo?.email) return;
+    const timer = setInterval(async () => {
+      try {
+        const data = await vmApi.checkAuthStatus(pendingInfo.email);
+        if (data?.status === "APPROVED" && data?.user) {
+          clearInterval(timer);
+          setPendingInfo(null);
+          onLoginSuccessRef.current(data.user);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [pendingInfo]);
+
   // Auto-load GOOGLE_CLIENT_ID from backend/.env if not set in frontend/.env
   useEffect(() => {
     let active = true;
@@ -36,17 +73,15 @@ export default function Login({ onLoginSuccess }) {
           setGoogleClientId(String(cfg.googleClientId).trim());
         }
       })
-      .catch(() => {
-        // Ignore if backend is still starting
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
 
-  // Render official Google Identity Services button
+  // Render official Google Identity Services button (only in login mode)
   useEffect(() => {
-    if (!googleClientId) return;
+    if (!googleClientId || mode !== "login") return;
     let cancelled = false;
     let pollTimer = null;
 
@@ -61,6 +96,16 @@ export default function Login({ onLoginSuccess }) {
       setGoogleLoading(true);
       try {
         const data = await vmApi.loginWithGoogle(credential);
+        if (data?.status === "PENDING") {
+          setPendingInfo({
+            email: data.email || data.user?.email || "",
+            alreadyRequested: Boolean(data.alreadyRequested),
+            message:
+              data.message ||
+              "Request Sent! Waiting for Super Admin approval. This page will auto-refresh once approved.",
+          });
+          return;
+        }
         if (data?.user) {
           onLoginSuccessRef.current(data.user);
         } else {
@@ -115,7 +160,7 @@ export default function Login({ onLoginSuccess }) {
       cancelled = true;
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [googleClientId]);
+  }, [googleClientId, mode]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -131,6 +176,16 @@ export default function Login({ onLoginSuccess }) {
     setLoading(true);
     try {
       const data = await vmApi.loginWithPassword(u, p);
+      if (data?.status === "PENDING") {
+        setPendingInfo({
+          email: data.email || data.user?.email || u,
+          alreadyRequested: true,
+          message:
+            data.message ||
+            "Request Already Sent! Your account is still waiting for Super Admin approval.",
+        });
+        return;
+      }
       if (data?.user) {
         onLoginSuccess(data.user);
       } else {
@@ -138,6 +193,62 @@ export default function Login({ onLoginSuccess }) {
       }
     } catch (err) {
       setError(err.message || "Invalid username or password. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSignupSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    if (!fullName.trim() || !signupUsername.trim() || !signupEmail.trim() || !signupPassword.trim()) {
+      setError("Please fill all fields and select your team.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await vmApi.signupUser({
+        fullName: fullName.trim(),
+        username: signupUsername.trim(),
+        email: signupEmail.trim(),
+        password: signupPassword.trim(),
+        requestedTeam,
+      });
+      setPendingInfo({
+        email: data.email || signupEmail.trim(),
+        alreadyRequested: Boolean(data.alreadyRequested),
+        message:
+          data.message ||
+          "Account Created & Request Sent! Once Super Admin assigns your role and approves, this page will auto-refresh.",
+      });
+    } catch (err) {
+      setError(err.message || "Account creation failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setForgotSuccess("");
+    if (!forgotEmail.trim() || !forgotUsername.trim() || !forgotNewPassword.trim()) {
+      setError("Please fill email, username, and new password.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await vmApi.forgotPassword({
+        email: forgotEmail.trim(),
+        username: forgotUsername.trim(),
+        newPassword: forgotNewPassword.trim(),
+      });
+      setForgotSuccess(data?.message || "Password reset successfully! You can now sign in.");
+      setForgotNewPassword("");
+    } catch (err) {
+      setError(err.message || "Could not reset password.");
     } finally {
       setLoading(false);
     }
@@ -164,109 +275,359 @@ export default function Login({ onLoginSuccess }) {
             DHS DELIVERY PORTAL
           </h1>
           <p className="mt-1 text-xs text-gray-400">
-            Admin, Super Admin &amp; Sales Team Sign In &middot; VM Hosting Services
+            {mode === "login"
+              ? "Admin, Super Admin & Sales Team Sign In · VM Hosting Services"
+              : mode === "forgot"
+              ? "Reset Your Account Password"
+              : "Create New Employee Account · Approval Required"}
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-6">
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#4a4a4a]">
-              Username
-            </label>
-            <input
-              type="text"
-              autoComplete="username"
-              className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3.5 py-2.5 text-sm text-dhs-dark outline-none transition focus:border-dhs-red focus:bg-white"
-              placeholder="Enter username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoFocus
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#4a4a4a]">
-              Password
-            </label>
-            <div className="relative">
+        {mode === "login" ? (
+          <form onSubmit={handleSubmit} className="space-y-4 p-6">
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Username or Email
+              </label>
               <input
-                type={showPw ? "text" : "password"}
-                autoComplete="current-password"
-                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3.5 py-2.5 pr-16 text-sm text-dhs-dark outline-none transition focus:border-dhs-red focus:bg-white"
-                placeholder="Enter password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                type="text"
+                autoComplete="username"
+                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3.5 py-2.5 text-sm text-dhs-dark outline-none transition focus:border-dhs-red focus:bg-white"
+                placeholder="Enter username or email"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoFocus
               />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showPw ? "text" : "password"}
+                  autoComplete="current-password"
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3.5 py-2.5 pr-16 text-sm text-dhs-dark outline-none transition focus:border-dhs-red focus:bg-white"
+                  placeholder="Enter password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPw((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-bold text-[#6b6b6b] hover:bg-gray-200 hover:text-dhs-dark"
+                >
+                  {showPw ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-lg bg-dhs-red py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-dhs-redHover disabled:opacity-60"
+            >
+              {loading ? "Signing in..." : "Sign In to Portal"}
+            </button>
+
+            {/* Create Account / Forgot Password links */}
+            <div className="flex items-center justify-center gap-2 text-center text-xs text-[#555]">
               <button
                 type="button"
-                onClick={() => setShowPw((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-bold text-[#6b6b6b] hover:bg-gray-200 hover:text-dhs-dark"
+                onClick={() => {
+                  setMode("signup");
+                  setError("");
+                  setForgotSuccess("");
+                }}
+                className="font-extrabold text-dhs-red underline hover:text-dhs-redHover"
               >
-                {showPw ? "Hide" : "Show"}
+                Create Account
+              </button>
+              <span className="font-bold text-gray-400">/</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("forgot");
+                  setError("");
+                  setForgotSuccess("");
+                }}
+                className="font-extrabold text-dhs-dark underline hover:text-dhs-red"
+              >
+                Forgot Password
               </button>
             </div>
-          </div>
 
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-              {error}
+            {/* Clean Divider + Sign in with Google */}
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-grow border-t border-dhs-border" />
+              <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#888]">
+                OR
+              </span>
+              <div className="flex-grow border-t border-dhs-border" />
             </div>
-          )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-dhs-red py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-dhs-redHover disabled:opacity-60"
-          >
-            {loading ? "Signing in..." : "Sign In to Portal"}
-          </button>
-
-          {/* Clean Divider + Sign in with Google */}
-          <div className="relative flex items-center py-0.5">
-            <div className="flex-grow border-t border-dhs-border" />
-            <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#888]">
-              OR
-            </span>
-            <div className="flex-grow border-t border-dhs-border" />
-          </div>
-
-          {googleClientId ? (
-            <div className="flex flex-col items-center">
-              <div
-                ref={googleBtnRef}
-                className="flex min-h-[42px] w-full items-center justify-center"
+            {googleClientId ? (
+              <div className="flex flex-col items-center">
+                <div
+                  ref={googleBtnRef}
+                  className="flex min-h-[42px] w-full items-center justify-center"
+                />
+                {googleLoading && (
+                  <div className="mt-1.5 text-xs font-bold text-dhs-dark">
+                    Signing in with Google...
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  setError(
+                    "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In."
+                  )
+                }
+                className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark shadow-xs transition hover:bg-[#faf8f7]"
+              >
+                <span>Sign in with Google</span>
+              </button>
+            )}
+          </form>
+        ) : mode === "forgot" ? (
+          <form onSubmit={handleForgotSubmit} className="space-y-3.5 p-6">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Registered Email
+              </label>
+              <input
+                type="email"
+                required
+                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                placeholder="Enter your registered email"
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+                autoFocus
               />
-              {googleLoading && (
-                <div className="mt-1.5 text-xs font-bold text-dhs-dark">
-                  Signing in with Google...
-                </div>
-              )}
             </div>
-          ) : (
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Username
+              </label>
+              <input
+                type="text"
+                required
+                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                placeholder="Enter your username"
+                value={forgotUsername}
+                onChange={(e) => setForgotUsername(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                New Password
+              </label>
+              <input
+                type="password"
+                required
+                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                placeholder="Enter new password"
+                value={forgotNewPassword}
+                onChange={(e) => setForgotNewPassword(e.target.value)}
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {error}
+              </div>
+            )}
+
+            {forgotSuccess && (
+              <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs font-semibold text-green-800">
+                {forgotSuccess}
+              </div>
+            )}
+
             <button
-              type="button"
-              onClick={() =>
-                setError(
-                  "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In."
-                )
-              }
-              className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark shadow-xs transition hover:bg-[#faf8f7]"
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-lg bg-dhs-red py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-dhs-redHover disabled:opacity-60"
             >
-              <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-              <span>Sign in with Google</span>
+              {loading ? "Resetting..." : "Reset Password"}
             </button>
-          )}
-        </form>
+
+            <div className="text-center text-xs text-[#555]">
+              Remembered your password?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("login");
+                  setError("");
+                  setForgotSuccess("");
+                }}
+                className="font-extrabold text-dhs-red underline hover:text-dhs-redHover"
+              >
+                Back to Sign In
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={handleSignupSubmit} className="space-y-3 p-6">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Full Name
+              </label>
+              <input
+                type="text"
+                required
+                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                placeholder="Enter full name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                autoFocus
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                  Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                  placeholder="Username"
+                  value={signupUsername}
+                  onChange={(e) => setSignupUsername(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                  placeholder="Email address"
+                  value={signupEmail}
+                  onChange={(e) => setSignupEmail(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                placeholder="Create password"
+                value={signupPassword}
+                onChange={(e) => setSignupPassword(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                Select Your Team
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {["Sales Team", "Support Team"].map((team) => (
+                  <label
+                    key={team}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                      requestedTeam === team
+                        ? "border-dhs-red bg-red-50 text-dhs-red"
+                        : "border-[#d9d2d0] bg-[#faf8f7] text-dhs-dark"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-dhs-red"
+                      checked={requestedTeam === team}
+                      onChange={() => setRequestedTeam(team)}
+                    />
+                    <span>{team}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-lg bg-dhs-dark py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-black disabled:opacity-60"
+            >
+              {loading ? "Submitting..." : "Create Account & Request Approval"}
+            </button>
+
+            <div className="text-center text-xs text-[#555]">
+              Already have an account?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("login");
+                  setError("");
+                }}
+                className="font-extrabold text-dhs-red underline hover:text-dhs-redHover"
+              >
+                Back to Sign In
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="border-t border-dhs-border bg-dhs-label px-6 py-2.5 text-center text-[11px] font-medium text-[#6b6b6b]">
           Authorized DHS Cloud Services personnel only
         </div>
       </div>
+
+      {/* Pending Approval Dialog with 5-sec Auto-Refresh */}
+      {pendingInfo && (
+        <div className="fixed inset-0 z-[10060] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-amber-300 bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl">
+              ⏳
+            </div>
+            <h3 className="m-0 text-base font-extrabold text-dhs-dark">
+              {pendingInfo.alreadyRequested
+                ? "Request Already Sent"
+                : "Waiting for Super Admin Approval"}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[#4a4a4a]">
+              {pendingInfo.message}
+            </p>
+            <p className="mt-3 animate-pulse text-[11px] font-bold text-dhs-red">
+              Auto-checking approval status every 5 seconds...
+            </p>
+            <button
+              type="button"
+              onClick={() => setPendingInfo(null)}
+              className="mt-4 rounded-lg bg-dhs-dark px-5 py-2 text-xs font-bold text-white hover:bg-black"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

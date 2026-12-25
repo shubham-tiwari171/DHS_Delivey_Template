@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RECORD_STATUSES } from "../constants/defaults";
 import { exportRecordsToExcel } from "../utils/storage";
 import { getFirstMobilePassword } from "../utils/exportPdf";
+import { vmApi } from "../api/vmApi";
 
 function getEffectiveVmStatus(rec, vm) {
   const raw = vm?.status || rec?.status || "SAVED";
@@ -71,7 +72,14 @@ export default function AdminPanel({
   const [userSearch, setUserSearch] = useState("");
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserName, setNewUserName] = useState("");
+  const [newUserUsername, setNewUserUsername] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserRole, setNewUserRole] = useState("SALES");
+  const [pwModalUser, setPwModalUser] = useState(null);
+  const [pwModalInput, setPwModalInput] = useState("");
+  const [pwModalUsername, setPwModalUsername] = useState("");
+  const [pwModalErr, setPwModalErr] = useState("");
+  const [pwModalSaving, setPwModalSaving] = useState(false);
   const [addingUser, setAddingUser] = useState(false);
   const [superSubmitting, setSuperSubmitting] = useState(false);
 
@@ -135,6 +143,8 @@ export default function AdminPanel({
       vm.hostName,
       vm.publicIp,
       vm.privateIp,
+      rec.acceptance?.representativeName,
+      rec.dhsRepresentative,
     ]
       .join(" ")
       .toLowerCase();
@@ -161,11 +171,15 @@ export default function AdminPanel({
       const ok = await onPreApproveUser({
         email: newUserEmail.trim(),
         name: newUserName.trim(),
+        username: newUserUsername.trim(),
+        password: newUserPassword.trim(),
         role: newUserRole,
       });
       if (ok) {
         setNewUserEmail("");
         setNewUserName("");
+        setNewUserUsername("");
+        setNewUserPassword("");
         setNewUserRole("SALES");
       }
     } finally {
@@ -304,19 +318,17 @@ export default function AdminPanel({
                 }`}
               >
                 <span>Users &amp; Access Approvals</span>
-                <span
-                  className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                    pendingUsersList.length > 0
-                      ? activeTab === "users"
+                {pendingUsersList.length > 0 && (
+                  <span
+                    className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                      activeTab === "users"
                         ? "bg-white text-dhs-red"
                         : "bg-dhs-red text-white animate-pulse"
-                      : activeTab === "users"
-                      ? "bg-black/25 text-white"
-                      : "bg-gray-200 text-dhs-dark"
-                  }`}
-                >
-                  {pendingUsersList.length > 0 ? `${pendingUsersList.length} pending` : portalUsers.length}
-                </span>
+                    }`}
+                  >
+                    {pendingUsersList.length} pending
+                  </span>
+                )}
               </button>
             </div>
           )}
@@ -359,21 +371,20 @@ export default function AdminPanel({
                           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 shadow-xs"
                         >
                           <div className="flex min-w-0 items-center gap-3">
-                            {u.picture ? (
-                              <img
-                                src={u.picture}
-                                alt={u.name}
-                                referrerPolicy="no-referrer"
-                                className="h-9 w-9 shrink-0 rounded-full border border-dhs-border object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-600 text-xs font-extrabold text-white">
-                                {String(u.name || u.email || "U").slice(0, 1).toUpperCase()}
-                              </div>
-                            )}
+                            <div className="flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-full bg-dhs-red text-xs font-extrabold text-white">
+                              {String(u.name || u.fullName || u.username || u.email || "U").trim().slice(0, 1).toUpperCase()}
+                            </div>
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-xs font-extrabold text-dhs-dark">{u.name}</span>
+                                <span className="text-xs font-extrabold text-dhs-dark">{u.name || u.fullName || u.username}</span>
+                                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-700">
+                                  {u.authProvider === "local" ? "Normal Signup" : "Google"}
+                                </span>
+                                {u.requestedTeam && u.requestedTeam !== "None" && (
+                                  <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-900">
+                                    {u.requestedTeam}
+                                  </span>
+                                )}
                                 {u.requestedRole && (
                                   <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-900">
                                     Requested: {u.requestedRole === "SALES" ? "Sales Team" : "System Admin"}
@@ -425,19 +436,19 @@ export default function AdminPanel({
                   )}
                 </div>
 
-                {/* Pre-Approve an Employee Email Before First Login */}
+                {/* Pre-Approve / Direct Create Employee Account */}
                 <form
                   onSubmit={handlePreApproveSubmit}
                   className="rounded-xl border border-dhs-border bg-[#faf8f7] p-4"
                 >
                   <div className="mb-2.5 text-xs font-extrabold text-dhs-dark">
-                    Pre-Approve Employee Email (Zero waiting on first Google Sign-In)
+                    Pre-Approve / Direct Add Employee (Google Sign-In or Username &amp; Password)
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.4fr_1fr_170px_auto]">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
                     <input
                       type="email"
                       required
-                      placeholder="Employee Google email (e.g. rahul@gmail.com)"
+                      placeholder="Employee email (required)"
                       className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
                       value={newUserEmail}
                       onChange={(e) => setNewUserEmail(e.target.value)}
@@ -448,6 +459,20 @@ export default function AdminPanel({
                       className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
                       value={newUserName}
                       onChange={(e) => setNewUserName(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Username (optional)"
+                      className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                      value={newUserUsername}
+                      onChange={(e) => setNewUserUsername(e.target.value)}
+                    />
+                    <input
+                      type="password"
+                      placeholder="Password (optional)"
+                      className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value)}
                     />
                     <select
                       className="rounded-lg border border-[#d9d2d0] bg-white px-2.5 py-2 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
@@ -550,6 +575,18 @@ export default function AdminPanel({
                                   <div className="flex items-center gap-1.5">
                                     {!isSelf && (
                                       <>
+                                        <button
+                                          type="button"
+                                          className="rounded-md border border-blue-300 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+                                          onClick={() => {
+                                            setPwModalUser(u);
+                                            setPwModalUsername(u.username || "");
+                                            setPwModalInput("");
+                                            setPwModalErr("");
+                                          }}
+                                        >
+                                          Change Password
+                                        </button>
                                         <button
                                           type="button"
                                           className={`rounded-md border px-2.5 py-1 text-[11px] font-bold ${
@@ -826,23 +863,57 @@ export default function AdminPanel({
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Customer</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Public IP</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Account Manager</th>
+                      <th className="whitespace-nowrap px-3.5 py-3 font-bold">DHS Representative</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Updated</th>
                       <th className="whitespace-nowrap px-3.5 py-3 font-bold">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRows.map(({ rowKey, rec, vm, vmIdx, vmCount, rowStatus }) => {
-                      const isStatusLocked = !isSuperUser;
-                      return (
-                        <tr
-                          key={rowKey}
-                          className={`border-t border-[#eee7e5] transition hover:bg-[#faf8f7] ${
-                            rec.id === activeId ? "bg-[#fff5f3]" : "bg-white"
-                          }`}
-                        >
-                          <td className="whitespace-nowrap px-3.5 py-3 font-extrabold text-dhs-dark">
-                            {rec.id}
-                          </td>
+                    {(() => {
+                      const multiGroupPalette = [
+                        { bg: "bg-blue-50/75 hover:bg-blue-50", border: "border-l-4 border-l-blue-500", badge: "bg-blue-100 text-blue-800 border-blue-200" },
+                        { bg: "bg-emerald-50/75 hover:bg-emerald-50", border: "border-l-4 border-l-emerald-500", badge: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+                        { bg: "bg-purple-50/75 hover:bg-purple-50", border: "border-l-4 border-l-purple-500", badge: "bg-purple-100 text-purple-800 border-purple-200" },
+                        { bg: "bg-amber-50/75 hover:bg-amber-50", border: "border-l-4 border-l-amber-500", badge: "bg-amber-100 text-amber-800 border-amber-200" },
+                        { bg: "bg-rose-50/75 hover:bg-rose-50", border: "border-l-4 border-l-rose-500", badge: "bg-rose-100 text-rose-800 border-rose-200" },
+                      ];
+                      const multiGroupColorMap = new Map();
+                      let colorIdx = 0;
+                      filteredRows.forEach(({ rec, vmCount }) => {
+                        if (vmCount > 1 && !multiGroupColorMap.has(rec.id)) {
+                          multiGroupColorMap.set(rec.id, multiGroupPalette[colorIdx % multiGroupPalette.length]);
+                          colorIdx += 1;
+                        }
+                      });
+                      return filteredRows.map(({ rowKey, rec, vm, vmIdx, vmCount, rowStatus }) => {
+                        const isStatusLocked = !isSuperUser;
+                        const isMulti = vmCount > 1;
+                        const grpStyle = isMulti ? multiGroupColorMap.get(rec.id) : null;
+                        return (
+                          <tr
+                            key={rowKey}
+                            className={`border-t transition ${
+                              isMulti
+                                ? `${grpStyle.bg} ${grpStyle.border} ${
+                                    vmIdx === 0 ? "border-t-2 border-t-gray-300" : "border-t-white/80"
+                                  }`
+                                : rec.id === activeId
+                                ? "border-[#eee7e5] bg-[#fff5f3] hover:bg-[#faf8f7]"
+                                : "border-[#eee7e5] bg-white hover:bg-[#faf8f7]"
+                            }`}
+                          >
+                            <td className="whitespace-nowrap px-3.5 py-3 font-extrabold text-dhs-dark">
+                              <div className="flex flex-col gap-1">
+                                <span>{rec.id}</span>
+                                {isMulti && (
+                                  <span
+                                    className={`inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${grpStyle.badge}`}
+                                  >
+                                    VM {vmIdx + 1} of {vmCount}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                           <td className="whitespace-nowrap px-3.5 py-3">
                             {isStatusLocked ? (
                               <button
@@ -907,6 +978,9 @@ export default function AdminPanel({
                               {rec.customer?.ticketId ? `TKT: ${rec.customer.ticketId}` : ""}
                             </div>
                           </td>
+                          <td className="whitespace-nowrap px-3.5 py-3 font-semibold text-dhs-dark">
+                            {rec.acceptance?.representativeName || rec.dhsRepresentative || "—"}
+                          </td>
                           <td className="whitespace-nowrap px-3.5 py-3 text-[11px] text-[#6b6b6b]">
                             {vm.deliveredAt
                               ? new Date(vm.deliveredAt).toLocaleString()
@@ -965,8 +1039,9 @@ export default function AdminPanel({
                             </div>
                           </td>
                         </tr>
-                      );
-                    })}
+                        );
+                      });
+                    })()}
                   </tbody>
                 </table>
               </div>
@@ -1287,6 +1362,106 @@ export default function AdminPanel({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* === Stacked Super Admin Change User Password Modal === */}
+      {pwModalUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="nocap fixed inset-0 z-[10020] flex items-center justify-center bg-black/70 p-3 backdrop-blur-[2px]"
+          onClick={() => setPwModalUser(null)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setPwModalErr("");
+              if (!pwModalInput.trim() || pwModalInput.trim().length < 4) {
+                setPwModalErr("New password must be at least 4 characters.");
+                return;
+              }
+              setPwModalSaving(true);
+              try {
+                await vmApi.changeUserPassword(pwModalUser.id || pwModalUser._id, {
+                  newPassword: pwModalInput.trim(),
+                  username: pwModalUsername.trim(),
+                });
+                setPwModalUser(null);
+                if (onRefreshUsers) onRefreshUsers();
+              } catch (err) {
+                setPwModalErr(err?.message || "Failed to update password.");
+              } finally {
+                setPwModalSaving(false);
+              }
+            }}
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-blue-600 bg-dhs-dark px-5 py-3.5 text-white">
+              <div className="min-w-0">
+                <h3 className="m-0 text-sm font-extrabold">Change User Password</h3>
+                <p className="mt-0.5 truncate text-[11px] text-gray-300">
+                  {pwModalUser.name || pwModalUser.fullName || pwModalUser.email} ({pwModalUser.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={() => setPwModalUser(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                  Username (optional)
+                </label>
+                <input
+                  type="text"
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs outline-none focus:border-dhs-red focus:bg-white"
+                  placeholder="Set or update username"
+                  value={pwModalUsername}
+                  onChange={(e) => setPwModalUsername(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                  New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  autoFocus
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs outline-none focus:border-dhs-red focus:bg-white"
+                  placeholder="Enter new password"
+                  value={pwModalInput}
+                  onChange={(e) => setPwModalInput(e.target.value)}
+                />
+              </div>
+              {pwModalErr && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                  {pwModalErr}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                onClick={() => setPwModalUser(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={pwModalSaving}
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {pwModalSaving ? "Saving..." : "Save New Password"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </>

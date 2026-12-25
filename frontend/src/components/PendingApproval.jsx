@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import logoImg from "../assets/logo.png";
 import { vmApi } from "../api/vmApi";
 
@@ -10,6 +10,23 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
 
   const isDisabled = user?.status === "DISABLED";
   const requestedRole = user?.requestedRole || "";
+
+  // Auto-refresh polling every 5 seconds while pending
+  useEffect(() => {
+    if (isDisabled) return;
+    const timer = setInterval(async () => {
+      try {
+        const data = await vmApi.getMe();
+        if (data?.user && data.user.status === "APPROVED") {
+          clearInterval(timer);
+          onUserUpdated(data.user);
+        }
+      } catch {
+        // silent poll retry
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [isDisabled, onUserUpdated]);
 
   const handleCheckStatus = async () => {
     setChecking(true);
@@ -39,7 +56,7 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
       if (updated) {
         onUserUpdated(updated);
         setFeedback(
-          `Noted: requested ${roleHint === "SALES" ? "Sales Team" : "System Admin"} view. Waiting for Super Admin approval.`
+          `Noted: requested ${roleHint === "SALES" ? "Sales Team" : "Support / System Admin"} view. Waiting for Super Admin approval.`
         );
       }
     } catch (err) {
@@ -49,7 +66,8 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
     }
   };
 
-  const initials = String(user?.name || user?.email || "U")
+  const displayName = user?.name || user?.fullName || user?.username || "Portal User";
+  const initials = String(displayName || user?.email || "U")
     .trim()
     .slice(0, 1)
     .toUpperCase();
@@ -57,7 +75,6 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#eceae8] p-4">
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-dhs-border bg-white shadow-2xl">
-        {/* Top DHS Brand Header */}
         <div
           className={`border-b-[3px] bg-dhs-dark px-6 py-5 text-center ${
             isDisabled ? "border-red-600" : "border-amber-500"
@@ -71,38 +88,24 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
           <h1 className="m-0 text-lg font-extrabold tracking-wide text-white">
             DHS DELIVERY PORTAL
           </h1>
-          <p className="mt-1 text-xs text-gray-400">
-            Role-Based Access Verification
-          </p>
+          <p className="mt-1 text-xs text-gray-400">Role-Based Access Verification</p>
         </div>
 
-        {/* Body */}
         <div className="space-y-4 p-6">
-          {/* Verified Google Account Summary */}
+          {/* First-Letter Avatar Only (No profile picture) */}
           <div className="flex items-center gap-3 rounded-xl border border-dhs-border bg-[#faf8f7] px-3.5 py-3">
-            {user?.picture ? (
-              <img
-                src={user.picture}
-                alt={user.name || "User"}
-                referrerPolicy="no-referrer"
-                className="h-11 w-11 shrink-0 rounded-full border border-dhs-border object-cover"
-              />
-            ) : (
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-dhs-dark text-sm font-extrabold text-white">
-                {initials}
-              </div>
-            )}
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-dhs-red text-sm font-extrabold text-white select-none">
+              {initials}
+            </div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-extrabold text-dhs-dark">
-                {user?.name || "Google User"}
+                {displayName}
               </div>
               <div className="truncate text-xs text-[#6b6b6b]">{user?.email || ""}</div>
             </div>
             <span
               className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide ${
-                isDisabled
-                  ? "bg-red-100 text-red-800"
-                  : "bg-amber-100 text-amber-900"
+                isDisabled ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"
               }`}
             >
               {isDisabled ? "Disabled" : "Pending"}
@@ -111,11 +114,9 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
 
           {isDisabled ? (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs leading-relaxed text-red-950">
-              <div className="text-sm font-extrabold text-red-900">
-                Access Denied
-              </div>
+              <div className="text-sm font-extrabold text-red-900">Access Denied</div>
               <p className="mt-1.5 mb-0">
-                Your Google account is currently disabled or not authorized to access the DHS VM
+                Your account is currently disabled or not authorized to access the DHS VM
                 Delivery Portal. Please contact the <b>Super Admin</b> if you believe this is a
                 mistake.
               </p>
@@ -127,13 +128,12 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
                   Waiting for Super Admin Approval
                 </div>
                 <p className="mt-1.5 mb-0">
-                  Your account has been registered. No portal screens or customer records are
-                  accessible until the <b>Super Admin</b> assigns you either the{" "}
-                  <b>Sales View</b> or <b>System Admin View</b>.
+                  Your access request has been sent to the <b>Super Admin</b>. This page
+                  automatically checks every 5 seconds and will open your assigned dashboard as
+                  soon as you are approved.
                 </p>
               </div>
 
-              {/* Optional Team Hint (strictly informational note for Super Admin) */}
               <div className="rounded-xl border border-dhs-border bg-[#faf8f7] p-3.5">
                 <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#555]">
                   Which team are you from? (Optional note for Super Admin)
@@ -161,12 +161,9 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
                         : "border-dhs-border bg-white text-dhs-dark hover:border-blue-500"
                     }`}
                   >
-                    {requestedRole === "USER" ? "✓ System Admin" : "System Admin"}
+                    {requestedRole === "USER" ? "✓ Support / Admin" : "Support / Admin"}
                   </button>
                 </div>
-                <p className="mt-2 mb-0 text-[10.5px] text-[#6b6b6b]">
-                  This selection only sends a note to the Super Admin — it does not unlock access automatically.
-                </p>
               </div>
             </>
           )}
@@ -183,7 +180,6 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
             </div>
           )}
 
-          {/* Actions */}
           <div className="flex flex-col gap-2 pt-1">
             {!isDisabled && (
               <button
@@ -200,7 +196,7 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
               onClick={onLogout}
               className="w-full rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark transition hover:bg-gray-50"
             >
-              Sign Out / Switch Google Account
+              Sign Out / Switch Account
             </button>
           </div>
         </div>

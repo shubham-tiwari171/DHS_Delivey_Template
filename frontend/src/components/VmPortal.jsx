@@ -110,6 +110,41 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const [salesSubmittedResult, setSalesSubmittedResult] = useState(null);
   const [salesSubmitting, setSalesSubmitting] = useState(false);
   const seenNotifIdsRef = useRef(new Set());
+  const mutatingRef = useRef(false);
+  const mutationSeqRef = useRef(0);
+  const recentlyDeletedIdsRef = useRef(new Map());
+
+  const applyDeletionFilter = (list) => {
+    const now = Date.now();
+    for (const [delId, ts] of recentlyDeletedIdsRef.current.entries()) {
+      if (now - ts > 20000) recentlyDeletedIdsRef.current.delete(delId);
+    }
+    if (!Array.isArray(list)) return [];
+    if (recentlyDeletedIdsRef.current.size === 0) return list;
+    return list.filter((r) => {
+      const rid = String(r?.id || r?.recordId || r?._id || "");
+      return !recentlyDeletedIdsRef.current.has(rid);
+    });
+  };
+
+  // Excel Sheet MUST only contain DELIVERED VMs (never SAVED or VM_REQUESTED)
+  const filterDeliveredForExcel = (list) => {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((r) => {
+        const rid = String(r?.id || r?.recordId || "").trim();
+        return rid && !rid.startsWith("LOCAL-");
+      })
+      .map((r) => {
+        const vms = Array.isArray(r.vms) ? r.vms : [];
+        const deliveredVms = vms.filter(
+          (v) => v?.status === "DELIVERED" || (!v?.status && r.status === "DELIVERED")
+        );
+        if (deliveredVms.length === 0) return null;
+        return { ...r, vms: deliveredVms };
+      })
+      .filter(Boolean);
+  };
   const initialLoadDoneRef = useRef(false);
   const [dbStatus, setDbStatus] = useState("connecting"); // "connecting" | "online" | "offline"
 
@@ -176,6 +211,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const sigFileRef = useRef(null);
 
   const [scrollToVmId, setScrollToVmId] = useState(null);
+  const [focusedVmId, setFocusedVmId] = useState(null);
 
   const scrollToFirstError = (vErrs) => {
     const firstKey = Object.keys(vErrs)[0];
@@ -220,17 +256,27 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   // Live validation: use Sales-only rules in Sales VM Request mode, full rules in Admin mode
   useEffect(() => {
-    const nextErrs = isSalesCreateMode
+    const rawErrs = isSalesCreateMode
       ? validateSalesRequest(report, { strict: hasValidated })
       : validateReport(report, records, { strict: hasValidated });
-    setErrors(nextErrs);
+    if (isSalesCreateMode && rawErrs["customer.deliveryDate"]) {
+      const { "customer.deliveryDate": _omit, ...rest } = rawErrs;
+      setErrors(rest);
+    } else {
+      setErrors(rawErrs);
+    }
   }, [report, records, hasValidated, isSalesCreateMode]);
 
   const runStrictValidation = () => {
     setHasValidated(true);
-    const vErrs = isSalesCreateMode
+    const rawErrs = isSalesCreateMode
       ? validateSalesRequest(report, { strict: true })
       : validateReport(report, records, { strict: true });
+    const vErrs = isSalesCreateMode
+      ? Object.fromEntries(
+          Object.entries(rawErrs).filter(([k]) => k !== "customer.deliveryDate")
+        )
+      : rawErrs;
     setErrors(vErrs);
     if (Object.keys(vErrs).length > 0) {
       scrollToFirstError(vErrs);
@@ -267,12 +313,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const refreshRecords = async () => {
+    const seq = mutationSeqRef.current;
     try {
       const list = await vmApi.listVms();
-      setRecords(Array.isArray(list) ? list : []);
+      const filtered = applyDeletionFilter(Array.isArray(list) ? list : []);
+      if (!mutatingRef.current && seq === mutationSeqRef.current) {
+        setRecords(filtered);
+      }
       setDbStatus("online");
       refreshStorage();
-      return list;
+      return filtered;
     } catch (err) {
       if (err?.isNetworkError !== false) {
         setDbStatus("offline");
@@ -388,6 +438,23 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     };
   };
 
+  // Always start at the very top of the form whenever any user logs in or switches role
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const resetScrollTop = () => {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    resetScrollTop();
+    const rafId = requestAnimationFrame(resetScrollTop);
+    const timerId = setTimeout(resetScrollTop, 120);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timerId);
+    };
+  }, [isAuthenticated, adminUser?.id, adminUser?.email, adminUser?.role]);
+
   // Load Sales VM Request Mode health check or Admin records from MongoDB
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -427,9 +494,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (!isAuthenticated || isSalesCreateMode) return;
 
     const intervalId = setInterval(async () => {
+      if (mutatingRef.current) return;
+      const seq = mutationSeqRef.current;
       try {
         const list = await vmApi.listVms();
-        const arr = Array.isArray(list) ? list : [];
+        if (mutatingRef.current || seq !== mutationSeqRef.current) return;
+        const arr = applyDeletionFilter(Array.isArray(list) ? list : []);
         setRecords(arr);
         setDbStatus("online");
 
@@ -482,9 +552,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     [records]
   );
 
+  // Keep every Sales VM request visible in ALL Support & Super Admin panels until DELIVERED or cleared by Super Admin (Mark All Read).
+  // Note: Mark All Read only clears notifications (notificationRead = true); pending deliveries stay in Admin Panel until actually DELIVERED.
   const adminNotifications = useMemo(() => {
     return (records || [])
-      .filter((r) => r.notificationRead === false || r.status === "VM_REQUESTED")
+      .filter((r) => {
+        if (r.notificationRead === true) return false;
+        const isSalesReq = Boolean(
+          r.status === "VM_REQUESTED" || r.salesSubmittedAt || r.salesSubmittedBy
+        );
+        if (!isSalesReq) return false;
+        const vms = Array.isArray(r.vms) && r.vms.length ? r.vms : [{}];
+        const allDelivered =
+          r.status === "DELIVERED" ||
+          vms.every((v) => v?.status === "DELIVERED");
+        return !allDelivered;
+      })
       .sort(
         (a, b) =>
           new Date(b.salesSubmittedAt || b.updatedAt || 0).getTime() -
@@ -498,17 +581,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   );
 
   const unreadNotificationCount = useMemo(
-    () =>
-      adminNotifications.filter((r) => r.notificationRead === false).length +
-      pendingAccessUsers.length,
+    () => adminNotifications.length + pendingAccessUsers.length,
     [adminNotifications, pendingAccessUsers]
   );
 
   const totalAlertCount = adminNotifications.length + pendingAccessUsers.length;
 
-  const handlePreApproveUser = async ({ email, name, role }) => {
+  const handlePreApproveUser = async ({ email, name, username = "", password = "", role }) => {
     try {
-      const saved = await vmApi.preApproveUser({ email, name, role });
+      const saved = await vmApi.preApproveUser({ email, name, username, password, role });
       await refreshUsers();
       notify(`Pre-approved ${saved.email} as ${role === "SALES" ? "Sales" : role === "SUPER_USER" ? "Super Admin" : "System Admin"}!`);
       return true;
@@ -558,28 +639,26 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setHasValidated(false);
     setIsDirty(false);
     closeAllModals();
-    try {
-      if (rec.notificationRead === false) {
-        await vmApi.markNotificationRead(rec.id);
-        refreshRecords().catch(() => {});
-      }
-    } catch {
-      // non-fatal
-    }
+    window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
     notify(
-      rec.status === "VM_REQUESTED"
-        ? `Loaded Sales Request ${rec.id} — fill Hostname, IPs & Credentials after VM creation, then Deliver.`
-        : `Loaded updated record ${rec.id}`
+      `Loaded Sales Request ${rec.id} (${(norm.vms || []).length} VM${(norm.vms || []).length > 1 ? "s" : ""}) — notification stays active until VM is Delivered.`
     );
   };
 
   const handleMarkAllNotificationsRead = async () => {
+    if (!isSuperUser) return;
+    const prevRecords = records;
+    // Instant UI clear of notifications (does NOT change VM delivery status in Admin Panel)
+    setRecords((cur) => cur.map((r) => ({ ...r, notificationRead: true })));
     try {
       await vmApi.markAllNotificationsRead();
       await refreshRecords();
-      notify("All notifications marked as read.");
+      notify("All notifications cleared. Pending VMs remain in Admin Panel until delivered.");
     } catch (err) {
+      setRecords(prevRecords);
       notify(err.message, "err");
+    } finally {
+      mutatingRef.current = false;
     }
   };
 
@@ -766,9 +845,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     const normalized = normalizeReport(rawReport);
     const c = normalized.customer || {};
     const { signatureDataUrl: _omitSig, ...acceptanceWithoutSignature } = normalized.acceptance || {};
+    const resolvedDhsRep =
+      normalized.dhsRepresentative ||
+      normalized.acceptance?.dhsRep ||
+      normalized.acceptance?.representativeName ||
+      c.dhsRepresentative ||
+      "";
     return {
       ...normalized,
       ...extraMeta,
+      dhsRepresentative: resolvedDhsRep,
+      salesSubmittedBy: rawReport?.salesSubmittedBy || normalized.salesSubmittedBy || "",
+      salesSubmittedAt: rawReport?.salesSubmittedAt || normalized.salesSubmittedAt || null,
+      notificationRead:
+        typeof rawReport?.notificationRead === "boolean"
+          ? rawReport.notificationRead
+          : normalized.notificationRead,
       customer: {
         ...c,
         fullName: `${c.title || ""} ${c.name || ""}`.trim(),
@@ -815,19 +907,30 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
   };
 
+  // Helper: preserve all non-empty local/Sales details when merging server response or test fill
+  const mergeKeepFilled = (baseObj = {}, incomingObj = {}) => {
+    const out = { ...(baseObj || {}) };
+    Object.entries(incomingObj || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        out[k] = v;
+      } else if (out[k] === undefined) {
+        out[k] = v;
+      }
+    });
+    return out;
+  };
+
   const handleSave = async () => {
     if (isSalesCreateMode) {
       await handleSalesCreateSubmit();
       return;
     }
-    if (!runStrictValidation()) return;
+    // Partial Save enabled: save whatever fields are filled to MongoDB without blocking on required fields
+    setErrors({});
+    setHasValidated(false);
 
     const payloadToSave = buildMongoPayload(report);
     console.log("DHS MONGODB SAVE PAYLOAD:", payloadToSave);
-
-    if (options.autoExcelOnPdf && excelHandleRef.current) {
-      await ensureExcelWritePermission();
-    }
 
     try {
       const existingRec = report.id
@@ -839,31 +942,56 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           : payloadToSave.status === "VM_REQUESTED"
           ? "SAVED"
           : payloadToSave.status || "SAVED";
+      mutationSeqRef.current += 1;
+      mutatingRef.current = true;
       const saved = await vmApi.saveVm(payloadToSave, effectiveSaveStatus);
       const localSig = report.acceptance?.signatureDataUrl || "";
-      setReport({
-        ...saved,
-        acceptance: { ...(saved.acceptance || {}), signatureDataUrl: localSig },
+      const mergedVms =
+        Array.isArray(saved?.vms) && saved.vms.length
+          ? saved.vms.map((sv, idx) => {
+              const localVm = payloadToSave.vms?.[idx] || {};
+              const mergedVm = mergeKeepFilled(localVm, sv);
+              const localDrivesHasSize =
+                Array.isArray(localVm.drives) &&
+                localVm.drives.some((d) => String(d?.size || "").trim() !== "");
+              const serverDrivesHasSize =
+                Array.isArray(sv?.drives) &&
+                sv.drives.some((d) => String(d?.size || "").trim() !== "");
+              mergedVm.drives = serverDrivesHasSize
+                ? sv.drives
+                : localDrivesHasSize
+                ? localVm.drives
+                : sv?.drives || localVm.drives;
+              return mergedVm;
+            })
+          : payloadToSave.vms;
+
+      const mergedSaved = normalizeReport({
+        ...payloadToSave,
+        ...(saved || {}),
+        customer: mergeKeepFilled(payloadToSave.customer, saved?.customer),
+        security: mergeKeepFilled(payloadToSave.security, saved?.security),
+        acceptance: {
+          ...mergeKeepFilled(payloadToSave.acceptance, saved?.acceptance),
+          signatureDataUrl: localSig,
+        },
+        vms: mergedVms,
+        dhsRepresentative:
+          saved?.dhsRepresentative || payloadToSave.dhsRepresentative || "",
+        salesSubmittedBy:
+          saved?.salesSubmittedBy || payloadToSave.salesSubmittedBy || "",
+        salesSubmittedAt:
+          saved?.salesSubmittedAt || payloadToSave.salesSubmittedAt || null,
       });
-      const fresh = await refreshRecords();
+      setReport(mergedSaved);
+      mutatingRef.current = false;
+      await refreshRecords();
       setIsDirty(false);
       setDbStatus("online");
-      let excelNote = "";
-      let toastType = "ok";
-      if (options.autoExcelOnPdf && excelHandleRef.current) {
-        const listForExcel = Array.isArray(fresh) && fresh.length ? fresh : [saved];
-        const syncRes = await writeExcelToLinkedFile(listForExcel, { requestPerm: true });
-        if (syncRes.ok) {
-          excelNote = ` | Synced Excel: ${syncRes.name}`;
-        } else if (syncRes.reason === "locked") {
-          excelNote = ` | Close ${excelFileName || "Excel file"} in Excel then click Sync Now`;
-          toastType = "warn";
-        } else if (syncRes.reason === "permission") {
-          excelNote = ` | Click Sync Now to grant Excel write permission`;
-          toastType = "warn";
-        }
-      }
-      notify(`Saved ${saved.id} (${saved.status}) to MongoDB${excelNote}`, toastType);
+      notify(
+        `Saved ${saved.id} (${saved.status}) to MongoDB — Excel updates only when VM is Delivered.`,
+        "ok"
+      );
     } catch (err) {
       if (err?.isNetworkError !== false) {
         setDbStatus("offline");
@@ -878,6 +1006,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             : "Backend is online, but rejected the save request. Check the exact error message above and your backend terminal log.",
       });
       setActiveModal("db-error");
+    } finally {
+      mutatingRef.current = false;
     }
   };
 
@@ -994,15 +1124,39 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     );
   };
 
+  const mergeFillEmptyOnly = (existing = {}, fillData = {}) => {
+    const out = { ...(existing || {}) };
+    Object.entries(fillData || {}).forEach(([k, v]) => {
+      if (k === "drives") {
+        const hasExistingSize =
+          Array.isArray(existing?.drives) &&
+          existing.drives.some((d) => String(d?.size || "").trim() !== "");
+        if (!hasExistingSize) out.drives = v;
+        return;
+      }
+      const cur = existing?.[k];
+      const isEmpty =
+        cur === undefined ||
+        cur === null ||
+        (typeof cur === "string" && cur.trim() === "");
+      if (isEmpty) {
+        out[k] = v;
+      }
+    });
+    return out;
+  };
+
   const handleFillSingleVmTest = (vmIndex) => {
     if (!Array.isArray(TEST_DATA) || TEST_DATA.length === 0) return;
     const others = report.vms.filter((_, i) => i !== vmIndex);
     const freshVm = buildUniqueRandomVm(others, records);
     setReport((prev) => ({
       ...prev,
-      vms: prev.vms.map((item, i) => (i === vmIndex ? { ...freshVm, id: item.id } : item)),
+      vms: prev.vms.map((item, i) =>
+        i === vmIndex ? { ...mergeFillEmptyOnly(item, freshVm), id: item.id } : item
+      ),
     }));
-    notify(`VM ${vmIndex + 1} filled with unique random data (same customer)!`);
+    notify(`VM ${vmIndex + 1}: filled remaining empty fields (existing Sales details preserved)!`);
   };
 
   const handleRemoveVm = (idx) => {
@@ -1015,6 +1169,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const executeReset = async () => {
     setReport(createInitialReport());
+    setFocusedVmId(null);
     setErrors({});
     setHasValidated(false);
     setTestFillActive(false);
@@ -1051,13 +1206,48 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
 
     const base = createInitialReport();
-    setReport({
-      ...base,
-      customer: { ...base.customer, ...sample.customer },
-      vms: builtVms,
-      security: { ...base.security, ...sample.security },
-      acceptance: { ...base.acceptance, ...sample.acceptance },
-    });
+    const finalCustomer = isSalesCreateMode
+      ? { ...base.customer, ...sample.customer, deliveryDate: "" }
+      : { ...base.customer, ...sample.customer };
+    const finalVms = isSalesCreateMode
+      ? builtVms.map((v) => ({
+          ...v,
+          hostName: "",
+          hostSuffix: "",
+          publicIp: "",
+          privateIp: "",
+          customerId: "",
+          username: "",
+          password: "",
+          adminUser: "",
+          adminPassword: "",
+        }))
+      : builtVms;
+
+    const isExistingSalesOrSaved = Boolean(
+      !isSalesCreateMode &&
+        (report.id || report.salesSubmittedAt || report.salesSubmittedBy)
+    );
+    if (isExistingSalesOrSaved) {
+      setReport((prev) => ({
+        ...prev,
+        customer: mergeFillEmptyOnly(prev.customer, finalCustomer),
+        vms: (prev.vms || []).map((item, i) => ({
+          ...mergeFillEmptyOnly(item, finalVms[i] || finalVms[0]),
+          id: item.id,
+        })),
+        security: mergeFillEmptyOnly(prev.security, sample.security),
+        acceptance: mergeFillEmptyOnly(prev.acceptance, sample.acceptance),
+      }));
+    } else {
+      setReport({
+        ...base,
+        customer: finalCustomer,
+        vms: finalVms,
+        security: { ...base.security, ...sample.security },
+        acceptance: isSalesCreateMode ? base.acceptance : { ...base.acceptance, ...sample.acceptance },
+      });
+    }
     setErrors({});
     setHasValidated(false);
     setTestFillActive(true);
@@ -1068,19 +1258,42 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const executeDeleteAll = async () => {
+    mutationSeqRef.current += 1;
+    mutatingRef.current = true;
+    const prevRecords = records;
+    prevRecords.forEach((r) => {
+      const rid = String(r?.id || r?.recordId || r?._id || "");
+      if (rid) recentlyDeletedIdsRef.current.set(rid, Date.now());
+    });
+    // Instant UI removal (optimistic update)
+    setRecords([]);
+    seenNotifIdsRef.current.clear();
+    setReport(createInitialReport());
+    setErrors({});
+    setHasValidated(false);
+    setTestFillActive(false);
+    setIsDirty(false);
+
     if (excelHandleRef.current) {
       await ensureExcelWritePermission();
     }
+    let dbDeleted = false;
     try {
       await vmApi.deleteAllVms();
-      setRecords([]);
+      dbDeleted = true;
       refreshStorage();
       if (excelHandleRef.current) {
-        await writeExcelToLinkedFile([], { requestPerm: true });
+        writeExcelToLinkedFile([], { requestPerm: true }).catch(() => {});
       }
       notify("All MongoDB records deleted & Excel cleared.", "warn");
     } catch (err) {
+      if (!dbDeleted) {
+        recentlyDeletedIdsRef.current.clear();
+        setRecords(prevRecords);
+      }
       notify(err.message, "err");
+    } finally {
+      mutatingRef.current = false;
     }
   };
 
@@ -1154,7 +1367,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         return { ok: false, reason: "permission" };
       }
 
-      const { blob, count } = await buildMasterExcelBlob(list);
+      const deliveredOnly = filterDeliveredForExcel(list);
+      const { blob, count } = await buildMasterExcelBlob(deliveredOnly);
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -1169,10 +1383,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     try {
       const fresh = await refreshRecords();
       if (Array.isArray(fresh)) {
-        return fresh.filter((r) => {
-          const id = String(r?.id || r?.recordId || "").trim();
-          return id && !id.startsWith("LOCAL-");
-        });
+        return filterDeliveredForExcel(fresh);
       }
     } catch {
       // fall back to cached MongoDB records already loaded in state
@@ -1330,8 +1541,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   ) => {
     const nowIso = new Date().toISOString();
     const baseSnapshot = reportSnapshot || report;
+    const todayStr = new Date().toISOString().slice(0, 10);
     const stampedSnapshot = {
       ...baseSnapshot,
+      customer: {
+        ...(baseSnapshot.customer || {}),
+        deliveryDate: baseSnapshot.customer?.deliveryDate || todayStr,
+      },
       vms: (baseSnapshot.vms || []).map((v) => ({
         ...v,
         status: "DELIVERED",
@@ -1397,7 +1613,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           excelStatusNote = `Close ${excelFileName || "Excel file"} in Excel first, then click Features → Sync Now.`;
         }
       } else {
-        await exportRecordsToExcel(updatedList);
+        await exportRecordsToExcel(filterDeliveredForExcel(updatedList));
         excelStatusNote = "Downloaded Master Excel (.xlsx)";
       }
     }
@@ -1630,7 +1846,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             excelStatusNote = `Close ${excelFileName || "Excel file"} in Excel first, then click Features → Sync Now.`;
           }
         } else {
-          await exportRecordsToExcel(updatedList);
+          await exportRecordsToExcel(filterDeliveredForExcel(updatedList));
           excelStatusNote = "Downloaded Master Excel (.xlsx)";
         }
       }
@@ -2233,30 +2449,46 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       </div>
                     </div>
 
-                    {/* Date of delivery */}
+                    {/* Date of delivery: optional/non-required in Sales view; filled by Support / Admin team */}
                     <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Date of delivery<span className="nocap ml-0.5 text-red-600">*</span></div>
+                      <div className={CLS_LABEL}>
+                        Date of delivery
+                        {!salesCreateView && (
+                          <span className="nocap ml-0.5 text-red-600">*</span>
+                        )}
+                      </div>
                       <div
-                        data-err-key="customer.deliveryDate"
+                        data-err-key={salesCreateView ? undefined : "customer.deliveryDate"}
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.deliveryDate"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          !salesCreateView && errors["customer.deliveryDate"]
+                            ? "bg-red-50 ring-1 ring-inset ring-red-400"
+                            : ""
                         } ${
-                          isFieldLocked("customer.deliveryDate") ? "bg-[#f3f0ef] opacity-75" : ""
+                          salesCreateView || isFieldLocked("customer.deliveryDate")
+                            ? "bg-[#f3f0ef] opacity-80"
+                            : ""
                         }`}
                       >
                         <input
                           type="date"
                           className={CLS_SELECT}
-                          value={customer.deliveryDate}
+                          value={salesCreateView ? "" : customer.deliveryDate}
                           disabled={
-                            isSectionLocked("customer") || isFieldLocked("customer.deliveryDate")
+                            salesCreateView ||
+                            isSectionLocked("customer") ||
+                            isFieldLocked("customer.deliveryDate")
                           }
                           onChange={(e) => updateCustomer("deliveryDate", e.target.value)}
                         />
+                        {salesCreateView && (
+                          <span className="nocap rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
+                            Filled by Support Team
+                          </span>
+                        )}
                         <span className="ctl-print hidden font-semibold">
                           {customer.deliveryDate}
                         </span>
-                        {errors["customer.deliveryDate"] && (
+                        {!salesCreateView && errors["customer.deliveryDate"] && (
                           <span className="nocap w-full text-[11px] font-semibold text-red-700">
                             {errors["customer.deliveryDate"]}
                           </span>
@@ -2320,8 +2552,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       });
     }
 
-    // Page 2+: VM Configuration & Credentials (per-VM granular sharing: unshared VMs are completely hidden in Sales View!)
+    // Page 2+: VM Configuration & Credentials (per-VM granular sharing & single-VM Edit Focus Mode)
+    const activeFocusVmId =
+      !isOffscreen && !salesCreateView && focusedVmId && (activeRep.vms || []).some((v) => v.id === focusedVmId)
+        ? focusedVmId
+        : null;
     (activeRep.vms || []).forEach((vm, index) => {
+      if (activeFocusVmId && vm.id !== activeFocusVmId) return;
       const vmConfigShared = isSectionShared(activeEditable, "vmConfig", vm.id);
       const vmCredsShared = isSectionShared(activeEditable, "vmCreds", vm.id);
       const showVmConfigCard = !salesFilterActive || vmConfigShared;
@@ -3912,85 +4149,160 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   return (
     <div className="min-h-screen pb-8">
-      {/* === Full-Screen Width Sticky Header (Clean Single-Line Enterprise UI) === */}
+      {/* === Unified Single-Line Enterprise Header (Admin, Super Admin & Redesigned Sales View) === */}
       <header
         ref={headerRef}
         id="dhsUnifiedHeader"
-        className={`nocap sticky top-0 z-[200] mb-4 w-full border-b px-3 text-white shadow-md backdrop-blur-md sm:px-5 ${
+        className={`nocap sticky top-0 z-[200] mb-5 w-full border-b text-white shadow-[0_4px_24px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-colors ${
           isSalesMode || isSalesCreateMode
-            ? "border-[#263a2e] bg-[#121614]/95"
-            : "border-white/10 bg-[#12141b]/95"
+            ? "border-emerald-500/20 bg-gradient-to-r from-[#0a1411]/95 via-[#0d1915]/95 to-[#0a1411]/95"
+            : "border-white/[0.08] bg-gradient-to-r from-[#0f1117]/95 via-[#131722]/95 to-[#0f1117]/95"
         }`}
       >
-        <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center justify-between gap-3">
-          {/* Left: Brand Title + Live DB Status Pill (Never wraps or truncates) */}
-          <div className="flex shrink-0 items-center gap-2.5">
-            <div className="flex items-center gap-2 whitespace-nowrap">
-              <span
-                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                  isSalesMode || isSalesCreateMode ? "bg-green-500" : "bg-dhs-red"
+        {/* Subtle top accent line */}
+        <div
+          className={`h-[2px] w-full ${
+            isSalesMode || isSalesCreateMode
+              ? "bg-gradient-to-r from-emerald-500/0 via-emerald-400/70 to-emerald-500/0"
+              : isSuperUser
+              ? "bg-gradient-to-r from-dhs-red/0 via-dhs-red to-amber-400/60"
+              : "bg-gradient-to-r from-dhs-red/0 via-dhs-red/80 to-dhs-red/0"
+          }`}
+        />
+
+        <div className="mx-auto flex h-[60px] w-full max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-5">
+          {/* LEFT: Brand Identity + Role Badge + Live DB Status + Active Sheet Context */}
+          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-black tracking-tight text-white shadow-inner ${
+                  isSalesMode || isSalesCreateMode
+                    ? "bg-gradient-to-br from-emerald-500 to-teal-700 ring-1 ring-emerald-300/30"
+                    : "bg-gradient-to-br from-dhs-red to-[#b32400] ring-1 ring-white/20"
                 }`}
-              />
-              <span className="text-[13.5px] font-extrabold tracking-wider text-white whitespace-nowrap">
-                {isSalesCreateMode
-                  ? "DHS SALES"
-                  : isSalesMode
-                  ? "DHS SALES VIEW"
-                  : "DHS PORTAL"}
-              </span>
+              >
+                DC
+              </div>
+              <div className="flex flex-col leading-tight">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[13px] font-extrabold tracking-wide text-white whitespace-nowrap">
+                    {isSalesCreateMode
+                      ? "DHS Sales"
+                      : isSalesMode
+                      ? "DHS Sales View"
+                      : "DHS Portal"}
+                  </span>
+                  <span
+                    className={`hidden rounded-md px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-wider sm:inline-flex ${
+                      isSalesCreateMode || isSalesMode
+                        ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/25"
+                        : isSuperUser
+                        ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/25"
+                        : "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/25"
+                    }`}
+                  >
+                    {isSalesCreateMode || isSalesMode
+                      ? "VM Request"
+                      : isSuperUser
+                      ? "Super Admin"
+                      : "Admin"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        if (isSalesCreateMode) {
+                          const h = await vmApi.health();
+                          setDbStatus(h?.ok ? "online" : "offline");
+                          notify(
+                            h?.ok ? "MongoDB Atlas is online!" : "MongoDB is offline.",
+                            h?.ok ? "ok" : "err"
+                          );
+                        } else {
+                          await refreshRecords();
+                          notify("MongoDB connected & records synced!");
+                        }
+                      } catch (err) {
+                        notify(`DB check failed: ${err.message}`, "err");
+                      }
+                    }}
+                    className="group inline-flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-gray-400 transition hover:text-white"
+                    title={`MongoDB status: ${dbStatus} (click to re-check connection)`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        dbStatus === "online"
+                          ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
+                          : dbStatus === "offline"
+                          ? "bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]"
+                          : "bg-amber-400 animate-pulse"
+                      }`}
+                    />
+                    <span>
+                      {dbStatus === "online"
+                        ? "DB Connected"
+                        : dbStatus === "offline"
+                        ? "DB Offline"
+                        : "Connecting..."}
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  if (isSalesCreateMode) {
-                    const h = await vmApi.health();
-                    setDbStatus(h?.ok ? "online" : "offline");
-                    notify(h?.ok ? "MongoDB Atlas is online!" : "MongoDB is offline.", h?.ok ? "ok" : "err");
-                  } else {
-                    await refreshRecords();
-                    notify("MongoDB connected & records synced!");
-                  }
-                } catch (err) {
-                  notify(`DB check failed: ${err.message}`, "err");
-                }
-              }}
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide transition hover:brightness-110 ${
-                dbStatus === "online"
-                  ? "border border-green-500/35 bg-green-500/15 text-green-300"
-                  : dbStatus === "offline"
-                  ? "border border-red-500/40 bg-red-500/15 text-red-300"
-                  : "border border-white/15 bg-white/10 text-gray-200"
-              }`}
-              title={`MongoDB status: ${dbStatus} (click to re-check connection)`}
-            >
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  dbStatus === "online"
-                    ? "bg-green-400"
-                    : dbStatus === "offline"
-                    ? "bg-red-400"
-                    : "bg-amber-300"
-                }`}
-              />
-              <span>{dbStatus === "online" ? "DB ON" : dbStatus === "offline" ? "DB OFF" : "DB..."}</span>
-            </button>
+            {/* Active Sheet Context Pill (Desktop Wide) */}
+            {!isSalesMode && !isSalesCreateMode && (
+              <div className="hidden items-center gap-1.5 border-l border-white/10 pl-2.5 2xl:flex">
+                <span
+                  title="Active Delivery Sheet"
+                  className="max-w-[135px] truncate rounded-lg bg-white/[0.06] px-2 py-1 font-mono text-[10.5px] font-bold text-gray-200 ring-1 ring-white/[0.08]"
+                >
+                  {report.id || "New Sheet"}
+                </span>
+                {report.status && (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide ${statusChipCls(
+                      report.status
+                    )}`}
+                  >
+                    {report.status.replace("_", " ")}
+                  </span>
+                )}
+                {isDirty && (
+                  <span
+                    title="Unsaved changes"
+                    className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]"
+                  />
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Center: Clean Segmented Workspace Nav + Core Primary Actions */}
+          {/* CENTER: Clean Segmented Controls for Sales View OR Admin/Super Admin */}
           {isSalesCreateMode ? (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 rounded-2xl border border-emerald-400/20 bg-white/[0.04] p-1 shadow-inner">
               <button
                 type="button"
-                className="shrink-0 whitespace-nowrap rounded-lg border border-dhs-red/40 bg-dhs-red/15 px-3 py-1.5 text-xs font-bold text-[#ff8b70] transition hover:bg-dhs-red hover:text-white"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/25 transition hover:bg-emerald-500 hover:text-white"
                 onClick={handleAddVm}
               >
                 + Add VM ({report.vms.length})
               </button>
+              {/* DEV ONLY: Remove this Test Fill button before production */}
               <button
                 type="button"
-                className="hidden shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white sm:inline-flex"
+                title="Auto-fill random test data for quick Sales request testing"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-white/[0.06] px-2.5 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20 hover:text-amber-200"
+                onClick={handleAutoFillTest}
+              >
+                ⚡ Test Fill
+              </button>
+              <button
+                type="button"
+                title="Reset form"
+                className="hidden shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white sm:inline-flex"
                 onClick={handleReset}
               >
                 Reset
@@ -3998,22 +4310,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <button
                 type="button"
                 disabled={salesSubmitting}
-                className="shrink-0 whitespace-nowrap rounded-lg bg-green-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-green-700 disabled:opacity-60"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_10px_rgba(16,185,129,0.35)] transition hover:from-emerald-400 hover:to-emerald-500 disabled:opacity-60"
                 onClick={handleSalesCreateSubmit}
               >
-                {salesSubmitting ? "Submitting..." : "Submit VM Request"}
+                {salesSubmitting ? "Submitting..." : "✓ Submit Request"}
               </button>
             </div>
           ) : (
             <nav className="hidden shrink-0 items-center gap-2 lg:flex">
-              {/* Segmented Workspace Switcher */}
-              <div className="flex items-center gap-0.5 rounded-xl border border-white/10 bg-white/[0.05] p-1">
+              {/* Primary Workspace Switcher Pill */}
+              <div className="flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1">
                 <button
                   type="button"
                   className={`whitespace-nowrap rounded-lg px-3 py-1 text-xs font-bold transition ${
                     !showAdminModal && activeModal !== "notifications"
                       ? "bg-white/15 text-white shadow-xs"
-                      : "text-gray-300 hover:bg-white/10 hover:text-white"
+                      : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
                   onClick={closeAllModals}
                 >
@@ -4022,12 +4334,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 <button
                   type="button"
                   className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-bold transition ${
-                    showAdminModal
+                    showAdminModal && adminInitialTab !== "users"
                       ? "bg-dhs-red text-white shadow-xs"
-                      : "text-gray-300 hover:bg-white/10 hover:text-white"
+                      : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
                   onClick={() => {
-                    const opening = !showAdminModal;
+                    const opening = !(showAdminModal && adminInitialTab !== "users");
                     closeAllModals();
                     if (opening) {
                       setAdminInitialTab("records");
@@ -4040,12 +4352,38 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   <span>Admin</span>
                   <span
                     className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                      showAdminModal ? "bg-black/25 text-white" : "bg-white/10 text-gray-200"
+                      showAdminModal && adminInitialTab !== "users"
+                        ? "bg-black/25 text-white"
+                        : "bg-white/10 text-gray-200"
                     }`}
                   >
                     {totalSavedVms}
                   </span>
                 </button>
+                {isSuperUser && (
+                  <button
+                    type="button"
+                    title="Super Admin: Approve users & manage roles"
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-bold transition ${
+                      showAdminModal && adminInitialTab === "users"
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
+                    }`}
+                    onClick={() => {
+                      closeAllModals();
+                      setAdminInitialTab("users");
+                      setActiveModal("admin");
+                      refreshUsers().catch(() => {});
+                    }}
+                  >
+                    <span>Users</span>
+                    {pendingAccessUsers.length > 0 && (
+                      <span className="inline-flex min-w-[16px] items-center justify-center rounded-full bg-dhs-red px-1 py-0.5 text-[9.5px] font-extrabold leading-none text-white animate-pulse">
+                        {pendingAccessUsers.length}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   title="VM Creation Requests & Sales Updates"
@@ -4054,7 +4392,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       ? "bg-purple-600 text-white shadow-xs"
                       : unreadNotificationCount > 0
                       ? "bg-purple-500/20 text-purple-200 hover:bg-purple-600 hover:text-white"
-                      : "text-gray-300 hover:bg-white/10 hover:text-white"
+                      : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
                   onClick={() => {
                     const opening = activeModal !== "notifications";
@@ -4069,7 +4407,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   <span>Alerts</span>
                   {totalAlertCount > 0 && (
                     <span
-                      className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-white ${
+                      className={`inline-flex min-w-[16px] items-center justify-center rounded-full px-1 py-0.5 text-[9.5px] font-extrabold leading-none text-white ${
                         unreadNotificationCount > 0 ? "bg-dhs-red animate-pulse" : "bg-purple-600"
                       }`}
                     >
@@ -4079,37 +4417,64 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 </button>
               </div>
 
-              <span className="mx-0.5 h-5 w-px bg-white/10" />
+              {/* Primary Sheet Actions */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="whitespace-nowrap rounded-xl bg-white/[0.07] px-3 py-1.5 text-xs font-bold text-gray-100 ring-1 ring-white/10 transition hover:bg-dhs-red hover:text-white hover:ring-dhs-red"
+                  onClick={handleAddVm}
+                >
+                  + Add VM
+                </button>
+                <button
+                  type="button"
+                  className="whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_10px_rgba(16,185,129,0.28)] transition hover:from-emerald-500 hover:to-green-500"
+                  onClick={() => {
+                    closeAllModals();
+                    handleSave();
+                  }}
+                >
+                  Save
+                </button>
+              </div>
 
-              {/* Core Primary Sheet Actions */}
-              <button
-                type="button"
-                className="whitespace-nowrap rounded-lg border border-dhs-red/40 bg-dhs-red/15 px-3 py-1.5 text-xs font-bold text-[#ff8b70] transition hover:bg-dhs-red hover:text-white"
-                onClick={handleAddVm}
-              >
-                + Add VM
-              </button>
-              <button
-                type="button"
-                className="whitespace-nowrap rounded-lg bg-green-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-green-500"
-                onClick={() => {
-                  closeAllModals();
-                  handleSave();
-                }}
-              >
-                Save
-              </button>
-
+              {/* Compact Secondary Tools Capsule */}
+              <div className="flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-0.5">
+                <button
+                  type="button"
+                  title="Copy Portal Login URL"
+                  className="whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold text-gray-300 transition hover:bg-white/10 hover:text-white"
+                  onClick={copySalesRequestFormLink}
+                >
+                  🔗 URL
+                </button>
+                <button
+                  type="button"
+                  title="Auto-fill random test data"
+                  className="whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-300/90 transition hover:bg-amber-500/15 hover:text-amber-200"
+                  onClick={handleAutoFillTest}
+                >
+                  ⚡ Test
+                </button>
+                <button
+                  type="button"
+                  title="Reset Delivery Sheet"
+                  className="whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold text-gray-400 transition hover:bg-red-500/15 hover:text-red-300"
+                  onClick={handleReset}
+                >
+                  Reset
+                </button>
+              </div>
             </nav>
           )}
 
-          {/* Right: Export/Features + Mobile Controls + Account/Logout */}
+          {/* RIGHT: Export + Mobile Controls + Clean Profile Pill + Logout */}
           <div className="flex shrink-0 items-center gap-2">
             {!isSalesMode && !isSalesCreateMode && (
               <button
                 type="button"
                 title="VM Creation Alerts"
-                className="relative inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs font-bold text-white lg:hidden"
+                className="relative inline-flex shrink-0 items-center whitespace-nowrap rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-xs font-bold text-white lg:hidden"
                 onClick={() => {
                   const opening = activeModal !== "notifications";
                   closeAllModals();
@@ -4132,10 +4497,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             {!isSalesMode && !isSalesCreateMode && (
               <button
                 type="button"
-                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold text-white lg:hidden ${
+                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-xs font-bold text-white lg:hidden ${
                   activeModal === "mobile-menu"
                     ? "border-dhs-red bg-dhs-red"
-                    : "border-white/15 bg-white/[0.06]"
+                    : "border-white/10 bg-white/[0.06]"
                 }`}
                 onClick={() =>
                   setActiveModal((cur) => (cur === "mobile-menu" ? null : "mobile-menu"))
@@ -4148,10 +4513,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             {!isSalesMode && !isSalesCreateMode && (
               <button
                 type="button"
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold text-white shadow-xs transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold text-white transition ${
                   activeModal === "features"
-                    ? "border-dhs-red bg-dhs-red"
-                    : "border-white/15 bg-white/[0.08] hover:border-dhs-red hover:bg-white/15"
+                    ? "bg-dhs-red shadow-[0_2px_10px_rgba(229,57,53,0.35)]"
+                    : "bg-white/[0.08] ring-1 ring-white/10 hover:bg-white/15"
                 }`}
                 onClick={() =>
                   setActiveModal((cur) => (cur === "features" ? null : "features"))
@@ -4159,17 +4524,60 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               >
                 <span>⚙</span>
                 <span className="hidden sm:inline">
-                  {exporting ? "Exporting..." : "Features & Download"}
+                  {exporting ? "Exporting..." : "Export"}
                 </span>
-                <span className="sm:hidden">{exporting ? "..." : "Export"}</span>
               </button>
             )}
 
-            {!isSalesMode && onLogout && (
+            {!isSalesMode && adminUser && (
+              <div
+                className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 ${
+                  isSalesCreateMode
+                    ? "border-emerald-400/20 bg-emerald-500/10"
+                    : "border-white/10 bg-white/[0.05]"
+                }`}
+                title={`${adminUser?.name || adminUser?.fullName || adminUser?.username || adminUser?.email || "User"} (${isSuperUser ? "Super Admin" : adminUser?.role || "User"})`}
+              >
+                <div
+                  className={`flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full text-[11px] font-extrabold text-white shadow-xs ${
+                    isSalesCreateMode
+                      ? "bg-emerald-600"
+                      : isSuperUser
+                      ? "bg-gradient-to-br from-dhs-red to-amber-600"
+                      : "bg-dhs-red"
+                  }`}
+                >
+                  {String(
+                    adminUser?.name ||
+                      adminUser?.fullName ||
+                      adminUser?.username ||
+                      adminUser?.email ||
+                      "U"
+                  )
+                    .trim()
+                    .slice(0, 1)
+                    .toUpperCase()}
+                </div>
+                <span className="hidden max-w-[100px] truncate text-[11.5px] font-bold text-gray-100 xl:inline">
+                  {adminUser?.name || adminUser?.fullName || adminUser?.username || "User"}
+                </span>
+                {onLogout && (
+                  <button
+                    type="button"
+                    title="Logout"
+                    className="ml-0.5 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-bold text-gray-300 transition hover:bg-red-500/25 hover:text-red-200"
+                    onClick={handleRequestLogout}
+                  >
+                    Logout
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!isSalesMode && !adminUser && onLogout && (
               <button
                 type="button"
-                title={`Signed in as ${adminUser?.username || "admin"} (${isSuperUser ? "Super Admin" : adminUser?.role || "User"})`}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-bold text-gray-200 transition hover:border-red-400/60 hover:bg-red-500/20 hover:text-white"
+                className="shrink-0 whitespace-nowrap rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-bold text-gray-200 transition hover:border-red-400/50 hover:bg-red-500/20 hover:text-white"
                 onClick={handleRequestLogout}
               >
                 Logout
@@ -4296,93 +4704,26 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         </div>
       )}
 
-      {/* === Clean Sheet Context & Quick Tools Strip (Keeps Top Header Uncluttered) === */}
-      {!isSalesMode && !isSalesCreateMode && (
-        <div className="nocap mx-auto mb-3.5 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center justify-between gap-2 rounded-xl border border-dhs-border bg-white/95 px-3.5 py-2 shadow-xs">
-          {/* Left: Record ID, Status Badge, Role Badge & Unsaved Indicator */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-dhs-border bg-[#faf8f7] px-2.5 py-1 font-mono text-[11.5px] font-extrabold text-dhs-dark whitespace-nowrap">
-              {report.id || "New Delivery Sheet"}
+      {/* === Single-VM Edit Focus Banner (Multi-VM Customer Record) === */}
+      {!isSalesCreateMode && focusedVmId && report.vms.length > 1 && (
+        <div className="nocap mx-auto mb-3 flex w-full max-w-[210mm] items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900 shadow-xs">
+          <div className="flex items-center gap-2 font-bold">
+            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+              SINGLE VM EDIT
             </span>
-            {report.status && (
-              <span
-                className={`inline-flex items-center whitespace-nowrap rounded-md px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${statusChipCls(
-                  report.status
-                )}`}
-              >
-                {report.status.replace("_", " ")}
-              </span>
-            )}
-            {adminUser && (
-              <span
-                className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-1 text-[10.5px] font-bold uppercase tracking-wide ${
-                  isSuperUser
-                    ? "border border-amber-300 bg-amber-50 text-amber-900"
-                    : "border border-gray-200 bg-gray-100 text-gray-600"
-                }`}
-                title={
-                  isSuperUser
-                    ? "Super Admin: Full status override permissions"
-                    : "Standard User: Manual status changes require Super Admin"
-                }
-              >
-                {isSuperUser ? "★ Super Admin" : adminUser.username || "User"}
-              </span>
-            )}
-            {isDirty && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-amber-700">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                Unsaved
-              </span>
-            )}
+            <span>
+              Showing only VM{" "}
+              {Math.max(1, report.vms.findIndex((v) => v.id === focusedVmId) + 1)} of{" "}
+              {report.vms.length} for {report.customer?.name || report.id}. Other VMs remain untouched.
+            </span>
           </div>
-
-          {/* Right: Secondary Sheet Utilities (1-click, never crowding top header) */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {isSuperUser && (
-              <button
-                type="button"
-                title="Super Admin: Approve pending Google Sign-In users & manage roles"
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11.5px] font-bold text-blue-900 transition hover:bg-blue-100"
-                onClick={() => {
-                  closeAllModals();
-                  setAdminInitialTab("users");
-                  setActiveModal("admin");
-                  refreshUsers().catch(() => {});
-                }}
-              >
-                <span>👥 Users</span>
-                {pendingAccessUsers.length > 0 && (
-                  <span className="rounded-full bg-dhs-red px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none text-white">
-                    {pendingAccessUsers.length}
-                  </span>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              title="Copy Portal URL to share with Sales & System Admin team"
-              className="whitespace-nowrap rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11.5px] font-bold text-purple-900 transition hover:bg-purple-100"
-              onClick={copySalesRequestFormLink}
-            >
-              📋 Copy Portal URL
-            </button>
-            <button
-              type="button"
-              title="Temporary: Auto-fill random test data"
-              className="whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11.5px] font-bold text-amber-900 transition hover:bg-amber-100"
-              onClick={handleAutoFillTest}
-            >
-              ⚡ Test Fill
-            </button>
-            <button
-              type="button"
-              className="whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11.5px] font-bold text-red-700 transition hover:bg-red-100"
-              onClick={handleReset}
-            >
-              Reset
-            </button>
-          </div>
+          <button
+            type="button"
+            className="shrink-0 rounded-lg border border-blue-300 bg-white px-3 py-1 text-[11px] font-extrabold text-blue-700 hover:bg-blue-600 hover:text-white"
+            onClick={() => setFocusedVmId(null)}
+          >
+            Show All {report.vms.length} VMs
+          </button>
         </div>
       )}
 
@@ -4439,6 +4780,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           }}
           onNewSheet={() => {
             setReport(createInitialReport());
+            setFocusedVmId(null);
             setTestFillActive(false);
             setErrors({});
             setHasValidated(false);
@@ -4454,10 +4796,18 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             setHasValidated(false);
             setIsDirty(false);
             closeAllModals();
-            if (focusVmId) {
+            if (focusVmId && norm.vms.length > 1) {
+              const matchedIdx = norm.vms.findIndex((v) => v.id === focusVmId);
+              setFocusedVmId(focusVmId);
               setScrollToVmId(focusVmId);
+              notify(
+                `Editing VM ${matchedIdx >= 0 ? matchedIdx + 1 : 1} of ${norm.vms.length} (${rec.id})`
+              );
+            } else {
+              setFocusedVmId(null);
+              if (focusVmId) setScrollToVmId(focusVmId);
+              notify(`Loaded record ${rec.id}`);
             }
-            notify(`Loaded record ${rec.id}`);
           }}
           onStatusChange={async (id, nextStatus, vmIdx = null, superOverride = null) => {
             if (!isSuperUser && !superOverride) {
@@ -4486,11 +4836,19 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 setReport(normalizeReport(updated));
               }
 
-              if (excelHandleRef.current) {
+              const prevRec = records.find((r) => (r.id || r.recordId || r._id) === id);
+              const prevVmStatus =
+                typeof vmIdx === "number" && prevRec?.vms?.[vmIdx]
+                  ? prevRec.vms[vmIdx].status || prevRec.status
+                  : prevRec?.status;
+              const touchesDelivered =
+                nextStatus === "DELIVERED" || prevVmStatus === "DELIVERED";
+
+              if (touchesDelivered && excelHandleRef.current) {
                 const syncRes = await writeExcelToLinkedFile(listForExcel, { requestPerm: true });
                 if (syncRes.ok) {
                   notify(
-                    `Status updated to ${nextStatus} & auto-synced to ${syncRes.name} (${syncRes.count} VM rows)`
+                    `Status updated to ${nextStatus} & synced Delivered VMs to ${syncRes.name} (${syncRes.count} VM rows)`
                   );
                 } else if (syncRes.reason === "locked") {
                   notify(
@@ -4505,8 +4863,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 }
               } else {
                 notify(
-                  `Status updated to ${nextStatus} in MongoDB. Link an Excel (.xlsx) sheet to auto-sync changes.`,
-                  "warn"
+                  nextStatus === "DELIVERED"
+                    ? `Status updated to DELIVERED in MongoDB. Link an Excel (.xlsx) sheet to auto-sync delivered VMs.`
+                    : `Status updated to ${nextStatus} in MongoDB (Excel updates only for Delivered VMs).`
                 );
               }
             } catch (err) {
@@ -4515,46 +4874,118 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             }
           }}
           onDeleteRecord={async (id, vmIdx = null) => {
-            if (excelHandleRef.current) {
+            const targetId = String(id || "");
+            mutationSeqRef.current += 1;
+            mutatingRef.current = true;
+            const prevRecords = records;
+            const targetRec = prevRecords.find(
+              (r) => String(r.id || r.recordId || r._id || "") === targetId
+            );
+            const hasMultipleVms =
+              targetRec &&
+              Array.isArray(targetRec.vms) &&
+              targetRec.vms.length > 1 &&
+              typeof vmIdx === "number" &&
+              vmIdx >= 0 &&
+              vmIdx < targetRec.vms.length;
+
+            const wasDelivered = hasMultipleVms
+              ? targetRec.vms[vmIdx]?.status === "DELIVERED" || targetRec.status === "DELIVERED"
+              : targetRec?.status === "DELIVERED" ||
+                (Array.isArray(targetRec?.vms) &&
+                  targetRec.vms.some((v) => v?.status === "DELIVERED"));
+
+            // Instant UI removal (functional update so rapid deletes never conflict)
+            let optimisticList = prevRecords;
+            if (hasMultipleVms) {
+              const nextVms = targetRec.vms.filter((_, i) => i !== vmIdx);
+              optimisticList = prevRecords.map((r) =>
+                String(r.id || r.recordId || r._id || "") === targetId
+                  ? { ...r, vms: nextVms }
+                  : r
+              );
+              setRecords((cur) =>
+                cur.map((r) =>
+                  String(r.id || r.recordId || r._id || "") === targetId
+                    ? { ...r, vms: (r.vms || []).filter((_, i) => i !== vmIdx) }
+                    : r
+                )
+              );
+              if (String(report.id || report.recordId || "") === targetId) {
+                setReport((cur) => ({ ...cur, vms: nextVms }));
+              }
+            } else {
+              recentlyDeletedIdsRef.current.set(targetId, Date.now());
+              optimisticList = prevRecords.filter(
+                (r) => String(r.id || r.recordId || r._id || "") !== targetId
+              );
+              setRecords((cur) =>
+                cur.filter(
+                  (r) => String(r.id || r.recordId || r._id || "") !== targetId
+                )
+              );
+              if (String(report.id || report.recordId || "") === targetId) {
+                setReport(createInitialReport());
+                setIsDirty(false);
+              }
+            }
+
+            if (wasDelivered && excelHandleRef.current) {
               await ensureExcelWritePermission();
             }
-            try {
-              const targetRec = records.find((r) => (r.id || r.recordId) === id);
-              const hasMultipleVms =
-                targetRec &&
-                Array.isArray(targetRec.vms) &&
-                targetRec.vms.length > 1 &&
-                typeof vmIdx === "number" &&
-                vmIdx >= 0 &&
-                vmIdx < targetRec.vms.length;
 
+            let dbMutated = false;
+            try {
               if (hasMultipleVms) {
                 const removedIp = targetRec.vms[vmIdx]?.publicIp || `VM ${vmIdx + 1}`;
                 const nextVms = targetRec.vms.filter((_, i) => i !== vmIdx);
-                const updatedPayload = buildMongoPayload({ ...targetRec, vms: nextVms });
-                const saved = await vmApi.saveVm(updatedPayload, targetRec.status);
-                if (report.id === id) {
-                  setReport(normalizeReport(saved));
+                const delRes = await vmApi.deleteVm(targetId, vmIdx);
+                dbMutated = true;
+                const finalRec =
+                  delRes?.record && Array.isArray(delRes.record.vms)
+                    ? delRes.record
+                    : { ...targetRec, vms: nextVms };
+                setRecords((cur) =>
+                  cur.map((r) =>
+                    String(r.id || r.recordId || r._id || "") === targetId ? finalRec : r
+                  )
+                );
+                if (String(report.id || report.recordId || "") === targetId) {
+                  setReport(normalizeReport(finalRec));
                 }
-                const fresh = await refreshRecords();
-                if (excelHandleRef.current) {
-                  await writeExcelToLinkedFile(Array.isArray(fresh) ? fresh : [], {
-                    requestPerm: true,
-                  });
+                refreshStorage();
+                if (wasDelivered && excelHandleRef.current) {
+                  writeExcelToLinkedFile(optimisticList, { requestPerm: true }).catch(() => {});
                 }
-                notify(`Deleted VM (${removedIp}) from ${id} & synced Excel`, "warn");
+                notify(
+                  wasDelivered
+                    ? `Deleted VM (${removedIp}) from ${targetId} & synced Delivered Excel`
+                    : `Deleted VM (${removedIp}) from ${targetId} in MongoDB`,
+                  "warn"
+                );
               } else {
-                await vmApi.deleteVm(id);
-                const fresh = await refreshRecords();
-                if (excelHandleRef.current) {
-                  await writeExcelToLinkedFile(Array.isArray(fresh) ? fresh : [], {
-                    requestPerm: true,
-                  });
+                await vmApi.deleteVm(targetId);
+                dbMutated = true;
+                refreshStorage();
+                if (wasDelivered && excelHandleRef.current) {
+                  writeExcelToLinkedFile(optimisticList, { requestPerm: true }).catch(() => {});
                 }
-                notify(`Deleted ${id} from MongoDB & synced Excel`, "warn");
+                notify(
+                  wasDelivered
+                    ? `Deleted ${targetId} from MongoDB & synced Delivered Excel`
+                    : `Deleted ${targetId} from MongoDB`,
+                  "warn"
+                );
               }
             } catch (err) {
+              // ONLY restore UI if the MongoDB delete/update itself failed
+              if (!dbMutated) {
+                recentlyDeletedIdsRef.current.delete(targetId);
+                setRecords(prevRecords);
+              }
               notify(err.message, "err");
+            } finally {
+              mutatingRef.current = false;
             }
           }}
           onDeleteAll={handleDeleteAll}
@@ -5050,9 +5481,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     <button
                       type="button"
                       className="rounded-md bg-dhs-dark px-2.5 py-1 text-[11px] font-bold text-white hover:bg-black"
-                      onClick={() => updateVm(countryModalVmIdx, "countriesAllowed", "All Countries")}
+                      onClick={() => updateVm(countryModalVmIdx, "countriesAllowed", ALL_COUNTRIES.join(", "))}
                     >
-                      All Countries
+                      Select All Countries ({ALL_COUNTRIES.length})
                     </button>
                     <button
                       type="button"
@@ -5442,19 +5873,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                               className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
                                 isNewReq
                                   ? "bg-purple-600 text-white"
-                                  : "bg-blue-600 text-white"
+                                  : "bg-amber-500 text-white"
                               }`}
                             >
-                              {isNewReq ? "New VM Request" : "Sales Updated"}
+                              {isNewReq ? "New VM Request" : "In Progress (Pending Delivery)"}
+                            </span>
+                            <span className="rounded-full bg-dhs-dark px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              {vms.length} VM{vms.length > 1 ? "s" : ""}
                             </span>
                             <span className="font-mono font-extrabold text-dhs-dark">
                               {rec.id}
                             </span>
-                            {rec.notificationRead === false && (
-                              <span className="rounded bg-red-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-red-700">
-                                NEW
-                              </span>
-                            )}
                           </div>
                           <div className="mt-1.5 text-[13px] font-bold text-dhs-dark">
                             {rec.customer?.name || "Unnamed Customer"}{" "}
@@ -5497,7 +5926,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 Copy Portal Login URL
               </button>
               <div className="flex items-center gap-2">
-                {unreadNotificationCount > 0 && (
+                {isSuperUser && adminNotifications.length > 0 && (
                   <button
                     type="button"
                     className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"

@@ -46,10 +46,13 @@ async function request(method, url, { data = undefined, auth = true } = {}) {
       data,
       headers,
     });
-    return res.data?.data;
+    return res.data?.data !== undefined ? res.data.data : res.data;
   } catch (err) {
     if (err.response) {
-      const msg = err.response.data?.error || `Request failed (${err.response.status})`;
+      const msg =
+        err.response.data?.error ||
+        err.response.data?.message ||
+        `Request failed (${err.response.status})`;
       const serverErr = new Error(msg);
       serverErr.isNetworkError = false;
       serverErr.status = err.response.status;
@@ -79,10 +82,37 @@ export const vmApi = {
     return data;
   },
   loginWithPassword: async (username, password) => {
-    const data = await request("post", "/auth/login", {
+    try {
+      const data = await request("post", "/auth/login", {
+        auth: false,
+        data: { username, password },
+      });
+      if (data?.token) setStoredToken(data.token);
+      return data;
+    } catch (err) {
+      // Fallback to MongoDB normal-signup user login if not an .env admin account
+      if (err?.status === 401 || err?.status === 404) {
+        const localData = await request("post", "/auth/local-login", {
+          auth: false,
+          data: { username, password },
+        });
+        if (localData?.token) setStoredToken(localData.token);
+        return localData;
+      }
+      throw err;
+    }
+  },
+  signupUser: (payload) =>
+    request("post", "/auth/signup", {
       auth: false,
-      data: { username, password },
-    });
+      data: payload,
+    }),
+  checkAuthStatus: async (email) => {
+    const data = await request(
+      "get",
+      `/auth/status?email=${encodeURIComponent(email)}`,
+      { auth: false }
+    );
     if (data?.token) setStoredToken(data.token);
     return data;
   },
@@ -99,10 +129,20 @@ export const vmApi = {
 
   // Super Admin ONLY user management
   listUsers: () => request("get", "/users", { auth: true }),
-  preApproveUser: ({ email, name = "", role = "SALES" }) =>
-    request("post", "/users", {
+  preApproveUser: ({ email, name = "", username = "", password = "", role = "SALES" }) =>
+    request("post", "/auth/admin/pre-approve", {
       auth: true,
-      data: { email, name, role },
+      data: { email, name, username, password, role },
+    }),
+  changeUserPassword: (id, { newPassword, username = "" }) =>
+    request("patch", `/auth/admin/users/${encodeURIComponent(id)}/password`, {
+      auth: true,
+      data: { newPassword, username },
+    }),
+  forgotPassword: ({ email, username, newPassword }) =>
+    request("post", "/auth/forgot-password", {
+      auth: false,
+      data: { email, username, newPassword },
     }),
   updateUserAccess: (id, patch) =>
     request("patch", `/users/${encodeURIComponent(id)}`, {
@@ -133,7 +173,12 @@ export const vmApi = {
         ...(superOverride ? { superOverride } : {}),
       },
     }),
-  deleteVm: (id) => request("delete", `/vms/${encodeURIComponent(id)}`, { auth: true }),
+  deleteVm: (id, vmIndex = null) =>
+    request(
+      "delete",
+      `/vms/${encodeURIComponent(id)}${typeof vmIndex === "number" ? `?vmIndex=${vmIndex}` : ""}`,
+      { auth: true }
+    ),
   deleteAllVms: () => request("delete", "/vms", { auth: true }),
 
   createSalesRequest: (report, submittedBy = "") =>

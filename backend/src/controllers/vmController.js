@@ -9,13 +9,52 @@ function sanitizeAcceptanceForDb(acc) {
   return rest;
 }
 
+function buildSummaryFields({ customer = {}, vms = [], acceptance = {}, dhsRepresentative = "", user = null, fallbackCreatedBy = "" }) {
+  const firstVm = Array.isArray(vms) && vms.length > 0 ? vms[0] : {};
+  const rep = String(
+    dhsRepresentative ||
+      acceptance?.dhsRep ||
+      acceptance?.representativeName ||
+      ""
+  ).trim();
+  const createdBy = String(
+    user?.email || user?.username || user?.name || fallbackCreatedBy || ""
+  ).trim();
+  return {
+    clientName: String(customer?.name || customer?.fullName || "").trim(),
+    vmName: String(firstVm?.hostName || "").trim(),
+    ipAddress: String(firstVm?.publicIp || "").trim(),
+    dhsRepresentative: rep,
+    osType: String(firstVm?.resolvedOs || firstVm?.os || "").trim(),
+    vcpu: String(firstVm?.resolvedCpu || firstVm?.cpu || "").trim(),
+    ram: String(firstVm?.resolvedRam || firstVm?.ram || "").trim(),
+    storage: String(firstVm?.totalStorage || firstVm?.storage || "").trim(),
+    ...(createdBy ? { createdBy } : {}),
+  };
+}
+
+function buildRecordLookup(rawId) {
+  const cleanId = String(rawId || "").trim();
+  const orConds = [{ recordId: cleanId }];
+  if (mongoose.Types.ObjectId.isValid(cleanId)) {
+    orConds.push({ _id: new mongoose.Types.ObjectId(cleanId) });
+  }
+  return { $or: orConds };
+}
+
 function serializeRecord(doc) {
   if (!doc) return null;
   const obj = typeof doc.toObject === "function" ? doc.toObject() : doc;
   return {
-    id: obj.recordId,
-    recordId: obj.recordId,
+    id: obj.recordId || String(obj._id || ""),
+    _id: String(obj._id || ""),
+    recordId: obj.recordId || String(obj._id || ""),
     status: obj.status === "DRAFT" ? "SAVED" : obj.status || "SAVED",
+    dhsRepresentative:
+      obj.dhsRepresentative ||
+      obj.acceptance?.dhsRep ||
+      obj.acceptance?.representativeName ||
+      "",
     shareToken: obj.shareToken || "",
     shareRevoked: Boolean(obj.shareRevoked),
     shareExpiresAt: obj.shareExpiresAt || 0,
@@ -43,7 +82,6 @@ function generateRecordId() {
   const year = new Date().getFullYear();
   return `DHS-${year}-${nanoid(5).toUpperCase()}`;
 }
-
 
 export async function getStorage(req, res) {
   try {
@@ -132,7 +170,7 @@ export async function listVms(req, res) {
 
 export async function getVm(req, res) {
   try {
-    const doc = await VmRecord.findOne({ recordId: req.params.id });
+    const doc = await VmRecord.findOne(buildRecordLookup(req.params.id));
     if (!doc) return res.status(404).json({ error: "Record not found" });
     res.json({ data: serializeRecord(doc) });
   } catch (err) {
@@ -158,9 +196,26 @@ export async function saveVm(req, res) {
       deliveredAtVal = new Date();
     }
 
+    const cleanAcceptance = sanitizeAcceptanceForDb(body.acceptance);
+    const resolvedDhsRep = String(
+      body.dhsRepresentative ||
+        cleanAcceptance?.dhsRep ||
+        cleanAcceptance?.representativeName ||
+        ""
+    ).trim();
+
+    const summaryFields = buildSummaryFields({
+      customer: body.customer,
+      vms: Array.isArray(body.vms) ? body.vms : [],
+      acceptance: cleanAcceptance,
+      dhsRepresentative: resolvedDhsRep,
+      user: req.user,
+      fallbackCreatedBy: body.salesSubmittedBy || "",
+    });
     const updatePayload = {
       recordId,
       status: safeStatus,
+      ...summaryFields,
       shareToken: String(body.shareToken ?? ""),
       shareRevoked: Boolean(body.shareRevoked),
       shareExpiresAt: Number(body.shareExpiresAt || 0) || 0,
@@ -170,7 +225,7 @@ export async function saveVm(req, res) {
       customer: body.customer && typeof body.customer === "object" ? body.customer : {},
       vms: Array.isArray(body.vms) ? body.vms : [],
       security: body.security && typeof body.security === "object" ? body.security : {},
-      acceptance: sanitizeAcceptanceForDb(body.acceptance),
+      acceptance: cleanAcceptance,
       lastDownloadedFormat: String(body.lastDownloadedFormat || ""),
       lastDownloadedFiles: Array.isArray(body.lastDownloadedFiles)
         ? body.lastDownloadedFiles.map((f) => String(f))
@@ -182,7 +237,7 @@ export async function saveVm(req, res) {
     const hasDownloadProof =
       updatePayload.lastDownloadedFiles.length > 0 && Boolean(updatePayload.lastDownloadedFormat);
 
-    let saved = await VmRecord.findOne({ recordId });
+    let saved = await VmRecord.findOne(buildRecordLookup(recordId));
     if (saved) {
       if (!superReq) {
         const prevVms = Array.isArray(saved.vms) ? saved.vms : [];
@@ -208,13 +263,20 @@ export async function saveVm(req, res) {
           return vm;
         });
       }
-      Object.assign(saved, updatePayload, { notificationRead: true });
-      saved.markModified("customer");
-      saved.markModified("vms");
-      saved.markModified("security");
-      saved.markModified("acceptance");
-      saved.markModified("shareSections");
-      await saved.save();
+      // Keep notificationRead untouched until all VMs are DELIVERED (or Super Admin marks all read)
+      const allVmsDelivered =
+        updatePayload.status === "DELIVERED" ||
+        (updatePayload.vms.length > 0 &&
+          updatePayload.vms.every((v) => v?.status === "DELIVERED"));
+      const setDoc = {
+        ...updatePayload,
+        notificationRead: allVmsDelivered ? true : saved.notificationRead,
+      };
+      saved = await VmRecord.findOneAndUpdate(
+        { _id: saved._id },
+        { $set: setDoc },
+        { new: true }
+      );
     } else {
       if (!superReq && updatePayload.status === "DELIVERED" && !hasDownloadProof) {
         updatePayload.status = "SAVED";
@@ -236,7 +298,7 @@ export async function updateStatus(req, res) {
   try {
     const { status, vmIndex } = req.body || {};
     const nextStatus = status === "DRAFT" ? "SAVED" : status;
-    const doc = await VmRecord.findOne({ recordId: req.params.id });
+    const doc = await VmRecord.findOne(buildRecordLookup(req.params.id));
     if (!doc) return res.status(404).json({ error: "Record not found" });
 
     const superOverride = req.body?.superOverride;
@@ -274,14 +336,22 @@ export async function updateStatus(req, res) {
       if (allDelivered) {
         doc.status = "DELIVERED";
         doc.deliveredAt = new Date();
+        doc.notificationRead = true;
       } else if (vms.length === 1 || doc.status === "DELIVERED") {
         doc.status = nextStatus;
       }
     } else {
       doc.status = nextStatus;
-      if (nextStatus === "DELIVERED") doc.deliveredAt = new Date();
+      if (nextStatus === "DELIVERED") {
+        doc.deliveredAt = new Date();
+        doc.notificationRead = true;
+      }
       if (vms.length > 0) {
-        doc.vms = vms.map((v) => ({ ...v, status: nextStatus, ...(nextStatus === "DELIVERED" ? { deliveredAt: nowIso } : {}) }));
+        doc.vms = vms.map((v) => ({
+          ...v,
+          status: nextStatus,
+          ...(nextStatus === "DELIVERED" ? { deliveredAt: nowIso } : {}),
+        }));
         doc.markModified("vms");
       }
     }
@@ -295,9 +365,53 @@ export async function updateStatus(req, res) {
 
 export async function deleteVm(req, res) {
   try {
-    const deleted = await VmRecord.findOneAndDelete({ recordId: req.params.id });
-    if (!deleted) return res.status(404).json({ error: "Record not found" });
-    res.json({ data: { deleted: req.params.id } });
+    const rawId = String(req.params.id || "").trim();
+    const vmIndexRaw = req.query.vmIndex;
+    const hasVmIndex = vmIndexRaw !== undefined && vmIndexRaw !== "" && !Number.isNaN(Number(vmIndexRaw));
+    const vmIdx = hasVmIndex ? Number(vmIndexRaw) : null;
+
+    const lookup = buildRecordLookup(rawId);
+
+    if (hasVmIndex && vmIdx >= 0) {
+      const doc = await VmRecord.findOne(lookup);
+      if (!doc) return res.status(404).json({ error: "Record not found" });
+      const currentVms = Array.isArray(doc.vms) ? doc.vms : [];
+      if (currentVms.length > 1 && vmIdx < currentVms.length) {
+        const nextVms = currentVms.filter((_, i) => i !== vmIdx);
+        const summaryFields = buildSummaryFields({
+          customer: doc.customer,
+          vms: nextVms,
+          acceptance: doc.acceptance,
+          dhsRepresentative: doc.dhsRepresentative,
+          user: req.user,
+          fallbackCreatedBy: doc.salesSubmittedBy || doc.createdBy || "",
+        });
+        const updatedDoc = await VmRecord.findOneAndUpdate(
+          { _id: doc._id },
+          { $set: { vms: nextVms, ...summaryFields } },
+          { new: true }
+        );
+        return res.json({
+          data: {
+            deleted: rawId,
+            vmDeleted: true,
+            record: serializeRecord(updatedDoc),
+          },
+        });
+      }
+    }
+
+    // Delete full record (matches by recordId OR MongoDB _id, and removes any duplicates with same recordId)
+    const result = await VmRecord.deleteMany(lookup);
+    if (!result || result.deletedCount === 0) {
+      return res.status(404).json({ error: "Record not found" });
+    }
+    return res.json({
+      data: {
+        deleted: rawId,
+        deletedCount: result.deletedCount,
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -340,9 +454,17 @@ export async function createSalesRequest(req, res) {
     const vmCountLabel = `${cleanVms.length} VM${cleanVms.length > 1 ? "s" : ""}`;
     const msg = `New VM creation request (${vmCountLabel}) for ${customer.name} by ${submittedBy}`;
 
+    const summaryFields = buildSummaryFields({
+      customer,
+      vms: cleanVms,
+      acceptance: sanitizeAcceptanceForDb(incoming.acceptance),
+      user: req.user,
+      fallbackCreatedBy: submittedBy,
+    });
     const doc = await VmRecord.create({
       recordId,
       status: "VM_REQUESTED",
+      ...summaryFields,
       salesRequested: true,
       salesSubmittedBy: submittedBy,
       salesSubmittedAt: new Date(),
@@ -363,7 +485,7 @@ export async function createSalesRequest(req, res) {
 export async function markNotificationRead(req, res) {
   try {
     const doc = await VmRecord.findOneAndUpdate(
-      { recordId: req.params.id },
+      buildRecordLookup(req.params.id),
       { $set: { notificationRead: true } },
       { new: true }
     );
