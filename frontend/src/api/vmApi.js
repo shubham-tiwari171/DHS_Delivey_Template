@@ -190,4 +190,28 @@ export const vmApi = {
     request("patch", `/vms/${encodeURIComponent(id)}/read`, { auth: true }),
   markAllNotificationsRead: () =>
     request("patch", "/notifications/read-all", { auth: true }),
+
+  // Account Managers Directory (MongoDB-backed)
+  getAccountManagers: () => request("get", "/account-managers", { auth: true }),
+  seedAccountManagers: (managers) =>
+    request("post", "/account-managers/seed", {
+      auth: true,
+      data: { managers },
+    }),
+  addAccountManager: ({ name, email }) =>
+    request("post", "/account-managers", {
+      auth: true,
+      data: { name, email },
+    }),
+  deleteAccountManager: (email) =>
+    request(
+      "delete",
+      `/account-managers?email=${encodeURIComponent(email)}`,
+      { auth: true }
+    ),
+  setAccountManagerPermission: (allowNormalUsersAdd) =>
+    request("patch", "/account-managers/permission", {
+      auth: true,
+      data: { allowNormalUsersAdd: Boolean(allowNormalUsersAdd) },
+    }),
 };

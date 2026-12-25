@@ -2,6 +2,38 @@ import { useEffect, useState } from "react";
 import logoImg from "../assets/logo.png";
 import { vmApi } from "../api/vmApi";
 
+const Spinner = ({ className = "h-3.5 w-3.5" }) => (
+  <svg
+    className={`animate-spin shrink-0 ${className}`}
+    xmlns="http://www.w3.org/2000/svg"
+    fill="none"
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+  >
+    <circle
+      className="opacity-25"
+      cx="12"
+      cy="12"
+      r="10"
+      stroke="currentColor"
+      strokeWidth="4"
+    />
+    <path
+      className="opacity-85"
+      fill="currentColor"
+      d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+    />
+  </svg>
+);
+
+const MIN_LOADER_MS = 900;
+const waitMinLoader = async (startedAt, minMs = MIN_LOADER_MS) => {
+  const remaining = minMs - (Date.now() - startedAt);
+  if (remaining > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remaining));
+  }
+};
+
 export default function PendingApproval({ user, onUserUpdated, onLogout }) {
   const [checking, setChecking] = useState(false);
   const [savingHint, setSavingHint] = useState(false);
@@ -29,6 +61,7 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
   }, [isDisabled, onUserUpdated]);
 
   const handleCheckStatus = async () => {
+    const startedAt = Date.now();
     setChecking(true);
     setError("");
     setFeedback("");
@@ -43,11 +76,13 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
     } catch (err) {
       setError(err.message || "Could not verify status. Please try again.");
     } finally {
+      await waitMinLoader(startedAt);
       setChecking(false);
     }
   };
 
   const handleSelectHint = async (roleHint) => {
+    const startedAt = Date.now();
     setSavingHint(true);
     setError("");
     setFeedback("");
@@ -62,6 +97,7 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
     } catch (err) {
       setError(err.message || "Failed to save note.");
     } finally {
+      await waitMinLoader(startedAt);
       setSavingHint(false);
     }
   };
@@ -188,7 +224,14 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
                 onClick={handleCheckStatus}
                 className="w-full rounded-lg bg-dhs-red py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover disabled:opacity-60"
               >
-                {checking ? "Checking approval status..." : "↻ Check Approval Status"}
+                {checking ? (
+                  <span className="inline-flex items-center justify-center gap-2">
+                    <Spinner className="h-3.5 w-3.5" />
+                    <span>Checking approval status...</span>
+                  </span>
+                ) : (
+                  "↻ Check Approval Status"
+                )}
               </button>
             )}
             <button

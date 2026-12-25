@@ -96,12 +96,142 @@ const CLS_TEXTAREA =
 const CLS_SMALL_BTN =
   "nocap shrink-0 rounded border border-[#d9d2d0] bg-white px-2.5 py-1 text-xs font-semibold text-dhs-dark hover:bg-gray-50";
 
+const Spinner = ({ className = "h-3.5 w-3.5" }) => (
+  <svg
+    className={`animate-spin shrink-0 ${className}`}
+    xmlns="http://www.w3.org/2000/svg"
+    fill="none"
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+  >
+    <circle
+      className="opacity-25"
+      cx="12"
+      cy="12"
+      r="10"
+      stroke="currentColor"
+      strokeWidth="4"
+    />
+    <path
+      className="opacity-85"
+      fill="currentColor"
+      d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+    />
+  </svg>
+);
+
+const MIN_LOADER_MS = 900;
+const waitMinLoader = async (startedAt, minMs = MIN_LOADER_MS) => {
+  const remaining = minMs - (Date.now() - startedAt);
+  if (remaining > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remaining));
+  }
+};
+
 export default function VmPortal({ adminUser = null, isAuthenticated = true, onLogout = null }) {
   // === Core Report & Workflow State ===
   const isSalesCreateMode = adminUser?.role === "SALES";
   const isSuperUser = adminUser?.role === "SUPER_USER";
 
   const [report, setReport] = useState(() => createInitialReport());
+
+  // Dynamic Account Managers (MongoDB-backed — synced across all users & devices)
+  const [accountManagersList, setAccountManagersList] = useState(() =>
+    ACCOUNT_MANAGERS.map((m) => ({ name: m.name, email: m.email }))
+  );
+  const [allowNormalUsersAddAm, setAllowNormalUsersAddAm] = useState(true);
+  const [addAmModalOpen, setAddAmModalOpen] = useState(false);
+  const [addAmName, setAddAmName] = useState("");
+  const [addAmEmail, setAddAmEmail] = useState("");
+
+  const refreshAccountManagers = async () => {
+    try {
+      const data = await vmApi.getAccountManagers();
+      if (data && !data.initialized) {
+        const seeded = await vmApi.seedAccountManagers(
+          ACCOUNT_MANAGERS.map((m) => ({ name: m.name, email: m.email }))
+        );
+        if (Array.isArray(seeded?.managers)) setAccountManagersList(seeded.managers);
+        if (typeof seeded?.allowNormalUsersAdd === "boolean") {
+          setAllowNormalUsersAddAm(seeded.allowNormalUsersAdd);
+        }
+        return;
+      }
+      if (Array.isArray(data?.managers)) setAccountManagersList(data.managers);
+      if (typeof data?.allowNormalUsersAdd === "boolean") {
+        setAllowNormalUsersAddAm(data.allowNormalUsersAdd);
+      }
+    } catch {
+      // keep fallback list if server is offline
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    refreshAccountManagers();
+  }, [isAuthenticated]);
+
+  const allAccountManagers = accountManagersList;
+  const canAddAccountManager = isSuperUser || allowNormalUsersAddAm;
+
+  const handleAddAccountManager = async ({ name, email }, autoSelect = false) => {
+    const cleanName = String(name || "").trim();
+    const cleanEmail = String(email || "").trim();
+    if (!cleanName || !cleanEmail) return;
+    try {
+      const res = await vmApi.addAccountManager({ name: cleanName, email: cleanEmail });
+      if (Array.isArray(res?.managers)) setAccountManagersList(res.managers);
+      if (typeof res?.allowNormalUsersAdd === "boolean") {
+        setAllowNormalUsersAddAm(res.allowNormalUsersAdd);
+      }
+      if (autoSelect) {
+        setReport((r) => ({
+          ...r,
+          customer: {
+            ...r.customer,
+            accountManager: cleanName,
+            accountManagerEmail: cleanEmail,
+          },
+        }));
+      }
+      notify(`Added manager: ${cleanName}.`);
+    } catch (err) {
+      notify(err.message || "Failed to add manager.", "err");
+    }
+  };
+
+  const handleDeleteAccountManager = async (email) => {
+    const target = String(email || "").trim();
+    if (!target) return;
+    try {
+      const res = await vmApi.deleteAccountManager(target);
+      if (Array.isArray(res?.managers)) setAccountManagersList(res.managers);
+      if (typeof res?.allowNormalUsersAdd === "boolean") {
+        setAllowNormalUsersAddAm(res.allowNormalUsersAdd);
+      }
+      notify("Manager removed.", "warn");
+    } catch (err) {
+      notify(err.message || "Failed to remove manager.", "err");
+    }
+  };
+
+  const handleToggleAllowNormalUsersAddAm = async (val) => {
+    try {
+      const res = await vmApi.setAccountManagerPermission(Boolean(val));
+      if (typeof res?.allowNormalUsersAdd === "boolean") {
+        setAllowNormalUsersAddAm(res.allowNormalUsersAdd);
+      } else {
+        setAllowNormalUsersAddAm(Boolean(val));
+      }
+      notify(
+        val
+          ? "Normal users can now add/remove managers."
+          : "Manager add/remove access revoked for normal users."
+      );
+    } catch (err) {
+      notify(err.message || "Failed to update permission.", "err");
+    }
+  };
   const [records, setRecords] = useState([]);
   const [portalUsers, setPortalUsers] = useState([]);
   const [adminInitialTab, setAdminInitialTab] = useState("records");
@@ -154,6 +284,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // Temporary flag: when Test Fill is used, "+ Add VM" also auto-fills unique random VM data keeping same customer
   const [testFillActive, setTestFillActive] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadingRecords, setLoadingRecords] = useState(false);
+  const [dbChecking, setDbChecking] = useState(false);
+  const [exportLabel, setExportLabel] = useState("Generating report...");
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [toast, setToast] = useState(null);
 
   // === Display & Export Options ===
@@ -173,6 +308,38 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // === Unified Single-Active Modal State (100% Modal-Based UI — zero stuck menus/overlays) ===
   // null | "admin" | "share" | "features" | "mobile-menu" | "countries" | "excel-setup" | "excel-nonblank" | "confirm" | "db-error"
   const [activeModal, setActiveModal] = useState(null);
+  const [isClosingModal, setIsClosingModal] = useState(false);
+  const [modalOrigin, setModalOrigin] = useState({ x: 0, y: -220 });
+  const closeTimerRef = useRef(null);
+
+  const captureModalOrigin = (e) => {
+    try {
+      const target = e?.currentTarget;
+      let cx = window.innerWidth / 2;
+      let cy = 36;
+      if (target && typeof target.getBoundingClientRect === "function") {
+        const rect = target.getBoundingClientRect();
+        cx = rect.left + rect.width / 2;
+        cy = rect.top + rect.height / 2;
+      } else if (typeof e?.clientX === "number" && typeof e?.clientY === "number") {
+        cx = e.clientX;
+        cy = e.clientY;
+      }
+      const rawX = cx - window.innerWidth / 2;
+      const rawY = cy - window.innerHeight / 2;
+      setModalOrigin({
+        x: Math.round(Math.max(-340, Math.min(340, rawX * 0.72))),
+        y: Math.round(Math.max(-240, Math.min(240, rawY * 0.72))),
+      });
+    } catch {
+      setModalOrigin({ x: 0, y: -220 });
+    }
+  };
+
+  const modalGenieStyle = {
+    "--genie-x": `${modalOrigin.x}px`,
+    "--genie-y": `${modalOrigin.y}px`,
+  };
   const [excelFileName, setExcelFileName] = useState("");
   const [nonBlankFileName, setNonBlankFileName] = useState("");
   const [pendingDownload, setPendingDownload] = useState(null);
@@ -187,12 +354,30 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const showAdminModal = activeModal === "admin";
 
-  const closeAllModals = () => {
-    setActiveModal(null);
-    setCountryModalVmIdx(null);
-    setConfirmModal(null);
-    setDbErrorModal(null);
-    setSalesSubmittedResult(null);
+  const closeAllModals = (immediate = false) => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (immediate === true || !activeModal) {
+      setIsClosingModal(false);
+      setActiveModal(null);
+      setCountryModalVmIdx(null);
+      setConfirmModal(null);
+      setDbErrorModal(null);
+      setSalesSubmittedResult(null);
+      return;
+    }
+    setIsClosingModal(true);
+    closeTimerRef.current = setTimeout(() => {
+      setIsClosingModal(false);
+      setActiveModal(null);
+      setCountryModalVmIdx(null);
+      setConfirmModal(null);
+      setDbErrorModal(null);
+      setSalesSubmittedResult(null);
+      closeTimerRef.current = null;
+    }, 220);
   };
 
   const dismissSalesSubmittedModal = () => {
@@ -314,6 +499,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const refreshRecords = async () => {
     const seq = mutationSeqRef.current;
+    const startedAt = Date.now();
+    setLoadingRecords(true);
     try {
       const list = await vmApi.listVms();
       const filtered = applyDeletionFilter(Array.isArray(list) ? list : []);
@@ -328,6 +515,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         setDbStatus("offline");
       }
       throw err;
+    } finally {
+      await waitMinLoader(startedAt, 450);
+      setLoadingRecords(false);
     }
   };
 
@@ -341,13 +531,19 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     });
   }, []);
 
-  // Lock page background scroll whenever any modal is open
+  // Lock page background scroll without shifting sticky header or page layout
   useEffect(() => {
     if (!activeModal) return;
     const prevOverflow = document.body.style.overflow;
+    const prevPaddingRight = document.body.style.paddingRight;
+    const scrollbarW = window.innerWidth - document.documentElement.clientWidth;
     document.body.style.overflow = "hidden";
+    if (scrollbarW > 0) {
+      document.body.style.paddingRight = `${scrollbarW}px`;
+    }
     return () => {
       document.body.style.overflow = prevOverflow;
+      document.body.style.paddingRight = prevPaddingRight;
     };
   }, [activeModal]);
 
@@ -477,7 +673,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         initialLoadDoneRef.current = true;
       })
       .catch((err) => {
-        notify(`MongoDB connection error: ${err.message}`, "err");
+        notify(`Connection error: ${err.message}`, "err");
       });
 
     if (isSuperUser) {
@@ -640,9 +836,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setIsDirty(false);
     closeAllModals();
     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
-    notify(
-      `Loaded Sales Request ${rec.id} (${(norm.vms || []).length} VM${(norm.vms || []).length > 1 ? "s" : ""}) — notification stays active until VM is Delivered.`
-    );
+    notify(`Loaded ${rec.id}.`);
   };
 
   const handleMarkAllNotificationsRead = async () => {
@@ -653,7 +847,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     try {
       await vmApi.markAllNotificationsRead();
       await refreshRecords();
-      notify("All notifications cleared. Pending VMs remain in Admin Panel until delivered.");
+      notify("All alerts cleared.");
     } catch (err) {
       setRecords(prevRecords);
       notify(err.message, "err");
@@ -672,13 +866,25 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setReport((r) => ({ ...r, customer: { ...r.customer, [key]: val } }));
 
   const handleAmChange = (val) => {
-    const match = ACCOUNT_MANAGERS.find((m) => m.name === val);
+    const match = allAccountManagers.find((m) => m.name === val);
     setReport((r) => ({
       ...r,
       customer: {
         ...r.customer,
         accountManager: val,
         accountManagerEmail: match ? match.email : val === "Other" ? "Other" : "",
+      },
+    }));
+  };
+
+  const handleAmEmailChange = (val) => {
+    const match = allAccountManagers.find((m) => m.email === val);
+    setReport((r) => ({
+      ...r,
+      customer: {
+        ...r.customer,
+        accountManagerEmail: val,
+        accountManager: match ? match.name : val === "Other" ? "Other" : r.customer.accountManager,
       },
     }));
   };
@@ -884,6 +1090,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const handleSalesCreateSubmit = async () => {
     if (!runStrictValidation()) return;
+    const startedAt = Date.now();
     setSalesSubmitting(true);
     try {
       const payload = buildMongoPayload(report);
@@ -895,14 +1102,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           payload.customer?.accountManager ||
           "Sales Team";
       const created = await vmApi.createSalesRequest(payload, submittedBy);
+      await waitMinLoader(startedAt, 900);
       setDbStatus("online");
       setSalesSubmittedResult(created);
       setActiveModal("sales-submitted");
-      notify(`VM Creation Request ${created.id} sent to Admin Team!`);
+      notify(`Request ${created.id} submitted.`);
     } catch (err) {
       if (err?.isNetworkError !== false) setDbStatus("offline");
       notify(`Failed to submit request: ${err.message}`, "err");
     } finally {
+      await waitMinLoader(startedAt, 550);
       setSalesSubmitting(false);
     }
   };
@@ -925,9 +1134,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       await handleSalesCreateSubmit();
       return;
     }
+    if (saving) return;
     // Partial Save enabled: save whatever fields are filled to MongoDB without blocking on required fields
     setErrors({});
     setHasValidated(false);
+    const startedAt = Date.now();
+    setSaving(true);
 
     const payloadToSave = buildMongoPayload(report);
     console.log("DHS MONGODB SAVE PAYLOAD:", payloadToSave);
@@ -983,31 +1195,31 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         salesSubmittedAt:
           saved?.salesSubmittedAt || payloadToSave.salesSubmittedAt || null,
       });
+      await waitMinLoader(startedAt, 900);
       setReport(mergedSaved);
       mutatingRef.current = false;
       await refreshRecords();
       setIsDirty(false);
       setDbStatus("online");
-      notify(
-        `Saved ${saved.id} (${saved.status}) to MongoDB — Excel updates only when VM is Delivered.`,
-        "ok"
-      );
+      notify(`Saved ${saved.id}.`, "ok");
     } catch (err) {
       if (err?.isNetworkError !== false) {
         setDbStatus("offline");
       }
       console.error("MongoDB save error:", err);
       setDbErrorModal({
-        title: "MongoDB Save Failed",
-        message: err?.message || "Backend / MongoDB not reachable.",
+        title: "Save Failed",
+        message: err?.message || "Server not reachable.",
         hint:
           err?.isNetworkError !== false
-            ? "Verify your backend terminal (`npm run dev` inside backend/) shows `[MongoDB] Connected: 127.0.0.1/DHS_Project` and `[Backend] DHS Portal API running on http://localhost:5000/api`."
-            : "Backend is online, but rejected the save request. Check the exact error message above and your backend terminal log.",
+            ? "Server is offline. Please start the backend service and retry."
+            : "Could not save this record. Please check the error above and try again.",
       });
       setActiveModal("db-error");
     } finally {
+      await waitMinLoader(startedAt, 500);
       mutatingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -1118,9 +1330,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setReport((prev) => ({ ...prev, vms: [...prev.vms, nextVm] }));
     setScrollToVmId(nextVm.id);
     notify(
-      testFillActive
-        ? "Added VM with new unique random data (same customer)!"
-        : "Added another VM page."
+      "Added new VM."
     );
   };
 
@@ -1156,7 +1366,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         i === vmIndex ? { ...mergeFillEmptyOnly(item, freshVm), id: item.id } : item
       ),
     }));
-    notify(`VM ${vmIndex + 1}: filled remaining empty fields (existing Sales details preserved)!`);
+    notify(`VM ${vmIndex + 1} empty fields filled.`);
   };
 
   const handleRemoveVm = (idx) => {
@@ -1285,7 +1495,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       if (excelHandleRef.current) {
         writeExcelToLinkedFile([], { requestPerm: true }).catch(() => {});
       }
-      notify("All MongoDB records deleted & Excel cleared.", "warn");
+      notify("All records deleted.", "warn");
     } catch (err) {
       if (!dbDeleted) {
         recentlyDeletedIdsRef.current.clear();
@@ -1302,7 +1512,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     closeAllModals();
     setConfirmModal({
       title: "Delete All Saved Records",
-      message: "This will permanently delete all saved VM delivery records from MongoDB. Do you want to continue?",
+      message: "This will permanently delete all saved VM records. Continue?",
       confirmLabel: "Yes, Delete All",
       danger: true,
       returnTo: cameFromAdmin ? "admin" : null,
@@ -1436,7 +1646,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         } else {
           closeAllModals();
         }
-        notify(`Linked blank Excel workbook: ${handle.name}. Saving to MongoDB & starting download...`);
+        notify(`Linked ${handle.name}. Starting download...`);
         await resumePendingDownloadJob(nextJob, { skipExcel: false });
         return true;
       }
@@ -1444,9 +1654,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       const savedDbList = await getSavedDbRecordsForExcel();
       const syncRes = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
       if (syncRes.ok) {
-        notify(`Linked & synced with MongoDB: ${handle.name} (${syncRes.count} VM rows)`);
+        notify(`Linked & synced ${handle.name} (${syncRes.count} rows).`);
       } else if (syncRes.reason === "locked") {
-        notify(`Linked ${handle.name}. Close it in Excel first, then click Sync Now.`, "warn");
+        notify(`Close ${handle.name} in Excel, then click Sync.`, "warn");
       } else {
         notify(`Linked blank local Excel: ${handle.name}`);
       }
@@ -1465,9 +1675,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     const savedDbList = await getSavedDbRecordsForExcel();
     const res = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
     if (res.ok) {
-      notify(`Synced SAME Excel with MongoDB: ${res.name} (${res.count} VM rows)`);
+      notify(`Excel synced (${res.count} rows).`);
     } else if (res.reason === "locked") {
-      notify(`Close ${excelFileName || "Excel file"} in Microsoft Excel first, then click Sync Now.`, "warn");
+      notify(`Close ${excelFileName || "Excel file"} first, then click Sync.`, "warn");
     } else {
       notify("Write permission denied. Click Link Existing Excel (.xlsx) again.", "warn");
     }
@@ -1495,7 +1705,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           } else {
             closeAllModals();
           }
-          notify(`Created master Excel: ${handle.name}. Saving to MongoDB & starting download...`);
+          notify(`Created ${handle.name}. Starting download...`);
           await resumePendingDownloadJob(nextJob, { skipExcel: false });
           return true;
         }
@@ -1505,7 +1715,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         const writable = await handle.createWritable();
         await writable.write(blob);
         await writable.close();
-        notify(`Created & linked master Excel: ${handle.name} (${count} MongoDB VM rows)`);
+        notify(`Created ${handle.name} (${count} rows).`);
         return true;
       } catch {
         return false;
@@ -1569,7 +1779,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     try {
       const saved = await vmApi.saveVm(payloadToSave, "DELIVERED");
       if (!saved?.id) {
-        throw new Error("Backend did not return a MongoDB Record ID.");
+        throw new Error("Server did not return a Record ID.");
       }
       dbSavedRecord = saved;
       setDbStatus("online");
@@ -1586,15 +1796,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       if (err?.isNetworkError !== false) {
         setDbStatus("offline");
       }
-      const dbSaveError = err?.message || "MongoDB connection failed";
+      const dbSaveError = err?.message || "Server connection failed";
       console.error("MongoDB auto-save on download failed:", err);
       setDbErrorModal({
-        title: "MongoDB Save Failed",
+        title: "Save Failed",
         message: dbSaveError,
         hint:
           err?.isNetworkError !== false
-            ? "Make sure your backend terminal (`npm run dev` inside backend/) is running on http://localhost:5000 and MongoDB (`DHS_Project`) is connected. Your form data was NOT reset so you can click Retry Save once DB is online."
-            : "Backend is reachable, but MongoDB save returned the error shown above. Check your backend terminal log for details — your form data has been kept intact.",
+            ? "Server is offline. Your form data is safe — click Retry Save once connected."
+            : "Save failed. Your form data has been kept intact.",
       });
       setActiveModal("db-error");
       return;
@@ -1618,8 +1828,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
     }
 
-    const dbNote = `Saved ${dbSavedRecord.id} to MongoDB & Admin Panel updated`;
-    const combinedMsg = [downloadSummaryMsg, dbNote, excelStatusNote].filter(Boolean).join(" | ");
+    const dbNote = "";
+    const combinedMsg = excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? `${downloadSummaryMsg} (${excelStatusNote})` : downloadSummaryMsg;
     const toastType =
       excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? "warn" : "ok";
     if (combinedMsg) {
@@ -1649,15 +1859,29 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
     }
 
+    const startedAt = Date.now();
+    setExportLabel(format === "pdf" ? "Generating PDF..." : "Generating PNG...");
     setExporting(true);
     try {
       const splitPerVm = report.vms.length > 1 && multiVmDownloadMode === "separate";
       const normalized = normalizeReport(report);
+      let exportContainer = undefined;
+      if (focusedVmId && normalized.vms.length > 1) {
+        setAdminExportReport(normalized);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => setTimeout(r, 120));
+        if (adminExportStageRef.current) {
+          exportContainer = adminExportStageRef.current;
+        }
+      }
+      // Keep loader visibly spinning BEFORE triggering browser download
+      await waitMinLoader(startedAt, 1000);
       const result = await exportReport({
         report: normalized,
         format,
         passwordProtected,
         splitPerVm,
+        ...(exportContainer ? { container: exportContainer } : {}),
       });
 
       const fileSummary =
@@ -1673,10 +1897,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       });
 
       const msg = passwordProtected
-        ? format === "pdf"
-          ? `Downloaded ${fileSummary}. Open password: ${result.userPassword}`
-          : `Downloaded ${fileSummary}. ZIP password: ${result.userPassword}`
-        : `Downloaded ${fileSummary} (no password)`;
+        ? `${format === "pdf" ? "PDF" : "PNG"} downloaded. Password: ${result.userPassword}`
+        : `${format === "pdf" ? "PDF" : "PNG"} downloaded.`;
 
       await postExportActions(msg, { format, files: result.files }, { skipExcel, reportSnapshot: normalized });
     } catch (err) {
@@ -1688,8 +1910,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const runDownloadExport = async (format, passwordProtected) => {
-    closeAllModals();
-    if (!runStrictValidation()) return;
+    closeAllModals(true);
+    if (!runStrictValidation()) {
+      notify("Please fill all required fields before downloading.", "err");
+      return;
+    }
 
     const rawFirstMobile = String(report.customer?.contact || "").trim();
     if (passwordProtected && !rawFirstMobile) {
@@ -1753,6 +1978,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
     }
 
+    const startedAt = Date.now();
+    setExportLabel(format === "pdf" ? "Generating PDF..." : "Generating PNG...");
     setExporting(true);
     setAdminExportReport(normalizedExportRec);
     try {
@@ -1761,6 +1988,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       const stageEl = adminExportStageRef.current;
       if (!stageEl) throw new Error("Export stage could not mount.");
 
+      // Keep loader visibly spinning BEFORE triggering browser download
+      await waitMinLoader(startedAt, 1000);
       const result = await exportReport({
         report: normalizedExportRec,
         format,
@@ -1782,10 +2011,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       });
 
       const downloadSummaryMsg = passwordProtected
-        ? format === "pdf"
-          ? `Downloaded ${fileSummary}. Open password: ${result.userPassword}`
-          : `Downloaded ${fileSummary}. ZIP password: ${result.userPassword}`
-        : `Downloaded ${fileSummary} (no password)`;
+        ? `${format === "pdf" ? "PDF" : "PNG"} downloaded. Password: ${result.userPassword}`
+        : `${format === "pdf" ? "PDF" : "PNG"} downloaded.`;
 
       // Update status to DELIVERED in MongoDB (per-VM if single VM downloaded from multi-VM sheet, else whole record)
       const nowIso = new Date().toISOString();
@@ -1851,8 +2078,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         }
       }
 
-      const dbNote = `Marked ${dbSavedRecord.id} as DELIVERED in MongoDB`;
-      const combinedMsg = [downloadSummaryMsg, dbNote, excelStatusNote].filter(Boolean).join(" | ");
+      const dbNote = "";
+      const combinedMsg = excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? `${downloadSummaryMsg} (${excelStatusNote})` : downloadSummaryMsg;
       const toastType =
         excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? "warn" : "ok";
       notify(combinedMsg, toastType);
@@ -1869,6 +2096,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     rec,
     { format = "pdf", passwordProtected = true, splitPerVm = false, sourceRecord = null, vmIdx = null } = {}
   ) => {
+    if (passwordProtected && !String(rec?.customer?.contact || "").trim()) {
+      notify(
+        "Customer's 1st Contact Number is missing — Edit the record to add it, or use the No Password download option.",
+        "err"
+      );
+      return;
+    }
     if (options.autoExcelOnPdf && !excelHandleRef.current) {
       setPendingDownload({
         source: "admin",
@@ -1897,7 +2131,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     const url = `${window.location.origin}${window.location.pathname}`;
     try {
       await navigator.clipboard.writeText(url);
-      notify("Copied Portal URL! Employees sign in with Google to access their assigned view.");
+      notify("Portal URL copied.");
     } catch {
       notify("Copy failed — copy URL from address bar.", "err");
     }
@@ -1941,9 +2175,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <button
           type="button"
           className="h-6 rounded border border-green-500 bg-green-600 px-2 text-[11px] font-bold text-white hover:bg-green-700"
+          disabled={saving}
           onClick={handleSave}
         >
-          Save
+          <span className="inline-flex items-center gap-1">
+            {saving && <Spinner className="h-3 w-3" />}
+            <span>{saving ? "Saving..." : "Save"}</span>
+          </span>
         </button>
         {onResetSec && (
           <button
@@ -2191,7 +2429,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           onChange={(e) => handleAmChange(e.target.value)}
                         >
                           <option value="">Select account manager</option>
-                          {ACCOUNT_MANAGERS.map((m) => (
+                          {allAccountManagers.map((m) => (
                             <option key={m.name} value={m.name}>
                               {m.name}
                             </option>
@@ -2240,10 +2478,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             isSectionLocked("customer") ||
                             isFieldLocked("customer.accountManagerEmail")
                           }
-                          onChange={(e) => updateCustomer("accountManagerEmail", e.target.value)}
+                          onChange={(e) => handleAmEmailChange(e.target.value)}
                         >
                           <option value="">Select account manager email</option>
-                          {ACCOUNT_MANAGERS.map((m) => (
+                          {allAccountManagers.map((m) => (
                             <option key={m.email} value={m.email}>
                               {m.email}
                             </option>
@@ -4149,6 +4387,125 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   return (
     <div className="min-h-screen pb-8">
+      <style>{`
+        /* Keep scrollbar gutter stable & isolate sticky header on its own GPU layer */
+        html {
+          scrollbar-gutter: stable;
+        }
+        #dhsUnifiedHeader {
+          transform: translateZ(0);
+          backface-visibility: hidden;
+          contain: layout style;
+        }
+
+        /* Pure GPU Compositor-Only macOS Motion (transform + opacity only = zero jitter) */
+        @keyframes dhsBackdropIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes dhsBackdropOut {
+          from { opacity: 1; }
+          to { opacity: 0; }
+        }
+        @keyframes dhsGenieIn {
+          0% {
+            opacity: 0;
+            transform: translate3d(var(--genie-x, 0px), var(--genie-y, -120px), 0) scale(0.16);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+        }
+        @keyframes dhsGenieOut {
+          0% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+          100% {
+            opacity: 0;
+            transform: translate3d(var(--genie-x, 0px), var(--genie-y, -120px), 0) scale(0.14);
+          }
+        }
+        @keyframes dhsMacModalIn {
+          0% {
+            opacity: 0;
+            transform: translate3d(0, 12px, 0) scale(0.96);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+        }
+        @keyframes dhsMacMenuIn {
+          0% {
+            opacity: 0;
+            transform: translate3d(0, -4px, 0) scale(0.96);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+        }
+        @keyframes dhsToastSlideIn {
+          0% {
+            opacity: 0;
+            transform: translate3d(0, 14px, 0) scale(0.96);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+        }
+        @keyframes dhsBarSlide {
+          0% { transform: translate3d(-100%, 0, 0); }
+          100% { transform: translate3d(300%, 0, 0); }
+        }
+        .dhs-backdrop-anim {
+          animation: dhsBackdropIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+          will-change: opacity;
+        }
+        .dhs-backdrop-out {
+          animation: dhsBackdropOut 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+          will-change: opacity;
+          pointer-events: none;
+        }
+        .dhs-genie-in {
+          animation: dhsGenieIn 300ms cubic-bezier(0.19, 1, 0.22, 1) both;
+          will-change: transform, opacity;
+          backface-visibility: hidden;
+        }
+        .dhs-genie-out {
+          animation: dhsGenieOut 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+          will-change: transform, opacity;
+          backface-visibility: hidden;
+          pointer-events: none;
+        }
+        .dhs-modal-anim {
+          animation: dhsMacModalIn 240ms cubic-bezier(0.19, 1, 0.22, 1) both;
+          will-change: transform, opacity;
+          backface-visibility: hidden;
+        }
+        .dhs-menu-anim {
+          animation: dhsMacMenuIn 160ms cubic-bezier(0.19, 1, 0.22, 1) both;
+          will-change: transform, opacity;
+          backface-visibility: hidden;
+        }
+        .dhs-toast-anim {
+          animation: dhsToastSlideIn 240ms cubic-bezier(0.19, 1, 0.22, 1) both;
+          will-change: transform, opacity;
+        }
+        .dhs-mac-bar {
+          animation: dhsBarSlide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+          will-change: transform;
+        }
+        button:not(:disabled) {
+          transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, color 160ms ease;
+        }
+        button:not(:disabled):active {
+          transform: scale(0.97);
+        }
+      `}</style>
       {/* === Unified Single-Line Enterprise Header (Admin, Super Admin & Redesigned Sales View) === */}
       <header
         ref={headerRef}
@@ -4159,17 +4516,6 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             : "border-white/[0.08] bg-gradient-to-r from-[#0f1117]/95 via-[#131722]/95 to-[#0f1117]/95"
         }`}
       >
-        {/* Subtle top accent line */}
-        <div
-          className={`h-[2px] w-full ${
-            isSalesMode || isSalesCreateMode
-              ? "bg-gradient-to-r from-emerald-500/0 via-emerald-400/70 to-emerald-500/0"
-              : isSuperUser
-              ? "bg-gradient-to-r from-dhs-red/0 via-dhs-red to-amber-400/60"
-              : "bg-gradient-to-r from-dhs-red/0 via-dhs-red/80 to-dhs-red/0"
-          }`}
-        />
-
         <div className="mx-auto flex h-[60px] w-full max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-5">
           {/* LEFT: Brand Identity + Role Badge + Live DB Status + Active Sheet Context */}
           <div className="flex min-w-0 shrink-0 items-center gap-2.5">
@@ -4211,37 +4557,50 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    disabled={dbChecking}
                     onClick={async () => {
+                      if (dbChecking) return;
+                      const startedAt = Date.now();
+                      setDbChecking(true);
                       try {
                         if (isSalesCreateMode) {
                           const h = await vmApi.health();
                           setDbStatus(h?.ok ? "online" : "offline");
                           notify(
-                            h?.ok ? "MongoDB Atlas is online!" : "MongoDB is offline.",
+                            h?.ok ? "System online." : "System offline.",
                             h?.ok ? "ok" : "err"
                           );
                         } else {
                           await refreshRecords();
-                          notify("MongoDB connected & records synced!");
+                          notify("System online & synced.");
                         }
                       } catch (err) {
                         notify(`DB check failed: ${err.message}`, "err");
+                      } finally {
+                        await waitMinLoader(startedAt, 500);
+                        setDbChecking(false);
                       }
                     }}
                     className="group inline-flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-gray-400 transition hover:text-white"
-                    title={`MongoDB status: ${dbStatus} (click to re-check connection)`}
+                    title={`System status: ${dbStatus} (click to refresh)`}
                   >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        dbStatus === "online"
-                          ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
-                          : dbStatus === "offline"
-                          ? "bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]"
-                          : "bg-amber-400 animate-pulse"
-                      }`}
-                    />
+                    {dbChecking ? (
+                      <Spinner className="h-2.5 w-2.5 text-amber-300" />
+                    ) : (
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          dbStatus === "online"
+                            ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
+                            : dbStatus === "offline"
+                            ? "bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]"
+                            : "bg-amber-400 animate-pulse"
+                        }`}
+                      />
+                    )}
                     <span>
-                      {dbStatus === "online"
+                      {dbChecking
+                        ? "Checking DB..."
+                        : dbStatus === "online"
                         ? "DB Connected"
                         : dbStatus === "offline"
                         ? "DB Offline"
@@ -4261,7 +4620,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 >
                   {report.id || "New Sheet"}
                 </span>
-                {report.status && (
+                {report.id && report.status && (
                   <span
                     className={`rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide ${statusChipCls(
                       report.status
@@ -4313,7 +4672,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 className="shrink-0 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-4 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_10px_rgba(16,185,129,0.35)] transition hover:from-emerald-400 hover:to-emerald-500 disabled:opacity-60"
                 onClick={handleSalesCreateSubmit}
               >
-                {salesSubmitting ? "Submitting..." : "✓ Submit Request"}
+                {salesSubmitting ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Spinner className="h-3.5 w-3.5" />
+                    <span>Submitting...</span>
+                  </span>
+                ) : (
+                  "✓ Submit Request"
+                )}
               </button>
             </div>
           ) : (
@@ -4338,14 +4704,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       ? "bg-dhs-red text-white shadow-xs"
                       : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
-                  onClick={() => {
+                  onClick={(e) => {
                     const opening = !(showAdminModal && adminInitialTab !== "users");
-                    closeAllModals();
                     if (opening) {
+                      captureModalOrigin(e);
+                      closeAllModals(true);
                       setAdminInitialTab("records");
                       setActiveModal("admin");
                       refreshRecords().catch(() => {});
                       if (isSuperUser) refreshUsers().catch(() => {});
+                    } else {
+                      closeAllModals(false);
                     }
                   }}
                 >
@@ -4369,8 +4738,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         ? "bg-blue-600 text-white shadow-xs"
                         : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                     }`}
-                    onClick={() => {
-                      closeAllModals();
+                    onClick={(e) => {
+                      captureModalOrigin(e);
+                      closeAllModals(true);
                       setAdminInitialTab("users");
                       setActiveModal("admin");
                       refreshUsers().catch(() => {});
@@ -4394,12 +4764,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       ? "bg-purple-500/20 text-purple-200 hover:bg-purple-600 hover:text-white"
                       : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
-                  onClick={() => {
+                  onClick={(e) => {
                     const opening = activeModal !== "notifications";
-                    closeAllModals();
                     if (opening) {
+                      captureModalOrigin(e);
+                      closeAllModals(true);
                       setActiveModal("notifications");
                       refreshRecords().catch(() => {});
+                    } else {
+                      closeAllModals(false);
                     }
                   }}
                 >
@@ -4428,13 +4801,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 </button>
                 <button
                   type="button"
-                  className="whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_10px_rgba(16,185,129,0.28)] transition hover:from-emerald-500 hover:to-green-500"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-[0_2px_10px_rgba(16,185,129,0.28)] transition hover:from-emerald-500 hover:to-green-500 disabled:opacity-65"
                   onClick={() => {
                     closeAllModals();
                     handleSave();
                   }}
                 >
-                  Save
+                  {saving && <Spinner className="h-3.5 w-3.5" />}
+                  <span>{saving ? "Saving..." : "Save"}</span>
                 </button>
               </div>
 
@@ -4518,11 +4893,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     ? "bg-dhs-red shadow-[0_2px_10px_rgba(229,57,53,0.35)]"
                     : "bg-white/[0.08] ring-1 ring-white/10 hover:bg-white/15"
                 }`}
-                onClick={() =>
-                  setActiveModal((cur) => (cur === "features" ? null : "features"))
-                }
+                onClick={(e) => {
+                  if (activeModal === "features") {
+                    closeAllModals(false);
+                  } else {
+                    captureModalOrigin(e);
+                    closeAllModals(true);
+                    setActiveModal("features");
+                  }
+                }}
               >
-                <span>⚙</span>
+                {exporting ? <Spinner className="h-3.5 w-3.5" /> : <span>⚙</span>}
                 <span className="hidden sm:inline">
                   {exporting ? "Exporting..." : "Export"}
                 </span>
@@ -4585,7 +4966,29 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             )}
           </div>
         </div>
+        {/* Slim Live Activity Bar when saving, exporting, submitting, or syncing */}
+        {(saving || salesSubmitting || exporting || loadingRecords) && (
+          <div className="h-[2px] w-full overflow-hidden bg-white/10">
+            <div
+              className={`dhs-mac-bar h-full w-1/3 ${
+                isSalesCreateMode
+                  ? "bg-gradient-to-r from-transparent via-emerald-400 to-transparent"
+                  : "bg-gradient-to-r from-transparent via-dhs-red to-transparent"
+              }`}
+            />
+          </div>
+        )}
       </header>
+
+      {/* Non-intrusive Floating Status Pill for Heavy Actions (Exporting / Submitting) */}
+      {(exporting || salesSubmitting) && (
+        <div className="dhs-toast-anim nocap fixed bottom-5 left-1/2 z-[10050] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/15 bg-[#12151f]/95 px-4 py-2.5 text-xs font-bold text-white shadow-2xl backdrop-blur-md">
+          <Spinner className="h-4 w-4 text-dhs-red" />
+          <span>
+            {exporting ? exportLabel : "Submitting request..."}
+          </span>
+        </div>
+      )}
 
       {/* === Last Downloaded File & Password Banner (stays visible even after auto-reset) === */}
       {lastDownloadInfo && !isSalesMode && (
@@ -4734,8 +5137,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {isSalesCreateMode && (
         <div className="nocap mx-auto mt-2 mb-8 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-green-300 bg-white px-5 py-4 shadow-md">
           <div className="text-xs text-[#4a4a4a]">
-            <b>Ready to send?</b> Submitting will save this request in MongoDB and alert the Admin /
-            VM Delivery team immediately.
+            <b>Ready to send?</b> Submitting will send this request to the Admin team immediately.
           </div>
           <button
             type="button"
@@ -4764,16 +5166,24 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           onPreApproveUser={handlePreApproveUser}
           onUpdateUserAccess={handleUpdateUserAccess}
           onDeleteUser={handleDeleteUser}
+          customAccountManagers={accountManagersList}
+          allowNormalUsersAddAm={allowNormalUsersAddAm}
+          onToggleAllowNormalUsersAddAm={handleToggleAllowNormalUsersAddAm}
+          onAddAccountManager={(m) => handleAddAccountManager(m, false)}
+          onDeleteAccountManager={handleDeleteAccountManager}
           excelFileName={excelFileName}
           onSyncExcel={handleSyncLinkedExcelNow}
           onLinkExcel={() => handleLinkExistingExcel({ resumePending: false })}
           exporting={exporting}
+          loadingRecords={loadingRecords}
+          isClosing={isClosingModal}
+          genieStyle={modalGenieStyle}
           onExportRecord={handleExportAdminRecord}
           onClose={closeAllModals}
           onRefresh={async () => {
             try {
               await refreshRecords();
-              notify("Refreshed from MongoDB.");
+              notify("Records refreshed.");
             } catch (err) {
               notify(err.message, "err");
             }
@@ -4847,26 +5257,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               if (touchesDelivered && excelHandleRef.current) {
                 const syncRes = await writeExcelToLinkedFile(listForExcel, { requestPerm: true });
                 if (syncRes.ok) {
-                  notify(
-                    `Status updated to ${nextStatus} & synced Delivered VMs to ${syncRes.name} (${syncRes.count} VM rows)`
-                  );
+                  notify(`Status updated to ${nextStatus}.`);
                 } else if (syncRes.reason === "locked") {
-                  notify(
-                    `Status updated to ${nextStatus} in MongoDB, but ${excelFileName || "Excel file"} is open in Excel. Close it & click Sync Excel.`,
-                    "warn"
-                  );
+                  notify(`Status updated. Close Excel file & click Sync.`, "warn");
                 } else {
-                  notify(
-                    `Status updated to ${nextStatus} in MongoDB. Click Sync Excel to grant write permission for ${excelFileName || "linked file"}.`,
-                    "warn"
-                  );
+                  notify(`Status updated. Click Sync Excel to update file.`, "warn");
                 }
               } else {
-                notify(
-                  nextStatus === "DELIVERED"
-                    ? `Status updated to DELIVERED in MongoDB. Link an Excel (.xlsx) sheet to auto-sync delivered VMs.`
-                    : `Status updated to ${nextStatus} in MongoDB (Excel updates only for Delivered VMs).`
-                );
+                notify(`Status updated to ${nextStatus}.`);
               }
             } catch (err) {
               notify(err.message, "err");
@@ -4957,12 +5355,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 if (wasDelivered && excelHandleRef.current) {
                   writeExcelToLinkedFile(optimisticList, { requestPerm: true }).catch(() => {});
                 }
-                notify(
-                  wasDelivered
-                    ? `Deleted VM (${removedIp}) from ${targetId} & synced Delivered Excel`
-                    : `Deleted VM (${removedIp}) from ${targetId} in MongoDB`,
-                  "warn"
-                );
+                notify(`VM removed from ${targetId}.`, "warn");
               } else {
                 await vmApi.deleteVm(targetId);
                 dbMutated = true;
@@ -4970,12 +5363,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 if (wasDelivered && excelHandleRef.current) {
                   writeExcelToLinkedFile(optimisticList, { requestPerm: true }).catch(() => {});
                 }
-                notify(
-                  wasDelivered
-                    ? `Deleted ${targetId} from MongoDB & synced Delivered Excel`
-                    : `Deleted ${targetId} from MongoDB`,
-                  "warn"
-                );
+                notify(`Deleted ${targetId}.`, "warn");
               }
             } catch (err) {
               // ONLY restore UI if the MongoDB delete/update itself failed
@@ -5034,11 +5422,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {/* === Features & Download Modal === */}
       {activeModal === "features" && !isSalesMode && (
         <div
-          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
-          onClick={closeAllModals}
+          className={`${isClosingModal ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]`}
+          onClick={() => closeAllModals(false)}
         >
           <div
-            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            style={modalGenieStyle}
+            className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -5103,8 +5492,6 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   {[
                     ["PDF (Password Protected)", () => runDownloadExport("pdf", true), true],
                     ["PDF (No Password)", () => runDownloadExport("pdf", false), false],
-                    ["Word .docx (Protected ZIP)", () => runDownloadExport("word", true), false],
-                    ["Word .docx (No Password)", () => runDownloadExport("word", false), false],
                     ["Image PNG (Protected ZIP)", () => runDownloadExport("image", true), false],
                     ["Image PNG (No Password)", () => runDownloadExport("image", false), false],
                   ].map(([label, fn, primary]) => (
@@ -5264,14 +5651,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {/* === First-Time / Unlinked Local Excel Setup Modal (Shown Before Download) === */}
       {activeModal === "excel-setup" && !isSalesMode && (
         <div
-          className="nocap fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[1px]"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[1px]"
           onClick={() => {
             setPendingDownload(null);
             closeAllModals();
           }}
         >
           <div
-            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -5348,14 +5735,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {/* === Non-Blank Sheet Rejection Modal === */}
       {activeModal === "excel-nonblank" && !isSalesMode && (
         <div
-          className="nocap fixed inset-0 z-[10001] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[1px]"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10001] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[1px]"
           onClick={() => {
             setPendingDownload(null);
             closeAllModals();
           }}
         >
           <div
-            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -5425,7 +5812,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {/* === Countries Multi-Select Modal === */}
       {activeModal === "countries" && countryModalVmIdx !== null && report.vms[countryModalVmIdx] && (
         <div
-          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
           onClick={closeAllModals}
         >
           {(() => {
@@ -5539,7 +5926,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <div
           role="dialog"
           aria-modal="true"
-          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px] lg:hidden"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px] lg:hidden"
           onClick={closeAllModals}
         >
           <div
@@ -5590,7 +5977,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   handleSave();
                 }}
               >
-                Save to DB
+                Save
               </button>
               <button
                 type="button"
@@ -5626,7 +6013,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <div
           role="dialog"
           aria-modal="true"
-          className="nocap fixed inset-0 z-[10002] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10002] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
           onClick={() => {
             const back = confirmModal.returnTo;
             setConfirmModal(null);
@@ -5634,7 +6021,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           }}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -5668,7 +6055,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </button>
               <button
                 type="button"
-                className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white ${
+                disabled={confirmBusy}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white disabled:opacity-60 ${
                   confirmModal.danger
                     ? "bg-red-600 hover:bg-red-700"
                     : "bg-dhs-red hover:bg-dhs-redHover"
@@ -5676,12 +6064,27 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 onClick={async () => {
                   const fn = confirmModal.onConfirm;
                   const back = confirmModal.returnTo;
-                  setConfirmModal(null);
-                  setActiveModal(back || null);
-                  if (fn) await fn();
+                  if (!fn) {
+                    setConfirmModal(null);
+                    setActiveModal(back || null);
+                    return;
+                  }
+                  const startedAt = Date.now();
+                  setConfirmBusy(true);
+                  try {
+                    await waitMinLoader(startedAt, 900);
+                    await fn();
+                  } finally {
+                    setConfirmBusy(false);
+                    setConfirmModal(null);
+                    setActiveModal(back || null);
+                  }
                 }}
               >
-                {confirmModal.confirmLabel || "Confirm"}
+                <span className="inline-flex items-center gap-1.5">
+                  {confirmBusy && <Spinner className="h-3.5 w-3.5" />}
+                  <span>{confirmBusy ? "Processing..." : confirmModal.confirmLabel || "Confirm"}</span>
+                </span>
               </button>
             </div>
           </div>
@@ -5693,11 +6096,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <div
           role="dialog"
           aria-modal="true"
-          className="nocap fixed inset-0 z-[10005] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10005] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
           onClick={closeAllModals}
         >
           <div
-            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -5732,7 +6135,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   handleSave();
                 }}
               >
-                Retry Save to MongoDB
+                Retry Save
               </button>
             </div>
           </div>
@@ -5744,11 +6147,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <div
           role="dialog"
           aria-modal="true"
-          className="nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
-          onClick={closeAllModals}
+          className={`${isClosingModal ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]`}
+          onClick={() => closeAllModals(false)}
         >
           <div
-            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            style={modalGenieStyle}
+            className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-purple-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -5953,11 +6357,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <div
           role="dialog"
           aria-modal="true"
-          className="nocap fixed inset-0 z-[10010] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10010] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
           onClick={dismissSalesSubmittedModal}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-green-500 bg-dhs-dark px-5 py-3.5 text-white">
@@ -5975,7 +6379,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <p className="m-0 text-[13px]">
                 Your request for <b>{salesSubmittedResult.customer?.name || "Customer"}</b> (
                 <b>{(salesSubmittedResult.vms || []).length} VM{(salesSubmittedResult.vms || []).length > 1 ? "s" : ""}</b>) has
-                been saved to MongoDB and sent to the Admin / Technical team.
+                been submitted and sent to the Admin team.
               </p>
               <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-center">
                 <div className="text-[10.5px] font-bold uppercase tracking-wider text-green-700">
@@ -6029,9 +6433,95 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         </div>
       )}
 
+      {/* === Add New Organization Account Manager Modal (Name <-> Email Linked) === */}
+      {addAmModalOpen && canAddAccountManager && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10025] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          onClick={() => setAddAmModalOpen(false)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!addAmName.trim() || !addAmEmail.trim()) return;
+              handleAddAccountManager(
+                { name: addAmName.trim(), email: addAmEmail.trim() },
+                true
+              );
+              setAddAmModalOpen(false);
+            }}
+            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
+              <div>
+                <h3 className="m-0 text-sm font-extrabold">Add New Account Manager</h3>
+                <p className="mt-0.5 text-[11px] text-gray-300">
+                  Name &amp; Email will stay linked for instant auto-fill.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                onClick={() => setAddAmModalOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                  Manager Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. Rahul Sharma"
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs outline-none focus:border-dhs-red focus:bg-white"
+                  value={addAmName}
+                  onChange={(e) => setAddAmName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
+                  Manager Email ID
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="e.g. rahul@dhscloudservices.com"
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs outline-none focus:border-dhs-red focus:bg-white"
+                  value={addAmEmail}
+                  onChange={(e) => setAddAmEmail(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                onClick={() => setAddAmModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-extrabold text-white hover:bg-dhs-redHover"
+              >
+                Save &amp; Select
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* === Toast Notification === */}
       {toast && (
-        <div id="dhsToast" className="nocap fixed right-5 bottom-5 z-[10000]">
+        <div id="dhsToast" className="dhs-toast-anim nocap fixed right-5 bottom-5 z-[10000]">
           <div
             className={`rounded-lg border-l-4 bg-dhs-dark px-4 py-2.5 text-[13px] font-semibold text-white shadow-xl ${
               toast.type === "err"

@@ -29,6 +29,13 @@ import {
   saveVm,
   updateStatus,
 } from "../controllers/vmController.js";
+import {
+  addAccountManager,
+  deleteAccountManager,
+  getAccountManagers,
+  seedAccountManagers,
+  updateAccountManagerPermission,
+} from "../controllers/accountManagerController.js";
 
 const router = Router();
 
@@ -72,5 +79,17 @@ router.get("/users", authenticateSession, requireSuperAdmin, listUsers);
 router.post("/users", authenticateSession, requireSuperAdmin, createOrPreApproveUser);
 router.patch("/users/:id", authenticateSession, requireSuperAdmin, updateUserAccess);
 router.delete("/users/:id", authenticateSession, requireSuperAdmin, deleteUser);
+
+// Account Managers Directory (MongoDB-backed, synced across all users)
+router.get("/account-managers", authenticateSession, requireApproved, getAccountManagers);
+router.post("/account-managers/seed", authenticateSession, requireApproved, seedAccountManagers);
+router.post("/account-managers", authenticateSession, requireApproved, addAccountManager);
+router.delete("/account-managers", authenticateSession, requireApproved, deleteAccountManager);
+router.patch(
+  "/account-managers/permission",
+  authenticateSession,
+  requireSuperAdmin,
+  updateAccountManagerPermission
+);
 
 export default router;

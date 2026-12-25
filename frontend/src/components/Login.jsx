@@ -4,6 +4,38 @@ import { vmApi } from "../api/vmApi";
 
 const API_BASE = String(import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/+$/, "");
 
+const Spinner = ({ className = "h-3.5 w-3.5" }) => (
+  <svg
+    className={`animate-spin shrink-0 ${className}`}
+    xmlns="http://www.w3.org/2000/svg"
+    fill="none"
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+  >
+    <circle
+      className="opacity-25"
+      cx="12"
+      cy="12"
+      r="10"
+      stroke="currentColor"
+      strokeWidth="4"
+    />
+    <path
+      className="opacity-85"
+      fill="currentColor"
+      d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+    />
+  </svg>
+);
+
+const MIN_LOADER_MS = 900;
+const waitMinLoader = async (startedAt, minMs = MIN_LOADER_MS) => {
+  const remaining = minMs - (Date.now() - startedAt);
+  if (remaining > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remaining));
+  }
+};
+
 export default function Login({ onLoginSuccess }) {
   const [mode, setMode] = useState("login"); // "login" | "signup"
   const [username, setUsername] = useState("");
@@ -93,6 +125,7 @@ export default function Login({ onLoginSuccess }) {
         return;
       }
       setError("");
+      const startedAt = Date.now();
       setGoogleLoading(true);
       try {
         const data = await vmApi.loginWithGoogle(credential);
@@ -114,6 +147,7 @@ export default function Login({ onLoginSuccess }) {
       } catch (err) {
         setError(err.message || "Google Sign-In failed.");
       } finally {
+        await waitMinLoader(startedAt);
         if (!cancelled) setGoogleLoading(false);
       }
     };
@@ -173,6 +207,7 @@ export default function Login({ onLoginSuccess }) {
       return;
     }
 
+    const startedAt = Date.now();
     setLoading(true);
     try {
       const data = await vmApi.loginWithPassword(u, p);
@@ -194,6 +229,7 @@ export default function Login({ onLoginSuccess }) {
     } catch (err) {
       setError(err.message || "Invalid username or password. Please try again.");
     } finally {
+      await waitMinLoader(startedAt);
       setLoading(false);
     }
   };
@@ -207,6 +243,7 @@ export default function Login({ onLoginSuccess }) {
       return;
     }
 
+    const startedAt = Date.now();
     setLoading(true);
     try {
       const data = await vmApi.signupUser({
@@ -226,6 +263,7 @@ export default function Login({ onLoginSuccess }) {
     } catch (err) {
       setError(err.message || "Account creation failed.");
     } finally {
+      await waitMinLoader(startedAt);
       setLoading(false);
     }
   };
@@ -238,6 +276,7 @@ export default function Login({ onLoginSuccess }) {
       setError("Please fill email, username, and new password.");
       return;
     }
+    const startedAt = Date.now();
     setLoading(true);
     try {
       const data = await vmApi.forgotPassword({
@@ -250,6 +289,7 @@ export default function Login({ onLoginSuccess }) {
     } catch (err) {
       setError(err.message || "Could not reset password.");
     } finally {
+      await waitMinLoader(startedAt);
       setLoading(false);
     }
   };
@@ -334,7 +374,14 @@ export default function Login({ onLoginSuccess }) {
               disabled={loading}
               className="w-full rounded-lg bg-dhs-red py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-dhs-redHover disabled:opacity-60"
             >
-              {loading ? "Signing in..." : "Sign In to Portal"}
+              {loading ? (
+                <span className="inline-flex items-center justify-center gap-2">
+                  <Spinner className="h-4 w-4" />
+                  <span>Signing in...</span>
+                </span>
+              ) : (
+                "Sign In to Portal"
+              )}
             </button>
 
             {/* Create Account / Forgot Password links */}
@@ -380,10 +427,11 @@ export default function Login({ onLoginSuccess }) {
                   className="flex min-h-[42px] w-full items-center justify-center"
                 />
                 {googleLoading && (
-                  <div className="mt-1.5 text-xs font-bold text-dhs-dark">
-                    Signing in with Google...
-                  </div>
-                )}
+              <div className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
+                <Spinner className="h-3.5 w-3.5 text-blue-600" />
+                <span>Verifying Google account...</span>
+              </div>
+            )}
               </div>
             ) : (
               <button
@@ -461,7 +509,14 @@ export default function Login({ onLoginSuccess }) {
               disabled={loading}
               className="w-full rounded-lg bg-dhs-red py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-dhs-redHover disabled:opacity-60"
             >
-              {loading ? "Resetting..." : "Reset Password"}
+              {loading ? (
+                <span className="inline-flex items-center justify-center gap-2">
+                  <Spinner className="h-4 w-4" />
+                  <span>Resetting password...</span>
+                </span>
+              ) : (
+                "Reset Password"
+              )}
             </button>
 
             <div className="text-center text-xs text-[#555]">
@@ -576,7 +631,14 @@ export default function Login({ onLoginSuccess }) {
               disabled={loading}
               className="w-full rounded-lg bg-dhs-dark py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-black disabled:opacity-60"
             >
-              {loading ? "Submitting..." : "Create Account & Request Approval"}
+              {loading ? (
+                <span className="inline-flex items-center justify-center gap-2">
+                  <Spinner className="h-4 w-4" />
+                  <span>Creating account...</span>
+                </span>
+              ) : (
+                "Create Account & Request Approval"
+              )}
             </button>
 
             <div className="text-center text-xs text-[#555]">
