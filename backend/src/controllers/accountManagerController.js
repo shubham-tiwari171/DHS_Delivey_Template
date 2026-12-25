@@ -13,38 +13,20 @@ function formatResponse(doc) {
 
 export async function getAccountManagers(req, res) {
   try {
-    const doc = await PortalSettings.findOne({ key: SETTINGS_KEY }).lean();
-    res.json({ data: formatResponse(doc) });
-  } catch (err) {
-    res.status(500).json({ error: err.message || "Failed to load account managers" });
-  }
-}
-
-export async function seedAccountManagers(req, res) {
-  try {
-    const incoming = Array.isArray(req.body?.managers) ? req.body.managers : [];
-    const cleaned = incoming
-      .map((m) => ({
-        name: String(m?.name || "").trim(),
-        email: String(m?.email || "").trim(),
-      }))
-      .filter((m) => m.name && m.email);
-
     const doc = await PortalSettings.findOneAndUpdate(
       { key: SETTINGS_KEY },
       {
         $setOnInsert: {
           key: SETTINGS_KEY,
-          managers: cleaned,
+          managers: [],
           allowNormalUsersAdd: true,
         },
       },
       { upsert: true, new: true }
     ).lean();
-
     res.json({ data: formatResponse(doc) });
   } catch (err) {
-    res.status(500).json({ error: err.message || "Failed to initialize account managers" });
+    res.status(500).json({ error: err.message || "Failed to load account managers" });
   }
 }
 

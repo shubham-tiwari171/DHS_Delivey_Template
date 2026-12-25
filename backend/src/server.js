@@ -19,6 +19,12 @@ app.use(
 );
 app.use(express.json({ limit: "25mb" }));
 
+// Allow Google Sign-In popup postMessage cleanly in production & dev
+app.use((req, res, next) => {
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  next();
+});
+
 app.get("/", (req, res) => res.json({ ok: true, service: "DHS VM Portal API" }));
 
 // Mount existing VM & Admin routes first, then extended Auth routes (/signup, /status, /local-login, etc.)

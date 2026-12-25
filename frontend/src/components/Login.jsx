@@ -28,6 +28,21 @@ const Spinner = ({ className = "h-3.5 w-3.5" }) => (
   </svg>
 );
 
+const EyeToggleIcon = ({ open }) =>
+  open ? (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+      <line x1="2" y1="2" x2="22" y2="22" />
+    </svg>
+  );
+
 const MIN_LOADER_MS = 900;
 const waitMinLoader = async (startedAt, minMs = MIN_LOADER_MS) => {
   const remaining = minMs - (Date.now() - startedAt);
@@ -41,6 +56,8 @@ export default function Login({ onLoginSuccess }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
+  const [showForgotPw, setShowForgotPw] = useState(false);
+  const [showSignupPw, setShowSignupPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -299,9 +316,54 @@ export default function Login({ onLoginSuccess }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="dhsLoginModalTitle"
-      className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="dhs-login-backdrop fixed inset-0 z-[10050] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#2b2d38] bg-white shadow-2xl">
+      <style>{`
+        @keyframes dhsLoginFade {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes dhsLoginPop {
+          0% {
+            opacity: 0;
+            transform: translate3d(0, 16px, 0) scale(0.95);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+          }
+        }
+        @keyframes dhsLoginFormIn {
+          0% {
+            opacity: 0;
+            transform: translate3d(0, 8px, 0);
+          }
+          100% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0);
+          }
+        }
+        .dhs-login-backdrop {
+          animation: dhsLoginFade 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+          will-change: opacity;
+        }
+        .dhs-login-card {
+          animation: dhsLoginPop 320ms cubic-bezier(0.19, 1, 0.22, 1) both;
+          will-change: transform, opacity;
+          backface-visibility: hidden;
+        }
+        .dhs-login-form {
+          animation: dhsLoginFormIn 220ms cubic-bezier(0.19, 1, 0.22, 1) both;
+          will-change: transform, opacity;
+        }
+        .dhs-login-card button:not(:disabled) {
+          transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+        }
+        .dhs-login-card button:not(:disabled):active {
+          transform: scale(0.97);
+        }
+      `}</style>
+      <div className="dhs-login-card w-full max-w-md overflow-hidden rounded-2xl border border-[#2b2d38] bg-white shadow-2xl">
         <div className="border-b-[3px] border-dhs-red bg-dhs-dark px-6 py-5 text-center">
           <img
             src={logoImg}
@@ -324,7 +386,7 @@ export default function Login({ onLoginSuccess }) {
         </div>
 
         {mode === "login" ? (
-          <form onSubmit={handleSubmit} className="space-y-4 p-6">
+          <form key="login" onSubmit={handleSubmit} className="dhs-login-form space-y-4 p-6">
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Username or Email
@@ -348,17 +410,19 @@ export default function Login({ onLoginSuccess }) {
                 <input
                   type={showPw ? "text" : "password"}
                   autoComplete="current-password"
-                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3.5 py-2.5 pr-16 text-sm text-dhs-dark outline-none transition focus:border-dhs-red focus:bg-white"
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3.5 py-2.5 pr-11 text-sm text-dhs-dark outline-none transition focus:border-dhs-red focus:bg-white"
                   placeholder="Enter password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
                 <button
                   type="button"
+                  aria-label={showPw ? "Hide password" : "Show password"}
+                  title={showPw ? "Hide password" : "Show password"}
                   onClick={() => setShowPw((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-bold text-[#6b6b6b] hover:bg-gray-200 hover:text-dhs-dark"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6b6b] transition hover:bg-gray-200 hover:text-dhs-dark"
                 >
-                  {showPw ? "Hide" : "Show"}
+                  <EyeToggleIcon open={showPw} />
                 </button>
               </div>
             </div>
@@ -448,7 +512,7 @@ export default function Login({ onLoginSuccess }) {
             )}
           </form>
         ) : mode === "forgot" ? (
-          <form onSubmit={handleForgotSubmit} className="space-y-3.5 p-6">
+          <form key="forgot" onSubmit={handleForgotSubmit} className="dhs-login-form space-y-3.5 p-6">
             <div>
               <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Registered Email
@@ -482,14 +546,25 @@ export default function Login({ onLoginSuccess }) {
               <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                 New Password
               </label>
-              <input
-                type="password"
-                required
-                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
-                placeholder="Enter new password"
-                value={forgotNewPassword}
-                onChange={(e) => setForgotNewPassword(e.target.value)}
-              />
+              <div className="relative">
+                <input
+                  type={showForgotPw ? "text" : "password"}
+                  required
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 pr-11 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                  placeholder="Enter new password"
+                  value={forgotNewPassword}
+                  onChange={(e) => setForgotNewPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  aria-label={showForgotPw ? "Hide password" : "Show password"}
+                  title={showForgotPw ? "Hide password" : "Show password"}
+                  onClick={() => setShowForgotPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6b6b] transition hover:bg-gray-200 hover:text-dhs-dark"
+                >
+                  <EyeToggleIcon open={showForgotPw} />
+                </button>
+              </div>
             </div>
 
             {error && (
@@ -535,7 +610,7 @@ export default function Login({ onLoginSuccess }) {
             </div>
           </form>
         ) : (
-          <form onSubmit={handleSignupSubmit} className="space-y-3 p-6">
+          <form key="signup" onSubmit={handleSignupSubmit} className="dhs-login-form space-y-3 p-6">
             <div>
               <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Full Name
@@ -584,14 +659,25 @@ export default function Login({ onLoginSuccess }) {
               <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Password
               </label>
-              <input
-                type="password"
-                required
-                className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
-                placeholder="Create password"
-                value={signupPassword}
-                onChange={(e) => setSignupPassword(e.target.value)}
-              />
+              <div className="relative">
+                <input
+                  type={showSignupPw ? "text" : "password"}
+                  required
+                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 pr-11 text-sm text-dhs-dark outline-none focus:border-dhs-red focus:bg-white"
+                  placeholder="Create password"
+                  value={signupPassword}
+                  onChange={(e) => setSignupPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  aria-label={showSignupPw ? "Hide password" : "Show password"}
+                  title={showSignupPw ? "Hide password" : "Show password"}
+                  onClick={() => setShowSignupPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6b6b] transition hover:bg-gray-200 hover:text-dhs-dark"
+                >
+                  <EyeToggleIcon open={showSignupPw} />
+                </button>
+              </div>
             </div>
 
             <div>
@@ -664,8 +750,8 @@ export default function Login({ onLoginSuccess }) {
 
       {/* Pending Approval Dialog with 5-sec Auto-Refresh */}
       {pendingInfo && (
-        <div className="fixed inset-0 z-[10060] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-amber-300 bg-white p-6 text-center shadow-2xl">
+        <div className="dhs-login-backdrop fixed inset-0 z-[10060] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="dhs-login-card w-full max-w-md overflow-hidden rounded-2xl border border-amber-300 bg-white p-6 text-center shadow-2xl">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl">
               ⏳
             </div>

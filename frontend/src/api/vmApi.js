@@ -49,13 +49,20 @@ async function request(method, url, { data = undefined, auth = true } = {}) {
     return res.data?.data !== undefined ? res.data.data : res.data;
   } catch (err) {
     if (err.response) {
+      const status = err.response.status;
+      if (auth && status === 401) {
+        clearStoredToken();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("dhs:unauthorized"));
+        }
+      }
       const msg =
         err.response.data?.error ||
         err.response.data?.message ||
-        `Request failed (${err.response.status})`;
+        `Request failed (${status})`;
       const serverErr = new Error(msg);
       serverErr.isNetworkError = false;
-      serverErr.status = err.response.status;
+      serverErr.status = status;
       throw serverErr;
     }
     const netErr = new Error(
@@ -193,11 +200,6 @@ export const vmApi = {
 
   // Account Managers Directory (MongoDB-backed)
   getAccountManagers: () => request("get", "/account-managers", { auth: true }),
-  seedAccountManagers: (managers) =>
-    request("post", "/account-managers/seed", {
-      auth: true,
-      data: { managers },
-    }),
   addAccountManager: ({ name, email }) =>
     request("post", "/account-managers", {
       auth: true,

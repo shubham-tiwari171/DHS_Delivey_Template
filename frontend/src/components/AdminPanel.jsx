@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACCOUNT_MANAGERS, RECORD_STATUSES } from "../constants/defaults";
+import { RECORD_STATUSES } from "../constants/defaults";
 import { validateReport } from "../utils/validation";
 import { exportRecordsToExcel } from "../utils/storage";
 import { getFirstMobilePassword } from "../utils/exportPdf";
@@ -346,6 +346,7 @@ export default function AdminPanel({
   customAccountManagers = [],
   allowNormalUsersAddAm = true,
   onToggleAllowNormalUsersAddAm = null,
+  onRefreshAccountManagers = null,
   onAddAccountManager = null,
   onDeleteAccountManager = null,
   excelFileName = "",
@@ -477,18 +478,9 @@ export default function AdminPanel({
   const modalVmCount = exportModalRow?.vmCount || 1;
 
   const pendingUsersList = (portalUsers || []).filter((u) => u.status === "PENDING");
-  const allLinkedManagers = (() => {
-    const list = ACCOUNT_MANAGERS.map((m) => ({ ...m, isDefault: true }));
-    const seen = new Set(list.map((m) => String(m.email || "").toLowerCase()));
-    (customAccountManagers || []).forEach((m) => {
-      const em = String(m?.email || "").trim().toLowerCase();
-      if (m?.name && em && !seen.has(em)) {
-        seen.add(em);
-        list.push({ name: m.name.trim(), email: m.email.trim(), isDefault: false });
-      }
-    });
-    return list;
-  })();
+  const allLinkedManagers = Array.isArray(customAccountManagers)
+    ? customAccountManagers
+    : [];
   const canAddManagersHere = isSuperUser || Boolean(allowNormalUsersAddAm);
   const managedUsersList = (portalUsers || []).filter((u) => {
     if (u.status === "PENDING") return false;
@@ -662,7 +654,10 @@ export default function AdminPanel({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("managers")}
+              onClick={() => {
+                setActiveTab("managers");
+                if (onRefreshAccountManagers) onRefreshAccountManagers();
+              }}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                 activeTab === "managers"
                   ? "bg-slate-900 text-white shadow-xs"
@@ -782,6 +777,16 @@ export default function AdminPanel({
                   )}
 
                   {/* Linked Name <─── 🔗 ───> Email Cards for ALL Account Managers */}
+                  {allLinkedManagers.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-5 py-8 text-center">
+                      <div className="text-sm font-extrabold text-slate-800">
+                        No Account Managers Found
+                      </div>
+                      <p className="mt-1 mb-0 text-xs text-slate-500">
+                        Add a manager&apos;s Name and Email above to save and sync live across all users.
+                      </p>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                     {allLinkedManagers.map((m) => (
                       <div
@@ -813,28 +818,25 @@ export default function AdminPanel({
                         <div className="flex min-w-0 items-center gap-2">
                           <span
                             title={m.email}
-                            className="truncate rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700"
+                            className="truncate rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
                           >
                             {m.email}
                           </span>
-                          {!m.isDefault && (isSuperUser || canAddManagersHere) && onDeleteAccountManager ? (
+                          {(isSuperUser || canAddManagersHere) && onDeleteAccountManager && (
                             <button
                               type="button"
-                              title="Remove custom manager"
+                              title="Remove manager"
                               onClick={() => onDeleteAccountManager(m.email)}
-                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-red-600 transition hover:bg-red-100"
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-xs font-extrabold text-red-600 transition hover:bg-red-600 hover:text-white"
                             >
                               ×
                             </button>
-                          ) : (
-                            <span className="hidden shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-slate-400 sm:inline">
-                              Core
-                            </span>
                           )}
                         </div>
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               </div>
             ) : isSuperUser && activeTab === "users" ? (
@@ -905,7 +907,7 @@ export default function AdminPanel({
                                   </span>
                                 )}
                               </div>
-                              <div className="truncate font-mono text-[11px] text-[#555]">{u.email}</div>
+                              <div className="truncate text-[11px] text-[#555]">{u.email}</div>
                               <div className="text-[10.5px] text-[#777]">
                                 Requested: {u.createdAt ? new Date(u.createdAt).toLocaleString() : "Just now"}
                               </div>
@@ -1061,7 +1063,7 @@ export default function AdminPanel({
                                       </span>
                                     )}
                                   </div>
-                                  <div className="font-mono text-[11px] text-[#6b6b6b]">{u.email}</div>
+                                  <div className="text-[11px] text-[#6b6b6b]">{u.email}</div>
                                 </td>
                                 <td className="whitespace-nowrap px-3.5 py-2.5">
                                   <select
@@ -1632,7 +1634,7 @@ export default function AdminPanel({
                               {/* Left: ID + Status + Customer */}
                               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
                                 <div className="min-w-[125px]">
-                                  <div className="font-mono text-xs font-extrabold text-slate-900">
+                                  <div className="text-xs font-extrabold text-slate-900">
                                     {rec.id}
                                   </div>
                                   <div className="mt-1">{renderStatusControl(row)}</div>
@@ -1651,7 +1653,7 @@ export default function AdminPanel({
                                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                                     Public IP
                                   </div>
-                                  <code className="mt-0.5 inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-800">
+                                  <code className="mt-0.5 inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800">
                                     {vm.publicIp || "No IP"}
                                   </code>
                                 </div>
@@ -1719,7 +1721,7 @@ export default function AdminPanel({
                               >
                                 <span>{vmCount} VMs</span>
                               </span>
-                              <span className="font-mono text-xs font-extrabold text-slate-900">
+                              <span className="text-xs font-extrabold text-slate-900">
                                 {rec.id}
                               </span>
                               <span className="text-slate-300">|</span>
@@ -1737,7 +1739,7 @@ export default function AdminPanel({
 
                             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
                               <span>
-                              Account Manager: <b className="text-slate-800">{accountMgr}</b>
+                                AM: <b className="text-slate-800">{accountMgr}</b>
                               </span>
                               {rec.customer?.ticketId && (
                                 <span>
@@ -1746,7 +1748,7 @@ export default function AdminPanel({
                               )}
                               {dhsRep !== "—" && (
                                 <span>
-                                DHS Rep: <b className="text-slate-800">{dhsRep}</b>
+                                  Rep: <b className="text-slate-800">{dhsRep}</b>
                                 </span>
                               )}
                             </div>
@@ -1772,7 +1774,7 @@ export default function AdminPanel({
                                     <div>{renderStatusControl(row)}</div>
 
                                     <div className="min-w-[115px]">
-                                      <code className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-800">
+                                      <code className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800">
                                         {vm.publicIp || "No IP"}
                                       </code>
                                       {vm.hostName && (
@@ -1973,7 +1975,7 @@ export default function AdminPanel({
 
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-950">
                 <span className="font-bold">Open Password (1st Mobile):</span>{" "}
-                <span className="font-mono font-bold">{getFirstMobilePassword(modalRec)}</span>
+                <span className="font-bold">{getFirstMobilePassword(modalRec)}</span>
               </div>
 
               <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-[11px] text-green-900">

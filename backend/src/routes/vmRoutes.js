@@ -33,7 +33,6 @@ import {
   addAccountManager,
   deleteAccountManager,
   getAccountManagers,
-  seedAccountManagers,
   updateAccountManagerPermission,
 } from "../controllers/accountManagerController.js";
 
@@ -82,7 +81,6 @@ router.delete("/users/:id", authenticateSession, requireSuperAdmin, deleteUser);
 
 // Account Managers Directory (MongoDB-backed, synced across all users)
 router.get("/account-managers", authenticateSession, requireApproved, getAccountManagers);
-router.post("/account-managers/seed", authenticateSession, requireApproved, seedAccountManagers);
 router.post("/account-managers", authenticateSession, requireApproved, addAccountManager);
 router.delete("/account-managers", authenticateSession, requireApproved, deleteAccountManager);
 router.patch(

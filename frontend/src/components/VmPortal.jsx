@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import logoImg from "../assets/logo.png";
 import watermarkImg from "../assets/watermark.png";
 import {
-  ACCOUNT_MANAGERS,
   BACKUP_COPIES_PER_DAY,
   BACKUP_RETENTION_DAYS,
   BACKUP_START_HOURS,
@@ -86,13 +85,13 @@ const PASSWORD_POLICY_ITEMS = [
 const CLS_LABEL =
   "flex items-center bg-dhs-label px-3.5 py-2 text-xs font-bold text-dhs-dark border-b border-[#eee7e5] md:border-b-0";
 const CLS_VAL =
-  "flex items-center gap-1.5 px-3 py-1.5 text-[13.5px] min-w-0 bg-white";
+  "flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium text-dhs-dark min-w-0 bg-white";
 const CLS_INPUT =
-  "w-full rounded border border-transparent bg-transparent px-1.5 py-1 text-[13.5px] text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
+  "w-full rounded border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
 const CLS_SELECT =
-  "ctl-input max-w-full cursor-pointer rounded-md border border-dhs-border bg-white px-2 py-1 text-[13px] font-semibold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]";
+  "ctl-input max-w-full cursor-pointer rounded-md border border-dhs-border bg-white px-2 py-1 text-[13px] font-medium text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]";
 const CLS_TEXTAREA =
-  "w-full resize-none overflow-hidden rounded border border-transparent bg-transparent px-1.5 py-1 text-[13.5px] leading-snug text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
+  "w-full resize-none overflow-hidden rounded border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium leading-snug text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
 const CLS_SMALL_BTN =
   "nocap shrink-0 rounded border border-[#d9d2d0] bg-white px-2.5 py-1 text-xs font-semibold text-dhs-dark hover:bg-gray-50";
 
@@ -135,10 +134,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const [report, setReport] = useState(() => createInitialReport());
 
-  // Dynamic Account Managers (MongoDB-backed — synced across all users & devices)
-  const [accountManagersList, setAccountManagersList] = useState(() =>
-    ACCOUNT_MANAGERS.map((m) => ({ name: m.name, email: m.email }))
-  );
+  // Dynamic Account Managers (100% MongoDB-backed — no hardcoded fallback or auto-seed)
+  const [accountManagersList, setAccountManagersList] = useState([]);
   const [allowNormalUsersAddAm, setAllowNormalUsersAddAm] = useState(true);
   const [addAmModalOpen, setAddAmModalOpen] = useState(false);
   const [addAmName, setAddAmName] = useState("");
@@ -147,29 +144,37 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const refreshAccountManagers = async () => {
     try {
       const data = await vmApi.getAccountManagers();
-      if (data && !data.initialized) {
-        const seeded = await vmApi.seedAccountManagers(
-          ACCOUNT_MANAGERS.map((m) => ({ name: m.name, email: m.email }))
-        );
-        if (Array.isArray(seeded?.managers)) setAccountManagersList(seeded.managers);
-        if (typeof seeded?.allowNormalUsersAdd === "boolean") {
-          setAllowNormalUsersAddAm(seeded.allowNormalUsersAdd);
-        }
-        return;
-      }
       if (Array.isArray(data?.managers)) setAccountManagersList(data.managers);
       if (typeof data?.allowNormalUsersAdd === "boolean") {
         setAllowNormalUsersAddAm(data.allowNormalUsersAdd);
       }
     } catch {
-      // keep fallback list if server is offline
+      // leave current state unchanged if server is temporarily unreachable
     }
   };
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem("dhs_account_managers_v2");
+      localStorage.removeItem("dhs_custom_account_managers_v1");
+      localStorage.removeItem("dhs_allow_normal_add_am_v1");
+    } catch {}
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) return;
     refreshAccountManagers();
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || typeof onLogout !== "function") return;
+    const handleUnauthorized = () => {
+      onLogout();
+    };
+    window.addEventListener("dhs:unauthorized", handleUnauthorized);
+    return () => window.removeEventListener("dhs:unauthorized", handleUnauthorized);
+  }, [isAuthenticated, onLogout]);
+
 
   const allAccountManagers = accountManagersList;
   const canAddAccountManager = isSuperUser || allowNormalUsersAddAm;
@@ -308,6 +313,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // === Unified Single-Active Modal State (100% Modal-Based UI — zero stuck menus/overlays) ===
   // null | "admin" | "share" | "features" | "mobile-menu" | "countries" | "excel-setup" | "excel-nonblank" | "confirm" | "db-error"
   const [activeModal, setActiveModal] = useState(null);
+
+  useEffect(() => {
+    if (isAuthenticated && activeModal === "admin") {
+      refreshAccountManagers();
+    }
+  }, [isAuthenticated, activeModal]);
   const [isClosingModal, setIsClosingModal] = useState(false);
   const [modalOrigin, setModalOrigin] = useState({ x: 0, y: -220 });
   const closeTimerRef = useRef(null);
@@ -341,6 +352,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     "--genie-y": `${modalOrigin.y}px`,
   };
   const [excelFileName, setExcelFileName] = useState("");
+  const [excelActionBusy, setExcelActionBusy] = useState(""); // "" | "sync" | "unlink"
   const [nonBlankFileName, setNonBlankFileName] = useState("");
   const [pendingDownload, setPendingDownload] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
@@ -733,7 +745,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             );
           }
         }
-      } catch {
+      } catch (err) {
+        if (err?.status === 401) {
+          clearInterval(intervalId);
+          if (typeof onLogout === "function") onLogout();
+        }
         // silent poll failure — don't spam user
       }
     }, 15000);
@@ -1668,18 +1684,29 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleSyncLinkedExcelNow = async () => {
+    if (excelActionBusy) return;
     if (!excelHandleRef.current) {
       notify("Link an existing blank Excel (.xlsx) workbook first.", "warn");
       return;
     }
-    const savedDbList = await getSavedDbRecordsForExcel();
-    const res = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
-    if (res.ok) {
-      notify(`Excel synced (${res.count} rows).`);
-    } else if (res.reason === "locked") {
-      notify(`Close ${excelFileName || "Excel file"} first, then click Sync.`, "warn");
-    } else {
-      notify("Write permission denied. Click Link Existing Excel (.xlsx) again.", "warn");
+    setExcelActionBusy("sync");
+    const startedAt = Date.now();
+    try {
+      const savedDbList = await getSavedDbRecordsForExcel();
+      const res = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 550) await new Promise((r) => setTimeout(r, 550 - elapsed));
+      if (res.ok) {
+        notify(`Excel synced (${res.count} rows).`);
+      } else if (res.reason === "locked") {
+        notify(`Close ${excelFileName || "Excel file"} first, then click Sync.`, "warn");
+      } else {
+        notify("Write permission denied. Click Link Existing Excel (.xlsx) again.", "warn");
+      }
+    } catch (err) {
+      notify(err?.message || "Failed to sync Excel file.", "err");
+    } finally {
+      setExcelActionBusy("");
     }
   };
 
@@ -1738,10 +1765,19 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleUnlinkExcel = async () => {
-    excelHandleRef.current = null;
-    setExcelFileName("");
-    await clearExcelHandleFromDb();
-    notify("Unlinked local Excel file.", "warn");
+    if (excelActionBusy) return;
+    setExcelActionBusy("unlink");
+    const startedAt = Date.now();
+    try {
+      await clearExcelHandleFromDb();
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 450) await new Promise((r) => setTimeout(r, 450 - elapsed));
+      excelHandleRef.current = null;
+      setExcelFileName("");
+      notify("Unlinked local Excel file.", "warn");
+    } finally {
+      setExcelActionBusy("");
+    }
   };
 
   const postExportActions = async (
@@ -2226,9 +2262,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             />
             <div className="hidden h-[62px] w-0.5 bg-dhs-dark md:block" />
             <div className="text-base font-bold italic leading-snug text-dhs-dark md:text-[19px]">
-              Reliable Hosting.
+              Secure Cloud.
               <br />
-              <span className="text-dhs-red">Seamless Support.</span>
+              <span className="text-dhs-red">Trusted Delivery.</span>
             </div>
           </div>
           <div className="relative z-10 mt-4 flex items-center gap-3 rounded-2xl border-b-[5px] border-dhs-red bg-dhs-dark px-4 py-3 md:mt-6 md:h-[84px] md:gap-[18px] md:px-[26px] md:py-0">
@@ -4616,7 +4652,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <div className="hidden items-center gap-1.5 border-l border-white/10 pl-2.5 2xl:flex">
                 <span
                   title="Active Delivery Sheet"
-                  className="max-w-[135px] truncate rounded-lg bg-white/[0.06] px-2 py-1 font-mono text-[10.5px] font-bold text-gray-200 ring-1 ring-white/[0.08]"
+                  className="max-w-[135px] truncate rounded-lg bg-white/[0.06] px-2 py-1 text-[10.5px] font-bold text-gray-200 ring-1 ring-white/[0.08]"
                 >
                   {report.id || "New Sheet"}
                 </span>
@@ -4982,11 +5018,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
       {/* Non-intrusive Floating Status Pill for Heavy Actions (Exporting / Submitting) */}
       {(exporting || salesSubmitting) && (
-        <div className="dhs-toast-anim nocap fixed bottom-5 left-1/2 z-[10050] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/15 bg-[#12151f]/95 px-4 py-2.5 text-xs font-bold text-white shadow-2xl backdrop-blur-md">
-          <Spinner className="h-4 w-4 text-dhs-red" />
-          <span>
-            {exporting ? exportLabel : "Submitting request..."}
-          </span>
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[10050] flex justify-center px-3">
+          <div className="dhs-toast-anim nocap pointer-events-auto flex items-center gap-2.5 rounded-full border border-white/15 bg-[#12151f]/95 px-4 py-2.5 text-xs font-bold text-white shadow-2xl backdrop-blur-md">
+            <Spinner className="h-4 w-4 text-dhs-red" />
+            <span>
+              {exporting ? exportLabel : "Submitting request..."}
+            </span>
+          </div>
         </div>
       )}
 
@@ -5003,7 +5041,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-green-700">
                 Download Ready
               </span>
-              <span className="truncate rounded bg-[#f6f1f0] px-2 py-0.5 font-mono text-[11.5px] font-bold text-dhs-dark">
+              <span className="truncate rounded bg-[#f6f1f0] px-2 py-0.5 text-[11.5px] font-bold text-dhs-dark">
                 {lastDownloadInfo.files.join(", ")}
               </span>
             </div>
@@ -5011,7 +5049,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#4a4a4a]">
                 <span>
                   {lastDownloadInfo.format === "pdf" ? "Open Password:" : "ZIP Password:"}{" "}
-                  <b className="rounded bg-green-50 px-1.5 py-0.5 font-mono text-green-900">
+                  <b className="rounded bg-green-50 px-1.5 py-0.5 text-green-900">
                     {lastDownloadInfo.userPassword}
                   </b>
                 </span>
@@ -5055,7 +5093,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           <div>
             <b>Sales VM Creation Request Form</b>
             {adminUser?.email && (
-              <span className="ml-2 rounded-full bg-green-200/80 px-2 py-0.5 font-mono text-[10.5px] font-bold text-green-950">
+              <span className="ml-2 rounded-full bg-green-200/80 px-2 py-0.5 text-[10.5px] font-bold text-green-950">
                 Signed in: {adminUser.name} ({adminUser.email})
               </span>
             )}
@@ -5168,6 +5206,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           onDeleteUser={handleDeleteUser}
           customAccountManagers={accountManagersList}
           allowNormalUsersAddAm={allowNormalUsersAddAm}
+          onRefreshAccountManagers={refreshAccountManagers}
           onToggleAllowNormalUsersAddAm={handleToggleAllowNormalUsersAddAm}
           onAddAccountManager={(m) => handleAddAccountManager(m, false)}
           onDeleteAccountManager={handleDeleteAccountManager}
@@ -5600,17 +5639,21 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        className="rounded-md bg-green-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-green-800"
+                        disabled={Boolean(excelActionBusy)}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-green-700 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-70"
                         onClick={handleSyncLinkedExcelNow}
                       >
-                        Sync Now
+                        {excelActionBusy === "sync" && <Spinner className="h-3 w-3" />}
+                        <span>{excelActionBusy === "sync" ? "Syncing..." : "Sync Now"}</span>
                       </button>
                       <button
                         type="button"
-                        className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                        disabled={Boolean(excelActionBusy)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-70"
                         onClick={handleUnlinkExcel}
                       >
-                        Unlink
+                        {excelActionBusy === "unlink" && <Spinner className="h-3 w-3" />}
+                        <span>{excelActionBusy === "unlink" ? "Unlinking..." : "Unlink"}</span>
                       </button>
                     </div>
                   </div>
@@ -6114,7 +6157,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </button>
             </div>
             <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
-              <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 font-mono text-xs font-bold text-red-900">
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-bold text-red-900">
                 {dbErrorModal.message}
               </div>
               <p className="m-0 text-xs text-[#4a4a4a]">{dbErrorModal.hint}</p>
@@ -6210,7 +6253,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             </span>
                           )}
                         </div>
-                        <div className="truncate font-mono text-[11px] text-[#6b6b6b]">{u.email}</div>
+                        <div className="truncate text-[11px] text-[#6b6b6b]">{u.email}</div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -6285,7 +6328,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             <span className="rounded-full bg-dhs-dark px-2 py-0.5 text-[10px] font-extrabold text-white">
                               {vms.length} VM{vms.length > 1 ? "s" : ""}
                             </span>
-                            <span className="font-mono font-extrabold text-dhs-dark">
+                            <span className="font-extrabold text-dhs-dark">
                               {rec.id}
                             </span>
                           </div>
@@ -6386,7 +6429,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   Request Reference ID
                 </div>
                 <div className="mt-0.5 flex items-center justify-center gap-2">
-                  <span className="font-mono text-lg font-extrabold text-green-950">
+                  <span className="text-lg font-extrabold text-green-950">
                     {salesSubmittedResult.id}
                   </span>
                   <button
