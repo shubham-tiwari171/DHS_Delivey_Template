@@ -130,9 +130,22 @@ const waitMinLoader = async (startedAt, minMs = MIN_LOADER_MS) => {
 export default function VmPortal({ adminUser = null, isAuthenticated = true, onLogout = null }) {
   // === Core Report & Workflow State ===
   const isSalesCreateMode = adminUser?.role === "SALES";
-  const isSuperUser = adminUser?.role === "SUPER_USER";
+  const isSuperUser = ["SUPER_USER", "SUPER_ADMIN"].includes(String(adminUser?.role || "").toUpperCase());
 
-  const [report, setReport] = useState(() => createInitialReport());
+  const createCleanInitialReport = () => {
+    const r = createInitialReport();
+    return {
+      ...r,
+      customer: {
+        ...(r.customer || {}),
+        accountManager: "",
+        accountManagerOther: "",
+        accountManagerEmail: "",
+        accountManagerEmailOther: "",
+      },
+    };
+  };
+  const [report, setReport] = useState(() => createCleanInitialReport());
 
   // Dynamic Account Managers (100% MongoDB-backed — no hardcoded fallback or auto-seed)
   const [accountManagersList, setAccountManagersList] = useState([]);
@@ -288,6 +301,46 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const [hasValidated, setHasValidated] = useState(false);
   // Temporary flag: when Test Fill is used, "+ Add VM" also auto-fills unique random VM data keeping same customer
   const [testFillActive, setTestFillActive] = useState(false);
+  const [testButtonsEnabled, setTestButtonsEnabled] = useState(() => {
+    try {
+      return localStorage.getItem("dhs_test_buttons_enabled_v1") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const syncTestMode = (e) => {
+      if (e?.type === "storage" && e.key !== "dhs_test_buttons_enabled_v1") return;
+      try {
+        const enabled = localStorage.getItem("dhs_test_buttons_enabled_v1") === "true";
+        setTestButtonsEnabled(enabled);
+        if (!enabled) setTestFillActive(false);
+      } catch {}
+    };
+    window.addEventListener("storage", syncTestMode);
+    window.addEventListener("dhs:test-buttons-changed", syncTestMode);
+    return () => {
+      window.removeEventListener("storage", syncTestMode);
+      window.removeEventListener("dhs:test-buttons-changed", syncTestMode);
+    };
+  }, []);
+
+  const handleToggleTestButtons = (val) => {
+    const next = Boolean(val);
+    setTestButtonsEnabled(next);
+    if (!next) setTestFillActive(false);
+    try {
+      localStorage.setItem("dhs_test_buttons_enabled_v1", next ? "true" : "false");
+      window.dispatchEvent(new Event("dhs:test-buttons-changed"));
+    } catch {}
+    notify(
+      next
+        ? "Test buttons enabled across Sales View, Admin & Super Admin."
+        : "Test buttons disabled and hidden everywhere.",
+      next ? "ok" : "warn"
+    );
+  };
   const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingRecords, setLoadingRecords] = useState(false);
@@ -363,6 +416,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // === Countries Multi-Select Modal State ===
   const [countryModalVmIdx, setCountryModalVmIdx] = useState(null);
   const [countrySearch, setCountrySearch] = useState("");
+  const [openFieldMenu, setOpenFieldMenu] = useState(null);
+  const [hoveredFieldOpt, setHoveredFieldOpt] = useState(null);
 
   const showAdminModal = activeModal === "admin";
 
@@ -393,7 +448,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const dismissSalesSubmittedModal = () => {
-    setReport(createInitialReport());
+    setReport(createCleanInitialReport());
     setErrors({});
     setHasValidated(false);
     setSalesSubmittedResult(null);
@@ -602,8 +657,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   // Keep firewallPorts fixed to DEFAULT_FIREWALL_PORTS and drive letters strictly A:–Z:
   const normalizeReport = (rec) => {
-    if (!rec) return createInitialReport();
-    const base = createInitialReport();
+    if (!rec) return createCleanInitialReport();
+    const base = createCleanInitialReport();
     const legacyDriveMap = { "/ (Root)": "C:", "/data": "D:" };
     const safeVms = (rec.vms?.length ? rec.vms : [createEmptyVm()]).map((vm, i) => {
       const used = new Set();
@@ -1348,9 +1403,25 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const handleAddVm = () => {
     closeAllModals();
-    const nextVm = testFillActive
-      ? buildUniqueRandomVm(report.vms, records)
-      : createEmptyVm();
+    const rawNextVm =
+      testButtonsEnabled && testFillActive
+        ? buildUniqueRandomVm(report.vms, records)
+        : createEmptyVm();
+    const nextVm =
+      testButtonsEnabled && testFillActive && isSalesCreateMode
+        ? {
+            ...rawNextVm,
+            hostName: "",
+            hostSuffix: "",
+            publicIp: "",
+            privateIp: "",
+            customerId: "",
+            username: "",
+            password: "",
+            adminUser: "",
+            adminPassword: "",
+          }
+        : rawNextVm;
     setReport((prev) => ({ ...prev, vms: [...prev.vms, nextVm] }));
     setScrollToVmId(nextVm.id);
     notify(
@@ -1381,9 +1452,24 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleFillSingleVmTest = (vmIndex) => {
+    if (!testButtonsEnabled) return;
     if (!Array.isArray(TEST_DATA) || TEST_DATA.length === 0) return;
     const others = report.vms.filter((_, i) => i !== vmIndex);
-    const freshVm = buildUniqueRandomVm(others, records);
+    const rawVm = buildUniqueRandomVm(others, records);
+    const freshVm = isSalesCreateMode
+      ? {
+          ...rawVm,
+          hostName: "",
+          hostSuffix: "",
+          publicIp: "",
+          privateIp: "",
+          customerId: "",
+          username: "",
+          password: "",
+          adminUser: "",
+          adminPassword: "",
+        }
+      : rawVm;
     setReport((prev) => ({
       ...prev,
       vms: prev.vms.map((item, i) =>
@@ -1402,7 +1488,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const executeReset = async () => {
-    setReport(createInitialReport());
+    setReport(createCleanInitialReport());
     setFocusedVmId(null);
     setErrors({});
     setHasValidated(false);
@@ -1424,6 +1510,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleAutoFillTest = () => {
+    if (!testButtonsEnabled) return;
     if (!Array.isArray(TEST_DATA) || TEST_DATA.length === 0) return;
     let idx = Math.floor(Math.random() * TEST_DATA.length);
     if (TEST_DATA.length > 1 && idx === lastTestIdxRef.current) {
@@ -1439,7 +1526,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       builtVms.push(buildUniqueRandomVm(builtVms, records, i === 0 ? idx : null));
     }
 
-    const base = createInitialReport();
+    const base = createCleanInitialReport();
     const finalCustomer = isSalesCreateMode
       ? { ...base.customer, ...sample.customer, deliveryDate: "" }
       : { ...base.customer, ...sample.customer };
@@ -1502,7 +1589,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     // Instant UI removal (optimistic update)
     setRecords([]);
     seenNotifIdsRef.current.clear();
-    setReport(createInitialReport());
+    setReport(createCleanInitialReport());
     setErrors({});
     setHasValidated(false);
     setTestFillActive(false);
@@ -1881,7 +1968,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
 
     if (options.autoResetAfterDownload) {
-      setReport(createInitialReport());
+      setReport(createCleanInitialReport());
       setErrors({});
       setHasValidated(false);
       setTestFillActive(false);
@@ -2399,7 +2486,19 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   </p>
                 </div>
 
-                <div className={sectionWrapCls("customer")}>
+                {openFieldMenu && (
+                  <div
+                    onClick={() => {
+                      setOpenFieldMenu(null);
+                      setHoveredFieldOpt(null);
+                    }}
+                    style={{ position: "fixed", inset: 0, zIndex: 40, background: "transparent" }}
+                  />
+                )}
+                <div
+                  className={sectionWrapCls("customer")}
+                  style={{ position: "relative", zIndex: openFieldMenu ? 80 : 10 }}
+                >
                   <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
@@ -2411,7 +2510,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     {renderSectionControls({
                       secKey: "customer",
                       onResetSec: () =>
-                        setReport((r) => ({ ...r, customer: createInitialReport().customer })),
+                        setReport((r) => ({ ...r, customer: createCleanInitialReport().customer })),
                     })}
                   </div>
 
@@ -2454,7 +2553,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     </div>
 
                     {/* Account manager */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div
+                      className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]"
+                      style={{ position: "relative", zIndex: openFieldMenu === "am" ? 500 : 10 }}
+                    >
                       <div className={CLS_LABEL}>Account manager<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
                         data-err-key="customer.accountManager"
@@ -2464,22 +2566,94 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           isFieldLocked("customer.accountManager") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
-                        <select
-                          className={CLS_SELECT}
-                          value={customer.accountManager}
-                          disabled={
-                            isSectionLocked("customer") || isFieldLocked("customer.accountManager")
-                          }
-                          onChange={(e) => handleAmChange(e.target.value)}
-                        >
-                          <option value="">Select account manager</option>
-                          {allAccountManagers.map((m) => (
-                            <option key={m.name} value={m.name}>
-                              {m.name}
-                            </option>
-                          ))}
-                          <option value="Other">Other (type)</option>
-                        </select>
+                        <div style={{ position: "relative", width: "100%", boxSizing: "border-box" }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            disabled={
+                              isSectionLocked("customer") || isFieldLocked("customer.accountManager")
+                            }
+                            onClick={() => setOpenFieldMenu((prev) => (prev === "am" ? null : "am"))}
+                            className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
+                            style={{
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "8px",
+                              backgroundColor: "#ffffff",
+                              boxSizing: "border-box",
+                            }}
+                          >
+                            <span style={{ color: customer.accountManager ? "#141414" : "#94a3b8", fontWeight: customer.accountManager ? 600 : 500 }}>
+                              {customer.accountManager === "Other"
+                                ? "Other (type)"
+                                : customer.accountManager || "Select account manager"}
+                            </span>
+                            <svg width="14" height="14" style={{ flexShrink: 0, opacity: 0.7 }} viewBox="0 0 20 20" fill="currentColor">
+                              <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                            </svg>
+                          </button>
+                          {openFieldMenu === "am" && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                top: "calc(100% + 4px)",
+                                left: 0,
+                                right: 0,
+                                width: "100%",
+                                boxSizing: "border-box",
+                                zIndex: 99999,
+                                backgroundColor: "#ffffff",
+                                opacity: 1,
+                                border: "1px solid #cbd5e1",
+                                borderRadius: "10px",
+                                padding: "5px",
+                                maxHeight: "240px",
+                                overflowY: "auto",
+                                boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
+                              }}
+                            >
+                              {[
+                                ...allAccountManagers.map((m) => ({ value: m.name, label: m.name })),
+                                { value: "Other", label: "Other (type)" },
+                              ].map((opt) => {
+                                const active = Boolean(customer.accountManager) && customer.accountManager === opt.value;
+                                const isHov = hoveredFieldOpt === `am_${opt.value}`;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onMouseEnter={() => setHoveredFieldOpt(`am_${opt.value}`)}
+                                    onMouseLeave={() => setHoveredFieldOpt(null)}
+                                    onClick={() => {
+                                      setOpenFieldMenu(null);
+                                      setHoveredFieldOpt(null);
+                                      handleAmChange(opt.value);
+                                    }}
+                                    style={{
+                                      display: "flex",
+                                      width: "100%",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      borderRadius: "7px",
+                                      padding: "7px 10px",
+                                      textAlign: "left",
+                                      fontSize: "12.5px",
+                                      fontWeight: 600,
+                                      border: "none",
+                                      cursor: "pointer",
+                                      backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
+                                      color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
+                                    }}
+                                  >
+                                    <span>{opt.label}</span>
+                                    {active && <span style={{ fontSize: "11px" }}>✓</span>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                         <span className="ctl-print hidden font-semibold">
                           {customer.accountManager === "Other"
                             ? customer.accountManagerOther
@@ -2503,7 +2677,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     </div>
 
                     {/* Account manager email */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div
+                      className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]"
+                      style={{ position: "relative", zIndex: openFieldMenu === "amEmail" ? 500 : 10 }}
+                    >
                       <div className={CLS_LABEL}>Account manager email<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
                         data-err-key="customer.accountManagerEmail"
@@ -2515,23 +2692,97 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             : ""
                         }`}
                       >
-                        <select
-                          className={CLS_SELECT}
-                          value={customer.accountManagerEmail}
-                          disabled={
-                            isSectionLocked("customer") ||
-                            isFieldLocked("customer.accountManagerEmail")
-                          }
-                          onChange={(e) => handleAmEmailChange(e.target.value)}
-                        >
-                          <option value="">Select account manager email</option>
-                          {allAccountManagers.map((m) => (
-                            <option key={m.email} value={m.email}>
-                              {m.email}
-                            </option>
-                          ))}
-                          <option value="Other">Other (type)</option>
-                        </select>
+                        <div style={{ position: "relative", width: "100%", boxSizing: "border-box" }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            disabled={
+                              isSectionLocked("customer") ||
+                              isFieldLocked("customer.accountManagerEmail")
+                            }
+                            onClick={() => setOpenFieldMenu((prev) => (prev === "amEmail" ? null : "amEmail"))}
+                            className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
+                            style={{
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: "8px",
+                              backgroundColor: "#ffffff",
+                              boxSizing: "border-box",
+                            }}
+                          >
+                            <span style={{ color: customer.accountManagerEmail ? "#141414" : "#94a3b8", fontWeight: customer.accountManagerEmail ? 600 : 500 }}>
+                              {customer.accountManagerEmail === "Other"
+                                ? "Other (type)"
+                                : customer.accountManagerEmail || "Select account manager email"}
+                            </span>
+                            <svg width="14" height="14" style={{ flexShrink: 0, opacity: 0.7 }} viewBox="0 0 20 20" fill="currentColor">
+                              <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                            </svg>
+                          </button>
+                          {openFieldMenu === "amEmail" && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                top: "calc(100% + 4px)",
+                                left: 0,
+                                right: 0,
+                                width: "100%",
+                                boxSizing: "border-box",
+                                zIndex: 99999,
+                                backgroundColor: "#ffffff",
+                                opacity: 1,
+                                border: "1px solid #cbd5e1",
+                                borderRadius: "10px",
+                                padding: "5px",
+                                maxHeight: "240px",
+                                overflowY: "auto",
+                                boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
+                              }}
+                            >
+                              {[
+                                ...allAccountManagers
+                                  .filter((m) => m.email)
+                                  .map((m) => ({ value: m.email, label: m.email })),
+                                { value: "Other", label: "Other (type)" },
+                              ].map((opt) => {
+                                const active = Boolean(customer.accountManagerEmail) && customer.accountManagerEmail === opt.value;
+                                const isHov = hoveredFieldOpt === `em_${opt.value}`;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onMouseEnter={() => setHoveredFieldOpt(`em_${opt.value}`)}
+                                    onMouseLeave={() => setHoveredFieldOpt(null)}
+                                    onClick={() => {
+                                      setOpenFieldMenu(null);
+                                      setHoveredFieldOpt(null);
+                                      handleAmEmailChange(opt.value);
+                                    }}
+                                    style={{
+                                      display: "flex",
+                                      width: "100%",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      borderRadius: "7px",
+                                      padding: "7px 10px",
+                                      textAlign: "left",
+                                      fontSize: "12.5px",
+                                      fontWeight: 600,
+                                      border: "none",
+                                      cursor: "pointer",
+                                      backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
+                                      color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
+                                    }}
+                                  >
+                                    <span>{opt.label}</span>
+                                    {active && <span style={{ fontSize: "11px" }}>✓</span>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                         <span className="ctl-print hidden font-semibold">
                           {customer.accountManagerEmail === "Other"
                             ? customer.accountManagerEmailOther
@@ -2895,10 +3146,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           })),
                         extraBtn: (
                           <>
-                            {!vmConfigLocked && !salesCreateView && (
+                            {testButtonsEnabled && !vmConfigLocked && (
                               <button
                                 type="button"
-                                title="Temporary: Fill only this VM with unique random data (keeps same customer)"
+                                title="Fill only this VM with unique random test data (keeps same customer)"
                                 className="h-6 rounded border border-amber-400/60 bg-amber-500/20 px-2 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-black"
                                 onClick={() => handleFillSingleVmTest(index)}
                               >
@@ -4699,6 +4950,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               >
                 <span>+ Add VM</span>
               </button>
+              {testButtonsEnabled && (
+                <button
+                  type="button"
+                  title="Auto-fill random test data for Sales request testing"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500 hover:text-black"
+                  onClick={handleAutoFillTest}
+                >
+                  <span>⚡ Test Fill</span>
+                </button>
+              )}
               <button
                 type="button"
                 title="Reset form"
@@ -4864,14 +5125,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 >
                   🔗 URL
                 </button>
-                <button
-                  type="button"
-                  title="Auto-fill random test data"
-                  className="whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-300/90 transition hover:bg-amber-500/15 hover:text-amber-200"
-                  onClick={handleAutoFillTest}
-                >
-                  ⚡ Test
-                </button>
+                {testButtonsEnabled && (
+                  <button
+                    type="button"
+                    title="Auto-fill random test data"
+                    className="whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-300/90 transition hover:bg-amber-500/15 hover:text-amber-200"
+                    onClick={handleAutoFillTest}
+                  >
+                    ⚡ Test
+                  </button>
+                )}
                 <button
                   type="button"
                   title="Reset Delivery Sheet"
@@ -5213,6 +5476,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           allowNormalUsersAddAm={allowNormalUsersAddAm}
           onRefreshAccountManagers={refreshAccountManagers}
           onToggleAllowNormalUsersAddAm={handleToggleAllowNormalUsersAddAm}
+          testButtonsEnabled={testButtonsEnabled}
+          onToggleTestButtons={handleToggleTestButtons}
           onAddAccountManager={(m) => handleAddAccountManager(m, false)}
           onDeleteAccountManager={handleDeleteAccountManager}
           excelFileName={excelFileName}
@@ -5233,7 +5498,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             }
           }}
           onNewSheet={() => {
-            setReport(createInitialReport());
+            setReport(createCleanInitialReport());
             setFocusedVmId(null);
             setTestFillActive(false);
             setErrors({});
@@ -5367,7 +5632,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 )
               );
               if (String(report.id || report.recordId || "") === targetId) {
-                setReport(createInitialReport());
+                setReport(createCleanInitialReport());
                 setIsDirty(false);
               }
             }
@@ -6050,13 +6315,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               >
                 📋 Copy Portal Login URL
               </button>
-              <button
-                type="button"
-                className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-center text-xs font-bold text-amber-900"
-                onClick={handleAutoFillTest}
-              >
-                ⚡ Auto-Fill Random Test Data
-              </button>
+              {testButtonsEnabled && (
+                <button
+                  type="button"
+                  className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-center text-xs font-bold text-amber-900"
+                  onClick={handleAutoFillTest}
+                >
+                  ⚡ Auto-Fill Random Test Data
+                </button>
+              )}
               <button
                 type="button"
                 className="col-span-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-center text-xs font-bold text-red-700"

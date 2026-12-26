@@ -346,6 +346,8 @@ export default function AdminPanel({
   customAccountManagers = [],
   allowNormalUsersAddAm = true,
   onToggleAllowNormalUsersAddAm = null,
+  testButtonsEnabled = false,
+  onToggleTestButtons = null,
   onRefreshAccountManagers = null,
   onAddAccountManager = null,
   onDeleteAccountManager = null,
@@ -378,6 +380,16 @@ export default function AdminPanel({
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [deletingAll, setDeletingAll] = useState(false);
   const [openRoleMenuId, setOpenRoleMenuId] = useState(null);
+  const [preApproveMenuOpen, setPreApproveMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!openRoleMenuId && !preApproveMenuOpen) return;
+    const onDocClick = () => {
+      setOpenRoleMenuId(null);
+      setPreApproveMenuOpen(false);
+    };
+    document.addEventListener("click", onDocClick);
+    return () => document.removeEventListener("click", onDocClick);
+  }, [openRoleMenuId, preApproveMenuOpen]);
   const [localDeletePerms, setLocalDeletePerms] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("dhs_user_delete_perms_v1") || "{}") || {};
@@ -414,6 +426,33 @@ export default function AdminPanel({
   const [pwModalUsername, setPwModalUsername] = useState("");
   const [pwModalErr, setPwModalErr] = useState("");
   const [pwModalSaving, setPwModalSaving] = useState(false);
+  const [showNewUserPw, setShowNewUserPw] = useState(false);
+  const [showModalPw, setShowModalPw] = useState(false);
+  const [hoveredOpt, setHoveredOpt] = useState(null);
+  const [localTestEnabled, setLocalTestEnabled] = useState(() => {
+    try {
+      return localStorage.getItem("dhs_test_buttons_enabled_v1") === "true";
+    } catch {
+      return Boolean(testButtonsEnabled);
+    }
+  });
+  useEffect(() => {
+    setLocalTestEnabled(Boolean(testButtonsEnabled));
+  }, [testButtonsEnabled]);
+  const effectiveTestEnabled =
+    typeof onToggleTestButtons === "function" ? Boolean(testButtonsEnabled) : localTestEnabled;
+  const triggerTestButtonsToggle = () => {
+    const next = !effectiveTestEnabled;
+    setLocalTestEnabled(next);
+    if (typeof onToggleTestButtons === "function") {
+      onToggleTestButtons(next);
+    } else {
+      try {
+        localStorage.setItem("dhs_test_buttons_enabled_v1", next ? "true" : "false");
+        window.dispatchEvent(new Event("dhs:test-buttons-changed"));
+      } catch {}
+    }
+  };
   const [addingUser, setAddingUser] = useState(false);
   const [superSubmitting, setSuperSubmitting] = useState(false);
 
@@ -631,6 +670,57 @@ export default function AdminPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isSuperUser && (
+                <button
+                  type="button"
+                  title="Enable or disable Test Fill buttons across Sales View, Admin & Super Admin panels"
+                  onClick={triggerTestButtonsToggle}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    borderRadius: "12px",
+                    padding: "7px 12px",
+                    fontSize: "12px",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    border: effectiveTestEnabled ? "1px solid #fbbf24" : "1px solid rgba(255,255,255,0.22)",
+                    backgroundColor: effectiveTestEnabled ? "rgba(245, 158, 11, 0.22)" : "rgba(255,255,255,0.08)",
+                    color: effectiveTestEnabled ? "#fde68a" : "#e2e8f0",
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  <span
+                    style={{
+                      position: "relative",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      width: "30px",
+                      height: "17px",
+                      borderRadius: "9999px",
+                      backgroundColor: effectiveTestEnabled ? "#f59e0b" : "#64748b",
+                      padding: "2px",
+                      transition: "background-color 0.15s ease",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: "13px",
+                        height: "13px",
+                        borderRadius: "9999px",
+                        backgroundColor: "#ffffff",
+                        boxShadow: "0 1px 2px rgba(0,0,0,0.3)",
+                        transform: effectiveTestEnabled ? "translateX(13px)" : "translateX(0px)",
+                        transition: "transform 0.15s ease",
+                      }}
+                    />
+                  </span>
+                  <span>
+                    ⚡ Test Mode: {effectiveTestEnabled ? "ON" : "OFF"}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 className="rounded-xl bg-gradient-to-r from-dhs-red to-[#c23318] px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:brightness-110"
@@ -1010,22 +1100,133 @@ export default function AdminPanel({
                       value={newUserUsername}
                       onChange={(e) => setNewUserUsername(e.target.value)}
                     />
-                    <input
-                      type="password"
-                      placeholder="Password (optional)"
-                      className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
-                      value={newUserPassword}
-                      onChange={(e) => setNewUserPassword(e.target.value)}
-                    />
-                    <select
-                      className="rounded-lg border border-[#d9d2d0] bg-white px-2.5 py-2 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red"
-                      value={newUserRole}
-                      onChange={(e) => setNewUserRole(e.target.value)}
-                    >
-                      <option value="SALES">Sales View</option>
-                      <option value="USER">System Admin View</option>
-                      <option value="SUPER_USER">Super Admin</option>
-                    </select>
+                    <div style={{ position: "relative", width: "100%", display: "flex", alignItems: "center" }}>
+                      <input
+                        type={showNewUserPw ? "text" : "password"}
+                        placeholder="Password (optional)"
+                        className="w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                        style={{ width: "100%", paddingRight: "34px", boxSizing: "border-box" }}
+                        value={newUserPassword}
+                        onChange={(e) => setNewUserPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        title={showNewUserPw ? "Hide password" : "Show password"}
+                        onClick={() => setShowNewUserPw((v) => !v)}
+                        style={{
+                          position: "absolute",
+                          right: "5px",
+                          top: "50%",
+                          transform: "translateY(-50%)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          width: "26px",
+                          height: "26px",
+                          padding: 0,
+                          margin: 0,
+                          border: "none",
+                          background: "transparent",
+                          cursor: "pointer",
+                          lineHeight: 1,
+                          zIndex: 2,
+                        }}
+                        className="text-slate-500 transition hover:text-dhs-red"
+                      >
+                        {showNewUserPw ? (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+                          </svg>
+                        ) : (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                          </svg>
+                        )}
+                      </button>
+                    </div>
+                    <div style={{ position: "relative", width: "100%", zIndex: preApproveMenuOpen ? 80 : "auto" }} onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => setPreApproveMenuOpen((prev) => !prev)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs font-bold text-dhs-dark transition hover:border-slate-400 focus:border-dhs-red"
+                        style={{ width: "100%", backgroundColor: "#ffffff", boxSizing: "border-box" }}
+                      >
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {newUserRole === "SALES"
+                            ? "Sales View"
+                            : newUserRole === "SUPER_USER"
+                            ? "Super Admin"
+                            : "System Admin View"}
+                        </span>
+                        <svg width="14" height="14" style={{ flexShrink: 0, opacity: 0.7 }} viewBox="0 0 20 20" fill="currentColor">
+                          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                        </svg>
+                      </button>
+                      {preApproveMenuOpen && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            top: "calc(100% + 4px)",
+                            left: 0,
+                            right: 0,
+                            width: "100%",
+                            boxSizing: "border-box",
+                            zIndex: 99999,
+                            backgroundColor: "#ffffff",
+                            opacity: 1,
+                            border: "1px solid #cbd5e1",
+                            borderRadius: "10px",
+                            padding: "4px",
+                            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.22)",
+                          }}
+                        >
+                          {[
+                            { value: "SALES", label: "Sales View", dot: "#10b981" },
+                            { value: "USER", label: "System Admin View", dot: "#0ea5e9" },
+                            { value: "SUPER_USER", label: "Super Admin", dot: "#f59e0b" },
+                          ].map((opt) => {
+                            const active = newUserRole === opt.value;
+                            const isHov = hoveredOpt === `pre_${opt.value}`;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onMouseEnter={() => setHoveredOpt(`pre_${opt.value}`)}
+                                onMouseLeave={() => setHoveredOpt(null)}
+                                onClick={() => {
+                                  setNewUserRole(opt.value);
+                                  setPreApproveMenuOpen(false);
+                                  setHoveredOpt(null);
+                                }}
+                                style={{
+                                  display: "flex",
+                                  width: "100%",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  borderRadius: "7px",
+                                  padding: "7px 10px",
+                                  textAlign: "left",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  border: "none",
+                                  cursor: "pointer",
+                                  backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
+                                  color: active ? "#ffffff" : isHov ? "#c82315" : "#334155",
+                                }}
+                              >
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                                  <span style={{ width: "6px", height: "6px", borderRadius: "9999px", backgroundColor: opt.dot, flexShrink: 0 }} />
+                                  <span>{opt.label}</span>
+                                </span>
+                                {active && <span style={{ fontSize: "11px" }}>✓</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="submit"
                       disabled={addingUser}
@@ -1063,7 +1264,7 @@ export default function AdminPanel({
                       No approved or disabled Google users yet.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-dhs-border">
+                    <div className="overflow-x-auto rounded-xl border border-dhs-border" style={{ paddingBottom: openRoleMenuId ? "115px" : "0px" }}>
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
                           <tr className="bg-[#1e2028] text-white">
@@ -1079,8 +1280,15 @@ export default function AdminPanel({
                             const isSelf =
                               currentUserEmail &&
                               u.email.toLowerCase() === currentUserEmail.toLowerCase();
+                            const isProtectedGoogleSuper = Boolean(
+                              u.role === "SUPER_USER" &&
+                                (u.isPrimarySuperAdmin ||
+                                  u.authProvider === "google" ||
+                                  Boolean(u.googleSub))
+                            );
+                            const isRoleLocked = Boolean(isSelf || isProtectedGoogleSuper);
                             return (
-                              <tr key={u.id} className="border-t border-[#eee7e5] bg-white hover:bg-[#faf8f7]">
+                              <tr key={u.id} className="border-t border-[#eee7e5] bg-white hover:bg-[#faf8f7]" style={{ position: "relative", zIndex: openRoleMenuId === u.id ? 60 : "auto" }}>
                                 <td className="px-3.5 py-2.5">
                                   <div className="font-bold text-dhs-dark">
                                     {u.name}
@@ -1089,76 +1297,116 @@ export default function AdminPanel({
                                         YOU
                                       </span>
                                     )}
+                                    {isProtectedGoogleSuper && (
+                                      <span
+                                        title="Primary Google Auth Super Admin — role cannot be changed"
+                                        className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-extrabold text-white"
+                                      >
+                                        PROTECTED
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-[#6b6b6b]">{u.email}</div>
                                 </td>
                                 <td className="whitespace-nowrap px-3.5 py-2.5">
-                                  <div className="relative inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={isSelf}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setOpenRoleMenuId((prev) => (prev === u.id ? null : u.id));
-                                      }}
-                                      className={`inline-flex min-w-[132px] items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
-                                        isSelf
-                                          ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
-                                          : u.role === "SUPER_USER"
-                                          ? "border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100/70"
-                                          : u.role === "SALES"
-                                          ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
-                                          : "border-slate-300 bg-white text-dhs-dark hover:border-slate-400 hover:bg-slate-50"
-                                      }`}
-                                    >
-                                      <span>
-                                        {u.role === "SALES"
-                                          ? "Sales View"
-                                          : u.role === "SUPER_USER"
-                                          ? "Super Admin"
-                                          : "System Admin"}
-                                      </span>
-                                      <svg className="h-3.5 w-3.5 opacity-70" viewBox="0 0 20 20" fill="currentColor">
-                                        <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-                                      </svg>
-                                    </button>
-                                    {openRoleMenuId === u.id && !isSelf && (
-                                      <div
-                                        className="absolute left-0 top-full z-[10025] mt-1 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl ring-1 ring-black/5"
-                                        onClick={(e) => e.stopPropagation()}
+                                  <div className="inline-flex items-center gap-2">
+                                    <div style={{ position: "relative", width: "148px", flexShrink: 0, zIndex: openRoleMenuId === u.id ? 90 : "auto" }}>
+                                      <button
+                                        type="button"
+                                        disabled={isRoleLocked}
+                                        title={isProtectedGoogleSuper ? "Primary Google Auth Super Admin role cannot be changed" : undefined}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenRoleMenuId((prev) => (prev === u.id ? null : u.id));
+                                        }}
+                                        style={{ width: "100%", boxSizing: "border-box" }}
+                                        className={`inline-flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                                          isRoleLocked
+                                            ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
+                                            : u.role === "SUPER_USER"
+                                            ? "border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100/70"
+                                            : u.role === "SALES"
+                                            ? "border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70"
+                                            : "border-slate-300 bg-white text-dhs-dark hover:border-slate-400 hover:bg-slate-50"
+                                        }`}
                                       >
-                                        {[
-                                          { value: "SALES", label: "Sales View", dot: "bg-emerald-500" },
-                                          { value: "USER", label: "System Admin", dot: "bg-sky-500" },
-                                          { value: "SUPER_USER", label: "Super Admin", dot: "bg-amber-500" },
-                                        ].map((opt) => {
-                                          const active = u.role === opt.value;
-                                          return (
-                                            <button
-                                              key={opt.value}
-                                              type="button"
-                                              onClick={() => {
-                                                setOpenRoleMenuId(null);
-                                                if (u.role !== opt.value && onUpdateUserAccess) {
-                                                  onUpdateUserAccess(u.id, { role: opt.value });
-                                                }
-                                              }}
-                                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
-                                                active
-                                                  ? "bg-dhs-dark text-white"
-                                                  : "text-slate-700 hover:bg-slate-100"
-                                              }`}
-                                            >
-                                              <span className="inline-flex items-center gap-2">
-                                                <span className={`h-1.5 w-1.5 rounded-full ${opt.dot}`} />
-                                                <span>{opt.label}</span>
-                                              </span>
-                                              {active && <span className="text-[11px]">✓</span>}
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
+                                        <span>
+                                          {u.role === "SALES"
+                                            ? "Sales View"
+                                            : u.role === "SUPER_USER"
+                                            ? "Super Admin"
+                                            : "System Admin"}
+                                        </span>
+                                        <svg width="14" height="14" style={{ flexShrink: 0, opacity: 0.7 }} viewBox="0 0 20 20" fill="currentColor">
+                                          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                                        </svg>
+                                      </button>
+                                      {openRoleMenuId === u.id && !isRoleLocked && (
+                                        <div
+                                          style={{
+                                            position: "absolute",
+                                            top: "calc(100% + 4px)",
+                                            left: 0,
+                                            right: 0,
+                                            width: "100%",
+                                            boxSizing: "border-box",
+                                            zIndex: 99999,
+                                            backgroundColor: "#ffffff",
+                                            opacity: 1,
+                                            border: "1px solid #cbd5e1",
+                                            borderRadius: "10px",
+                                            padding: "4px",
+                                            boxShadow: "0 14px 30px rgba(15, 23, 42, 0.24)",
+                                          }}
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          {[
+                                            { value: "SALES", label: "Sales View", dot: "#10b981" },
+                                            { value: "USER", label: "System Admin", dot: "#0ea5e9" },
+                                            { value: "SUPER_USER", label: "Super Admin", dot: "#f59e0b" },
+                                          ].map((opt) => {
+                                            const active = u.role === opt.value;
+                                            const isHov = hoveredOpt === `${u.id}_${opt.value}`;
+                                            return (
+                                              <button
+                                                key={opt.value}
+                                                type="button"
+                                                onMouseEnter={() => setHoveredOpt(`${u.id}_${opt.value}`)}
+                                                onMouseLeave={() => setHoveredOpt(null)}
+                                                onClick={() => {
+                                                  setOpenRoleMenuId(null);
+                                                  setHoveredOpt(null);
+                                                  if (u.role !== opt.value && onUpdateUserAccess) {
+                                                    onUpdateUserAccess(u.id, { role: opt.value });
+                                                  }
+                                                }}
+                                                style={{
+                                                  display: "flex",
+                                                  width: "100%",
+                                                  alignItems: "center",
+                                                  justifyContent: "space-between",
+                                                  borderRadius: "7px",
+                                                  padding: "6px 8px",
+                                                  textAlign: "left",
+                                                  fontSize: "12px",
+                                                  fontWeight: 600,
+                                                  border: "none",
+                                                  cursor: "pointer",
+                                                  backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
+                                                  color: active ? "#ffffff" : isHov ? "#c82315" : "#334155",
+                                                }}
+                                              >
+                                                <span style={{ display: "inline-flex", alignItems: "center", gap: "7px" }}>
+                                                  <span style={{ width: "6px", height: "6px", borderRadius: "9999px", backgroundColor: opt.dot, flexShrink: 0 }} />
+                                                  <span>{opt.label}</span>
+                                                </span>
+                                                {active && <span style={{ fontSize: "11px" }}>✓</span>}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
                                     {u.role !== "SUPER_USER" && !isSelf && (
                                       <button
                                         type="button"
@@ -1193,7 +1441,7 @@ export default function AdminPanel({
                                 </td>
                                 <td className="whitespace-nowrap px-3.5 py-2.5">
                                   <div className="flex items-center gap-1.5">
-                                    {!isSelf && (
+                                    {!isRoleLocked && (
                                       <>
                                         <button
                                           type="button"
@@ -2414,15 +2662,54 @@ export default function AdminPanel({
                 <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                   New Password
                 </label>
-                <input
-                  type="password"
-                  required
-                  autoFocus
-                  className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs outline-none focus:border-dhs-red focus:bg-white"
-                  placeholder="Enter new password"
-                  value={pwModalInput}
-                  onChange={(e) => setPwModalInput(e.target.value)}
-                />
+                <div style={{ position: "relative", width: "100%", display: "flex", alignItems: "center" }}>
+                  <input
+                    type={showModalPw ? "text" : "password"}
+                    required
+                    autoFocus
+                    className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs outline-none focus:border-dhs-red focus:bg-white"
+                    style={{ width: "100%", paddingRight: "34px", boxSizing: "border-box" }}
+                    placeholder="Enter new password"
+                    value={pwModalInput}
+                    onChange={(e) => setPwModalInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    title={showModalPw ? "Hide password" : "Show password"}
+                    onClick={() => setShowModalPw((v) => !v)}
+                    style={{
+                      position: "absolute",
+                      right: "5px",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      width: "26px",
+                      height: "26px",
+                      padding: 0,
+                      margin: 0,
+                      border: "none",
+                      background: "transparent",
+                      cursor: "pointer",
+                      lineHeight: 1,
+                      zIndex: 2,
+                    }}
+                    className="text-slate-500 transition hover:text-dhs-red"
+                  >
+                    {showModalPw ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
               </div>
               {pwModalErr && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
