@@ -89,6 +89,11 @@ export default function App() {
         aria-hidden={!isApproved}
       >
         <VmPortal
+          key={
+            isApproved
+              ? `${user?.id || user?.email || user?.username || "user"}_${user?.role || ""}`
+              : "guest"
+          }
           adminUser={isApproved ? user : null}
           isAuthenticated={isApproved}
           onLogout={handleLogout}

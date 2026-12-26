@@ -186,53 +186,113 @@ export function createPasswordZipBlob(innerFilename, dataBytes, password) {
   );
 }
 
-// === DOM Page Capture (with Searchable Text Layer & Clickable Links like v53) ===
-function collectPageWords(pageEl, pageRect) {
+// === DOM Page Capture (Pixel-Matched Searchable Text Layer & Clickable Links) ===
+function collectPageWords(targetDoc, pageEl, pageRect) {
   const words = [];
-  // Include visible input/textarea values so PDF text search & copy works on form fields
-  pageEl.querySelectorAll("input, textarea").forEach((field) => {
-    const cs = getComputedStyle(field);
-    if (cs.display === "none" || cs.visibility === "hidden") return;
-    if (field.classList.contains("ctl-input") || field.classList.contains("nocap")) return;
-    const type = (field.getAttribute("type") || "text").toLowerCase();
-    if (type === "checkbox" || type === "radio" || type === "file" || type === "hidden") return;
-    const val = String(field.value || "").trim();
-    if (!val) return;
-    const r = field.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return;
-    words.push({
-      text: val,
-      x: r.left - pageRect.left + 4,
-      y: r.top - pageRect.top + 3,
-      width: Math.min(r.width - 8, val.length * 7.5),
-      height: Math.min(r.height, 16),
-    });
-  });
-  const walker = document.createTreeWalker(pageEl, NodeFilter.SHOW_TEXT);
+  const win = targetDoc.defaultView || window;
+  const walker = targetDoc.createTreeWalker(pageEl, NodeFilter.SHOW_TEXT);
   let node;
+
   while ((node = walker.nextNode())) {
     const parent = node.parentElement;
     if (!parent || /^(SCRIPT|STYLE|OPTION|SELECT|TEXTAREA|OPTGROUP)$/i.test(parent.tagName)) {
       continue;
     }
-    if (parent.closest(".nocap")) continue;
-    const cs = getComputedStyle(parent);
-    if (cs.display === "none" || cs.visibility === "hidden") continue;
+    if (parent.closest(".nocap") || parent.closest(".ctl-input")) continue;
+    const cs = win.getComputedStyle(parent);
+    if (!cs || cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) {
+      continue;
+    }
+
+    const fontSizePx = parseFloat(cs.fontSize) || 13;
+    const fontWeightNum = parseInt(cs.fontWeight, 10);
+    const isBold = cs.fontWeight === "bold" || (Number.isFinite(fontWeightNum) && fontWeightNum >= 600);
+    const rawText = node.nodeValue || "";
     const re = /\S+/g;
     let m;
-    while ((m = re.exec(node.nodeValue || ""))) {
-      const range = document.createRange();
-      range.setStart(node, m.index);
-      range.setEnd(node, m.index + m[0].length);
-      const r = range.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) continue;
-      words.push({
-        text: m[0],
-        x: r.left - pageRect.left,
-        y: r.top - pageRect.top,
-        width: r.width,
-        height: r.height,
-      });
+
+    while ((m = re.exec(rawText))) {
+      const token = m[0];
+      const startIdx = m.index;
+      const endIdx = startIdx + token.length;
+      const range = targetDoc.createRange();
+      range.setStart(node, startIdx);
+      range.setEnd(node, endIdx);
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width >= 0.5 && r.height >= 0.5);
+
+      if (rects.length === 1) {
+        const r = rects[0];
+        words.push({
+          text: token,
+          x: r.left - pageRect.left,
+          y: r.top - pageRect.top,
+          width: r.width,
+          height: r.height,
+          fontSizePx,
+          isBold,
+        });
+      } else if (rects.length > 1) {
+        // Long token wrapped across multiple visual lines: split per line so selection hugs each line cleanly
+        let segStart = startIdx;
+        let segRect = null;
+        for (let ci = startIdx; ci < endIdx; ci++) {
+          const chRange = targetDoc.createRange();
+          chRange.setStart(node, ci);
+          chRange.setEnd(node, ci + 1);
+          const chRect = chRange.getBoundingClientRect();
+          if (chRect.width < 0.2 && chRect.height < 0.2) continue;
+          if (!segRect) {
+            segRect = { left: chRect.left, right: chRect.right, top: chRect.top, bottom: chRect.bottom };
+          } else if (Math.abs(chRect.top - segRect.top) > fontSizePx * 0.6) {
+            const frag = rawText.slice(segStart, ci);
+            if (frag) {
+              words.push({
+                text: frag,
+                x: segRect.left - pageRect.left,
+                y: segRect.top - pageRect.top,
+                width: Math.max(0.5, segRect.right - segRect.left),
+                height: Math.max(1, segRect.bottom - segRect.top),
+                fontSizePx,
+                isBold,
+              });
+            }
+            segStart = ci;
+            segRect = { left: chRect.left, right: chRect.right, top: chRect.top, bottom: chRect.bottom };
+          } else {
+            segRect.left = Math.min(segRect.left, chRect.left);
+            segRect.right = Math.max(segRect.right, chRect.right);
+            segRect.top = Math.min(segRect.top, chRect.top);
+            segRect.bottom = Math.max(segRect.bottom, chRect.bottom);
+          }
+        }
+        if (segRect && segStart < endIdx) {
+          const frag = rawText.slice(segStart, endIdx);
+          if (frag) {
+            words.push({
+              text: frag,
+              x: segRect.left - pageRect.left,
+              y: segRect.top - pageRect.top,
+              width: Math.max(0.5, segRect.right - segRect.left),
+              height: Math.max(1, segRect.bottom - segRect.top),
+              fontSizePx,
+              isBold,
+            });
+          }
+        }
+      } else {
+        const r = range.getBoundingClientRect();
+        if (r.width >= 0.5 && r.height >= 0.5) {
+          words.push({
+            text: token,
+            x: r.left - pageRect.left,
+            y: r.top - pageRect.top,
+            width: r.width,
+            height: r.height,
+            fontSizePx,
+            isBold,
+          });
+        }
+      }
     }
   }
   return words;
@@ -289,6 +349,8 @@ function replaceInputsForCapture(clonedDoc, clonedPage) {
     div.style.fontFamily = cs.fontFamily;
     div.style.fontSize = cs.fontSize || "13.5px";
     div.style.fontWeight = cs.fontWeight || "500";
+    div.style.letterSpacing = cs.letterSpacing || "normal";
+    div.style.textAlign = cs.textAlign || "left";
     div.style.lineHeight = isTextarea ? "1.45" : "1.4";
     div.style.color = cs.color || "#141414";
     div.style.whiteSpace = "pre-wrap";
@@ -313,9 +375,10 @@ async function capturePageElement(pageEl, overridePn = null, overridePt = null) 
     if (document.fonts?.ready) {
       await document.fonts.ready;
     }
-    const pageRect = pageEl.getBoundingClientRect();
-    const words = collectPageWords(pageEl, pageRect);
-    const links = collectPageLinks(pageEl, pageRect);
+    let measuredWords = [];
+    let measuredLinks = [];
+    let measuredWidth = 800;
+
     const canvas = await html2canvas(pageEl, {
       scale: 2,
       useCORS: true,
@@ -324,9 +387,33 @@ async function capturePageElement(pageEl, overridePn = null, overridePt = null) 
       windowWidth: 1280,
       scrollX: 0,
       scrollY: 0,
-      onclone: (clonedDoc, clonedEl) => replaceInputsForCapture(clonedDoc, clonedEl),
+      onclone: (clonedDoc, clonedEl) => {
+        replaceInputsForCapture(clonedDoc, clonedEl);
+        // Force reflow so every replaced input/textarea div has its exact painted coordinates
+        void clonedEl.offsetHeight;
+        const clonedRect = clonedEl.getBoundingClientRect();
+        if (clonedRect.width > 0 && clonedRect.height > 0) {
+          measuredWidth = clonedRect.width;
+          measuredWords = collectPageWords(clonedDoc, clonedEl, clonedRect);
+          measuredLinks = collectPageLinks(clonedEl, clonedRect);
+        }
+      },
     });
-    return { pageWidth: 800, words, links, canvas };
+
+    // Defensive fallback if cloned document returned no layout rects
+    if (measuredWords.length === 0) {
+      const liveRect = pageEl.getBoundingClientRect();
+      measuredWidth = liveRect.width || 800;
+      measuredWords = collectPageWords(document, pageEl, liveRect);
+      measuredLinks = collectPageLinks(pageEl, liveRect);
+    }
+
+    return {
+      pageWidth: measuredWidth,
+      words: measuredWords,
+      links: measuredLinks,
+      canvas,
+    };
   } finally {
     if (overridePn !== null && pnEl && origPn !== null) pnEl.textContent = origPn;
     if (overridePt !== null && ptEl && origPt !== null) ptEl.textContent = origPt;
@@ -392,24 +479,53 @@ async function capturePagesForMode(splitPerVm, container = null) {
 
 // === PDF Builder (Dual Password: First Mobile No + Super Password DHS@1234) ===
 function drawInvisibleTextLayer(pdf, words, scale) {
-  pdf.setFont("helvetica", "normal");
+  const canWriteTz = typeof pdf.internal?.write === "function";
+  let lastBold = null;
+
   words.forEach((w) => {
-    const clean = w.text
+    const clean = String(w.text || "")
       .replace(/[\u2013\u2014]/g, "-")
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/\u2026/g, "...")
       .replace(/[^\x20-\xFF]/g, "");
     if (!clean) return;
-    pdf.setFontSize(Math.max(4, w.height * scale * 0.75));
-    let charSpace =
-      clean.length > 1 ? (w.width * scale - pdf.getTextWidth(clean)) / (clean.length - 1) : 0;
-    charSpace = Math.max(-0.3, Math.min(0.5, charSpace));
-    pdf.text(clean, w.x * scale, (w.y + w.height * 0.8) * scale, {
-      renderingMode: "invisible",
-      charSpace,
-    });
+
+    const wantBold = Boolean(w.isBold);
+    if (lastBold !== wantBold) {
+      pdf.setFont("helvetica", wantBold ? "bold" : "normal");
+      lastBold = wantBold;
+    }
+
+    const fontSizePx = w.fontSizePx || Math.max(6, w.height * 0.78);
+    const fontSizePt = Math.max(4, fontSizePx * scale);
+    pdf.setFontSize(fontSizePt);
+
+    const targetW = w.width * scale;
+    const naturalW = pdf.getTextWidth(clean);
+    const baselineY = (w.y + w.height * 0.5 + fontSizePx * 0.34) * scale;
+
+    if (canWriteTz && naturalW > 0.01 && targetW > 0.01) {
+      // Exact PDF horizontal scaling (Tz) locks selection highlight to the exact rendered glyph bounds
+      const tz = Math.max(40, Math.min(250, (targetW / naturalW) * 100));
+      pdf.internal.write(`${tz.toFixed(2)} Tz`);
+      pdf.text(clean, w.x * scale, baselineY, {
+        renderingMode: "invisible",
+      });
+    } else {
+      let charSpace =
+        clean.length > 1 ? (targetW - naturalW) / (clean.length - 1) : 0;
+      charSpace = Math.max(-1.5, Math.min(3.5, charSpace));
+      pdf.text(clean, w.x * scale, baselineY, {
+        renderingMode: "invisible",
+        charSpace,
+      });
+    }
   });
+
+  if (canWriteTz) {
+    pdf.internal.write("100 Tz");
+  }
 }
 
 function buildPdfBlob(capturedPages, { passwordProtected = false, userPassword = "" } = {}) {

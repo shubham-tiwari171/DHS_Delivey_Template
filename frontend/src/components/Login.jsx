@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import logoImg from "../assets/logo.png";
 import { vmApi } from "../api/vmApi";
-
-const API_BASE = String(import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/+$/, "");
+import { ClockIcon } from "./UiIcons";
 
 const Spinner = ({ className = "h-3.5 w-3.5" }) => (
   <svg
@@ -356,11 +355,17 @@ export default function Login({ onLoginSuccess }) {
           animation: dhsLoginFormIn 220ms cubic-bezier(0.19, 1, 0.22, 1) both;
           will-change: transform, opacity;
         }
-        .dhs-login-card button:not(:disabled) {
+        .dhs-login-card button:not(:disabled):not(.dhs-pw-eye-btn) {
           transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, border-color 160ms ease, color 160ms ease;
         }
-        .dhs-login-card button:not(:disabled):active {
+        .dhs-login-card button:not(:disabled):not(.dhs-pw-eye-btn):active {
           transform: scale(0.97);
+        }
+        .dhs-pw-eye-btn,
+        .dhs-pw-eye-btn:hover,
+        .dhs-pw-eye-btn:active,
+        .dhs-pw-eye-btn:focus {
+          transform: none !important;
         }
       `}</style>
       <div className="dhs-login-card w-full max-w-md overflow-hidden rounded-2xl border border-[#2b2d38] bg-white shadow-2xl">
@@ -420,7 +425,7 @@ export default function Login({ onLoginSuccess }) {
                   aria-label={showPw ? "Hide password" : "Show password"}
                   title={showPw ? "Hide password" : "Show password"}
                   onClick={() => setShowPw((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6b6b] transition hover:bg-gray-200 hover:text-dhs-dark"
+                  className="dhs-pw-eye-btn absolute inset-y-0 right-1.5 flex w-8 items-center justify-center rounded-md text-[#6b6b6b] transition-colors hover:text-dhs-dark"
                 >
                   <EyeToggleIcon open={showPw} />
                 </button>
@@ -560,7 +565,7 @@ export default function Login({ onLoginSuccess }) {
                   aria-label={showForgotPw ? "Hide password" : "Show password"}
                   title={showForgotPw ? "Hide password" : "Show password"}
                   onClick={() => setShowForgotPw((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6b6b] transition hover:bg-gray-200 hover:text-dhs-dark"
+                  className="dhs-pw-eye-btn absolute inset-y-0 right-1.5 flex w-8 items-center justify-center rounded-md text-[#6b6b6b] transition-colors hover:text-dhs-dark"
                 >
                   <EyeToggleIcon open={showForgotPw} />
                 </button>
@@ -673,7 +678,7 @@ export default function Login({ onLoginSuccess }) {
                   aria-label={showSignupPw ? "Hide password" : "Show password"}
                   title={showSignupPw ? "Hide password" : "Show password"}
                   onClick={() => setShowSignupPw((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#6b6b6b] transition hover:bg-gray-200 hover:text-dhs-dark"
+                  className="dhs-pw-eye-btn absolute inset-y-0 right-1.5 flex w-8 items-center justify-center rounded-md text-[#6b6b6b] transition-colors hover:text-dhs-dark"
                 >
                   <EyeToggleIcon open={showSignupPw} />
                 </button>
@@ -752,8 +757,8 @@ export default function Login({ onLoginSuccess }) {
       {pendingInfo && (
         <div className="dhs-login-backdrop fixed inset-0 z-[10060] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
           <div className="dhs-login-card w-full max-w-md overflow-hidden rounded-2xl border border-amber-300 bg-white p-6 text-center shadow-2xl">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl">
-              ⏳
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600 ring-1 ring-amber-200">
+              <ClockIcon className="h-6 w-6" />
             </div>
             <h3 className="m-0 text-base font-extrabold text-dhs-dark">
               {pendingInfo.alreadyRequested

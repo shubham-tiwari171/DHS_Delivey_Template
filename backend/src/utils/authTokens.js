@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
 const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
-const SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 hours
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 let cachedJwks = null;
 let cachedJwksExpiresAt = 0;

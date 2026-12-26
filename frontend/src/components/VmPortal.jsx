@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import logoImg from "../assets/logo.png";
 import watermarkImg from "../assets/watermark.png";
 import {
@@ -23,6 +24,8 @@ import {
 } from "../constants/defaults";
 import { vmApi } from "../api/vmApi";
 import AdminPanel from "./AdminPanel";
+import DatePicker, { formatIsoToDisplay } from "./DatePicker";
+import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from "./UiIcons";
 import {
   EXCEL_PICKER_TYPES,
   buildMasterExcelBlob,
@@ -127,6 +130,76 @@ const waitMinLoader = async (startedAt, minMs = MIN_LOADER_MS) => {
   }
 };
 
+function FieldError({ msg }) {
+  if (!msg) return null;
+  return (
+    <div className="nocap mt-1.5 flex w-full items-start">
+      <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-200/90 bg-rose-50 px-2 py-[3px] text-[11px] font-semibold leading-snug text-rose-700 shadow-2xs">
+        <svg
+          className="h-3.5 w-3.5 shrink-0 text-rose-500"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            fillRule="evenodd"
+            d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-5a.75.75 0 01.75.75v4.5a.75.75 0 01-1.5 0v-4.5A.75.75 0 0110 5zm0 10a1 1 0 100-2 1 1 0 000 2z"
+            clipRule="evenodd"
+          />
+        </svg>
+        <span>{msg}</span>
+      </span>
+    </div>
+  );
+}
+
+function formatValidationFieldLabel(key) {
+  const map = {
+    "customer.name": "Customer Name",
+    "customer.accountManager": "Account Manager",
+    "customer.accountManagerEmail": "Account Manager Email",
+    "customer.contact": "Customer Contact",
+    "customer.email": "Customer Email",
+    "customer.orderRef": "Order / Ref No.",
+    "customer.ticketId": "Ticket ID",
+    "customer.serviceType": "Service Type",
+    "customer.deliveryDate": "Date of Delivery",
+    "security.antivirus": "Antivirus / Security",
+    "security.monitoring": "Monitoring",
+    "security.firewallProtection": "Firewall Protection",
+    "security.rdpSshAccess": "RDP / SSH Access",
+    "security.backupPolicy": "Backup Policy",
+    "security.sslAddons": "SSL / Add-ons",
+    "security.serviceTenure": "Service Tenure",
+    "security.specialNotes": "Special Notes",
+  };
+  if (map[key]) return map[key];
+  const vmMatch = /^vm\.(\d+)\.(.+)$/.exec(key);
+  if (vmMatch) {
+    const vmNum = Number(vmMatch[1]) + 1;
+    const fMap = {
+      hostName: "VM / Host Name",
+      os: "Operating System",
+      publicIp: "Public IP",
+      privateIp: "Private IP",
+      cpu: "CPU / vCPU",
+      ram: "RAM",
+      storage: "Storage / Drives",
+      customerId: "Customer ID",
+      countriesAllowed: "Countries Allowed",
+      username: "Username",
+      password: "Password",
+      remoteAccess: "Remote Access",
+      rdpPort: "RDP Port",
+      controlPanel: "Control Panel",
+      sqlUser: "SQL User",
+      sqlPassword: "SQL Password",
+    };
+    return `VM ${vmNum} · ${fMap[vmMatch[2]] || vmMatch[2]}`;
+  }
+  return key;
+}
+
 export default function VmPortal({ adminUser = null, isAuthenticated = true, onLogout = null }) {
   // === Core Report & Workflow State ===
   const isSalesCreateMode = adminUser?.role === "SALES";
@@ -171,6 +244,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       localStorage.removeItem("dhs_account_managers_v2");
       localStorage.removeItem("dhs_custom_account_managers_v1");
       localStorage.removeItem("dhs_allow_normal_add_am_v1");
+      localStorage.removeItem("dhs_user_delete_perms_v1");
     } catch {}
   }, []);
 
@@ -256,6 +330,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const [dbStorage, setDbStorage] = useState(null);
   const seenPendingUserIdsRef = useRef(new Set());
   const [salesSubmittedResult, setSalesSubmittedResult] = useState(null);
+  const [validationAlert, setValidationAlert] = useState(null);
   const [salesSubmitting, setSalesSubmitting] = useState(false);
   const seenNotifIdsRef = useRef(new Set());
   const mutatingRef = useRef(false);
@@ -417,7 +492,80 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const [countryModalVmIdx, setCountryModalVmIdx] = useState(null);
   const [countrySearch, setCountrySearch] = useState("");
   const [openFieldMenu, setOpenFieldMenu] = useState(null);
+  const [fieldMenuPos, setFieldMenuPos] = useState(null);
+  const fieldTriggerRef = useRef(null);
   const [hoveredFieldOpt, setHoveredFieldOpt] = useState(null);
+
+  const computeFieldMenuPos = (triggerEl, itemCount = 6) => {
+    if (!triggerEl) return null;
+    const rect = triggerEl.getBoundingClientRect();
+    const headerEl = document.getElementById("dhsUnifiedHeader");
+    const headerBottom = headerEl ? Math.max(8, headerEl.getBoundingClientRect().bottom + 4) : 8;
+    const bottomBound = window.innerHeight - 10;
+    const estimatedHeight = Math.min(240, Math.max(96, itemCount * 35 + 14));
+    const width = Math.max(180, Math.round(rect.width));
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const spaceBelow = Math.max(0, bottomBound - rect.bottom);
+    const spaceAbove = Math.max(0, rect.top - headerBottom);
+    const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+    const available = openUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(100, Math.min(240, Math.floor(available - 6)));
+    const hidden = rect.bottom < headerBottom || rect.top > window.innerHeight;
+    return {
+      openUp,
+      top: openUp ? undefined : Math.round(rect.bottom + 4),
+      bottom: openUp ? Math.round(window.innerHeight - rect.top + 4) : undefined,
+      left: Math.round(left),
+      width,
+      maxHeight,
+      hidden,
+    };
+  };
+
+  useEffect(() => {
+    if (!openFieldMenu) return;
+    const closeFieldMenu = () => {
+      fieldTriggerRef.current = null;
+      setOpenFieldMenu(null);
+      setFieldMenuPos(null);
+      setHoveredFieldOpt(null);
+    };
+    const repositionFieldMenu = () => {
+      if (!fieldTriggerRef.current) return;
+      const count =
+        openFieldMenu === "amEmail"
+          ? allAccountManagers.filter((m) => m.email).length + 1
+          : allAccountManagers.length + 1;
+      const pos = computeFieldMenuPos(fieldTriggerRef.current, count);
+      if (pos) setFieldMenuPos(pos);
+    };
+    const onPointerDown = (e) => {
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (
+        targetEl?.closest(`[data-dhs-field-menu="${openFieldMenu}"]`) ||
+        targetEl?.closest('[data-dhs-dropdown-panel="true"]')
+      ) {
+        return;
+      }
+      closeFieldMenu();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeFieldMenu();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", repositionFieldMenu, true);
+    window.addEventListener("resize", repositionFieldMenu);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", repositionFieldMenu, true);
+      window.removeEventListener("resize", repositionFieldMenu);
+    };
+  }, [openFieldMenu, allAccountManagers]);
 
   const showAdminModal = activeModal === "admin";
 
@@ -433,6 +581,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       setConfirmModal(null);
       setDbErrorModal(null);
       setSalesSubmittedResult(null);
+      setValidationAlert(null);
       return;
     }
     setIsClosingModal(true);
@@ -443,6 +592,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       setConfirmModal(null);
       setDbErrorModal(null);
       setSalesSubmittedResult(null);
+      setValidationAlert(null);
       closeTimerRef.current = null;
     }, 220);
   };
@@ -465,11 +615,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const [scrollToVmId, setScrollToVmId] = useState(null);
   const [focusedVmId, setFocusedVmId] = useState(null);
 
-  const scrollToFirstError = (vErrs) => {
-    const firstKey = Object.keys(vErrs)[0];
-    if (!firstKey) return;
+  const scrollToErrorKey = (fieldKey) => {
+    if (!fieldKey) return;
     requestAnimationFrame(() => {
-      const el = document.querySelector(`[data-err-key="${firstKey}"]`);
+      const el = document.querySelector(`[data-err-key="${fieldKey}"]`);
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
         const focusable = el.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])");
@@ -478,6 +627,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         }
       }
     });
+  };
+
+  const scrollToFirstError = (vErrs) => {
+    const firstKey = Object.keys(vErrs)[0];
+    if (firstKey) scrollToErrorKey(firstKey);
   };
 
   useEffect(() => {
@@ -519,7 +673,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
   }, [report, records, hasValidated, isSalesCreateMode]);
 
-  const runStrictValidation = () => {
+  const runStrictValidation = ({ showDialog = false } = {}) => {
     setHasValidated(true);
     const rawErrs = isSalesCreateMode
       ? validateSalesRequest(report, { strict: true })
@@ -530,10 +684,25 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         )
       : rawErrs;
     setErrors(vErrs);
-    if (Object.keys(vErrs).length > 0) {
-      scrollToFirstError(vErrs);
+    const entries = Object.entries(vErrs);
+    if (entries.length > 0) {
+      if (showDialog) {
+        setValidationAlert({
+          mode: isSalesCreateMode ? "sales" : "export",
+          count: entries.length,
+          items: entries.map(([key, message]) => ({
+            key,
+            label: formatValidationFieldLabel(key),
+            message,
+          })),
+        });
+        setActiveModal("validation-warning");
+      } else {
+        scrollToFirstError(vErrs);
+      }
       return false;
     }
+    setValidationAlert(null);
     return true;
   };
 
@@ -874,7 +1043,29 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
   };
 
+  const OWNER_EMAIL = String(
+    import.meta.env.VITE_OWNER_EMAIL || "tshubhamucem@gmail.com"
+  )
+    .trim()
+    .toLowerCase();
+
+  const isCurrentUserOwner = Boolean(
+    adminUser?.isPrimarySuperAdmin ||
+      String(adminUser?.email || "").trim().toLowerCase() === OWNER_EMAIL
+  );
+
   const handleUpdateUserAccess = async (id, patch) => {
+    const target = (portalUsers || []).find((u) => u.id === id || u._id === id);
+    const targetEmail = String(target?.email || "").trim().toLowerCase();
+    const targetIsOwner = Boolean(target?.isPrimarySuperAdmin || targetEmail === OWNER_EMAIL);
+    if (targetIsOwner) {
+      notify("Project Owner account is protected and cannot be modified.", "err");
+      return;
+    }
+    if (!isCurrentUserOwner && target?.role === "SUPER_USER") {
+      notify("Only the Project Owner can modify another Super Admin.", "err");
+      return;
+    }
     try {
       const updated = await vmApi.updateUserAccess(id, patch);
       await refreshUsers();
@@ -897,6 +1088,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleDeleteUser = async (id) => {
+    const target = (portalUsers || []).find((u) => u.id === id || u._id === id);
+    const targetEmail = String(target?.email || "").trim().toLowerCase();
+    const targetIsOwner = Boolean(target?.isPrimarySuperAdmin || targetEmail === OWNER_EMAIL);
+    if (targetIsOwner) {
+      notify("Project Owner account cannot be removed.", "err");
+      return;
+    }
+    if (!isCurrentUserOwner && target?.role === "SUPER_USER") {
+      notify("Only the Project Owner can remove another Super Admin.", "err");
+      return;
+    }
     try {
       const res = await vmApi.deleteUser(id);
       await refreshUsers();
@@ -1168,7 +1370,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const handleSalesCreateSubmit = async () => {
-    if (!runStrictValidation()) return;
+    if (!runStrictValidation({ showDialog: true })) return;
     const startedAt = Date.now();
     setSalesSubmitting(true);
     try {
@@ -2042,8 +2244,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const runDownloadExport = async (format, passwordProtected) => {
     closeAllModals(true);
-    if (!runStrictValidation()) {
-      notify("Please fill all required fields before downloading.", "err");
+    if (!runStrictValidation({ showDialog: true })) {
       return;
     }
 
@@ -2486,15 +2687,6 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   </p>
                 </div>
 
-                {openFieldMenu && (
-                  <div
-                    onClick={() => {
-                      setOpenFieldMenu(null);
-                      setHoveredFieldOpt(null);
-                    }}
-                    style={{ position: "fixed", inset: 0, zIndex: 40, background: "transparent" }}
-                  />
-                )}
                 <div
                   className={sectionWrapCls("customer")}
                   style={{ position: "relative", zIndex: openFieldMenu ? 80 : 10 }}
@@ -2523,7 +2715,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.name"
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.name"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.name"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${isFieldLocked("customer.name") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
@@ -2545,9 +2737,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           onChange={(e) => updateCustomer("name", e.target.value)}
                         />
                         {errors["customer.name"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.name"]}
-                          </span>
+                          <FieldError msg={errors["customer.name"]} />
                         )}
                       </div>
                     </div>
@@ -2561,18 +2751,30 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.accountManager"
                         className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
-                          errors["customer.accountManager"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.accountManager"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${
                           isFieldLocked("customer.accountManager") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
                       >
-                        <div style={{ position: "relative", width: "100%", boxSizing: "border-box" }} onClick={(e) => e.stopPropagation()}>
+                        <div data-dhs-field-menu="am" style={{ position: "relative", width: "100%", boxSizing: "border-box" }}>
                           <button
                             type="button"
                             disabled={
                               isSectionLocked("customer") || isFieldLocked("customer.accountManager")
                             }
-                            onClick={() => setOpenFieldMenu((prev) => (prev === "am" ? null : "am"))}
+                            onClick={(e) => {
+                              if (openFieldMenu === "am") {
+                                fieldTriggerRef.current = null;
+                                setOpenFieldMenu(null);
+                                setFieldMenuPos(null);
+                              } else {
+                                fieldTriggerRef.current = e.currentTarget;
+                                setFieldMenuPos(
+                                  computeFieldMenuPos(e.currentTarget, allAccountManagers.length + 1)
+                                );
+                                setOpenFieldMenu("am");
+                              }
+                            }}
                             className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
                             style={{
                               width: "100%",
@@ -2589,70 +2791,91 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                 ? "Other (type)"
                                 : customer.accountManager || "Select account manager"}
                             </span>
-                            <svg width="14" height="14" style={{ flexShrink: 0, opacity: 0.7 }} viewBox="0 0 20 20" fill="currentColor">
+                            <svg
+                              width="14"
+                              height="14"
+                              style={{
+                                flexShrink: 0,
+                                opacity: 0.7,
+                                transform: openFieldMenu === "am" ? "rotate(180deg)" : "none",
+                                transition: "transform 150ms ease",
+                              }}
+                              viewBox="0 0 20 20"
+                              fill="currentColor"
+                            >
                               <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                             </svg>
                           </button>
-                          {openFieldMenu === "am" && (
-                            <div
-                              style={{
-                                position: "absolute",
-                                top: "calc(100% + 4px)",
-                                left: 0,
-                                right: 0,
-                                width: "100%",
-                                boxSizing: "border-box",
-                                zIndex: 99999,
-                                backgroundColor: "#ffffff",
-                                opacity: 1,
-                                border: "1px solid #cbd5e1",
-                                borderRadius: "10px",
-                                padding: "5px",
-                                maxHeight: "240px",
-                                overflowY: "auto",
-                                boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
-                              }}
-                            >
-                              {[
-                                ...allAccountManagers.map((m) => ({ value: m.name, label: m.name })),
-                                { value: "Other", label: "Other (type)" },
-                              ].map((opt) => {
-                                const active = Boolean(customer.accountManager) && customer.accountManager === opt.value;
-                                const isHov = hoveredFieldOpt === `am_${opt.value}`;
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    onMouseEnter={() => setHoveredFieldOpt(`am_${opt.value}`)}
-                                    onMouseLeave={() => setHoveredFieldOpt(null)}
-                                    onClick={() => {
-                                      setOpenFieldMenu(null);
-                                      setHoveredFieldOpt(null);
-                                      handleAmChange(opt.value);
-                                    }}
-                                    style={{
-                                      display: "flex",
-                                      width: "100%",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                      borderRadius: "7px",
-                                      padding: "7px 10px",
-                                      textAlign: "left",
-                                      fontSize: "12.5px",
-                                      fontWeight: 600,
-                                      border: "none",
-                                      cursor: "pointer",
-                                      backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
-                                      color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
-                                    }}
-                                  >
-                                    <span>{opt.label}</span>
-                                    {active && <span style={{ fontSize: "11px" }}>✓</span>}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
+                          {openFieldMenu === "am" &&
+                            fieldMenuPos &&
+                            createPortal(
+                              <div
+                                data-dhs-dropdown-panel="true"
+                                style={{
+                                  position: "fixed",
+                                  ...(fieldMenuPos.openUp
+                                    ? { bottom: fieldMenuPos.bottom }
+                                    : { top: fieldMenuPos.top }),
+                                  left: fieldMenuPos.left,
+                                  width: fieldMenuPos.width,
+                                  boxSizing: "border-box",
+                                  zIndex: 10095,
+                                  backgroundColor: "#ffffff",
+                                  opacity: 1,
+                                  border: "1px solid #cbd5e1",
+                                  borderRadius: "10px",
+                                  padding: "5px",
+                                  maxHeight: `${fieldMenuPos.maxHeight || 240}px`,
+                                  overflowY: "auto",
+                                  boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
+                                  ...(fieldMenuPos.hidden
+                                    ? { visibility: "hidden", pointerEvents: "none" }
+                                    : {}),
+                                }}
+                              >
+                                {[
+                                  ...allAccountManagers.map((m) => ({ value: m.name, label: m.name })),
+                                  { value: "Other", label: "Other (type)" },
+                                ].map((opt) => {
+                                  const active = Boolean(customer.accountManager) && customer.accountManager === opt.value;
+                                  const isHov = hoveredFieldOpt === `am_${opt.value}`;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onMouseEnter={() => setHoveredFieldOpt(`am_${opt.value}`)}
+                                      onMouseLeave={() => setHoveredFieldOpt(null)}
+                                      onClick={() => {
+                                        fieldTriggerRef.current = null;
+                                        setOpenFieldMenu(null);
+                                        setFieldMenuPos(null);
+                                        setHoveredFieldOpt(null);
+                                        handleAmChange(opt.value);
+                                      }}
+                                      style={{
+                                        display: "flex",
+                                        width: "100%",
+                                        alignItems: "center",
+                                        justifyContent: "space-between",
+                                        borderRadius: "7px",
+                                        padding: "7px 10px",
+                                        textAlign: "left",
+                                        fontSize: "12.5px",
+                                        fontWeight: 600,
+                                        border: "none",
+                                        cursor: "pointer",
+                                        backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
+                                        color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
+                                      }}
+                                    >
+                                      <span>{opt.label}</span>
+                                      {active && <span style={{ fontSize: "11px" }}>✓</span>}
+                                    </button>
+                                  );
+                                })}
+                              </div>,
+                              document.body
+                            )}
                         </div>
                         <span className="ctl-print hidden font-semibold">
                           {customer.accountManager === "Other"
@@ -2669,9 +2892,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           />
                         )}
                         {errors["customer.accountManager"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.accountManager"]}
-                          </span>
+                          <FieldError msg={errors["customer.accountManager"]} />
                         )}
                       </div>
                     </div>
@@ -2685,21 +2906,33 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.accountManagerEmail"
                         className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
-                          errors["customer.accountManagerEmail"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.accountManagerEmail"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${
                           isFieldLocked("customer.accountManagerEmail")
                             ? "bg-[#f3f0ef] opacity-75"
                             : ""
                         }`}
                       >
-                        <div style={{ position: "relative", width: "100%", boxSizing: "border-box" }} onClick={(e) => e.stopPropagation()}>
+                        <div data-dhs-field-menu="amEmail" style={{ position: "relative", width: "100%", boxSizing: "border-box" }}>
                           <button
                             type="button"
                             disabled={
                               isSectionLocked("customer") ||
                               isFieldLocked("customer.accountManagerEmail")
                             }
-                            onClick={() => setOpenFieldMenu((prev) => (prev === "amEmail" ? null : "amEmail"))}
+                            onClick={(e) => {
+                              if (openFieldMenu === "amEmail") {
+                                fieldTriggerRef.current = null;
+                                setOpenFieldMenu(null);
+                                setFieldMenuPos(null);
+                              } else {
+                                fieldTriggerRef.current = e.currentTarget;
+                                const emailCount =
+                                  allAccountManagers.filter((m) => m.email).length + 1;
+                                setFieldMenuPos(computeFieldMenuPos(e.currentTarget, emailCount));
+                                setOpenFieldMenu("amEmail");
+                              }
+                            }}
                             className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
                             style={{
                               width: "100%",
@@ -2716,72 +2949,93 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                 ? "Other (type)"
                                 : customer.accountManagerEmail || "Select account manager email"}
                             </span>
-                            <svg width="14" height="14" style={{ flexShrink: 0, opacity: 0.7 }} viewBox="0 0 20 20" fill="currentColor">
+                            <svg
+                              width="14"
+                              height="14"
+                              style={{
+                                flexShrink: 0,
+                                opacity: 0.7,
+                                transform: openFieldMenu === "amEmail" ? "rotate(180deg)" : "none",
+                                transition: "transform 150ms ease",
+                              }}
+                              viewBox="0 0 20 20"
+                              fill="currentColor"
+                            >
                               <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                             </svg>
                           </button>
-                          {openFieldMenu === "amEmail" && (
-                            <div
-                              style={{
-                                position: "absolute",
-                                top: "calc(100% + 4px)",
-                                left: 0,
-                                right: 0,
-                                width: "100%",
-                                boxSizing: "border-box",
-                                zIndex: 99999,
-                                backgroundColor: "#ffffff",
-                                opacity: 1,
-                                border: "1px solid #cbd5e1",
-                                borderRadius: "10px",
-                                padding: "5px",
-                                maxHeight: "240px",
-                                overflowY: "auto",
-                                boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
-                              }}
-                            >
-                              {[
-                                ...allAccountManagers
-                                  .filter((m) => m.email)
-                                  .map((m) => ({ value: m.email, label: m.email })),
-                                { value: "Other", label: "Other (type)" },
-                              ].map((opt) => {
-                                const active = Boolean(customer.accountManagerEmail) && customer.accountManagerEmail === opt.value;
-                                const isHov = hoveredFieldOpt === `em_${opt.value}`;
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    onMouseEnter={() => setHoveredFieldOpt(`em_${opt.value}`)}
-                                    onMouseLeave={() => setHoveredFieldOpt(null)}
-                                    onClick={() => {
-                                      setOpenFieldMenu(null);
-                                      setHoveredFieldOpt(null);
-                                      handleAmEmailChange(opt.value);
-                                    }}
-                                    style={{
-                                      display: "flex",
-                                      width: "100%",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                      borderRadius: "7px",
-                                      padding: "7px 10px",
-                                      textAlign: "left",
-                                      fontSize: "12.5px",
-                                      fontWeight: 600,
-                                      border: "none",
-                                      cursor: "pointer",
-                                      backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
-                                      color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
-                                    }}
-                                  >
-                                    <span>{opt.label}</span>
-                                    {active && <span style={{ fontSize: "11px" }}>✓</span>}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
+                          {openFieldMenu === "amEmail" &&
+                            fieldMenuPos &&
+                            createPortal(
+                              <div
+                                data-dhs-dropdown-panel="true"
+                                style={{
+                                  position: "fixed",
+                                  ...(fieldMenuPos.openUp
+                                    ? { bottom: fieldMenuPos.bottom }
+                                    : { top: fieldMenuPos.top }),
+                                  left: fieldMenuPos.left,
+                                  width: fieldMenuPos.width,
+                                  boxSizing: "border-box",
+                                  zIndex: 10095,
+                                  backgroundColor: "#ffffff",
+                                  opacity: 1,
+                                  border: "1px solid #cbd5e1",
+                                  borderRadius: "10px",
+                                  padding: "5px",
+                                  maxHeight: `${fieldMenuPos.maxHeight || 240}px`,
+                                  overflowY: "auto",
+                                  boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
+                                  ...(fieldMenuPos.hidden
+                                    ? { visibility: "hidden", pointerEvents: "none" }
+                                    : {}),
+                                }}
+                              >
+                                {[
+                                  ...allAccountManagers
+                                    .filter((m) => m.email)
+                                    .map((m) => ({ value: m.email, label: m.email })),
+                                  { value: "Other", label: "Other (type)" },
+                                ].map((opt) => {
+                                  const active = Boolean(customer.accountManagerEmail) && customer.accountManagerEmail === opt.value;
+                                  const isHov = hoveredFieldOpt === `em_${opt.value}`;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onMouseEnter={() => setHoveredFieldOpt(`em_${opt.value}`)}
+                                      onMouseLeave={() => setHoveredFieldOpt(null)}
+                                      onClick={() => {
+                                        fieldTriggerRef.current = null;
+                                        setOpenFieldMenu(null);
+                                        setFieldMenuPos(null);
+                                        setHoveredFieldOpt(null);
+                                        handleAmEmailChange(opt.value);
+                                      }}
+                                      style={{
+                                        display: "flex",
+                                        width: "100%",
+                                        alignItems: "center",
+                                        justifyContent: "space-between",
+                                        borderRadius: "7px",
+                                        padding: "7px 10px",
+                                        textAlign: "left",
+                                        fontSize: "12.5px",
+                                        fontWeight: 600,
+                                        border: "none",
+                                        cursor: "pointer",
+                                        backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
+                                        color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
+                                      }}
+                                    >
+                                      <span>{opt.label}</span>
+                                      {active && <span style={{ fontSize: "11px" }}>✓</span>}
+                                    </button>
+                                  );
+                                })}
+                              </div>,
+                              document.body
+                            )}
                         </div>
                         <span className="ctl-print hidden font-semibold">
                           {customer.accountManagerEmail === "Other"
@@ -2800,9 +3054,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           />
                         )}
                         {errors["customer.accountManagerEmail"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.accountManagerEmail"]}
-                          </span>
+                          <FieldError msg={errors["customer.accountManagerEmail"]} />
                         )}
                       </div>
                     </div>
@@ -2813,7 +3065,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.contact"
                         className={`${CLS_VAL} flex-wrap items-center gap-2 md:col-span-3 ${
-                          errors["customer.contact"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.contact"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${
                           isFieldLocked("customer.contact") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
@@ -2844,11 +3096,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             {!ecLocked && (
                               <button
                                 type="button"
-                                className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-xs font-bold text-red-600 hover:bg-red-100"
+                                aria-label="Remove contact"
+                                className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-100"
                                 onClick={() => removeExtraContact(idx)}
                                 title="Remove contact"
                               >
-                                ×
+                                <CloseIcon className="h-3 w-3" />
                               </button>
                             )}
                           </div>
@@ -2870,9 +3123,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           </button>
                         )}
                         {errors["customer.contact"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.contact"]}
-                          </span>
+                          <FieldError msg={errors["customer.contact"]} />
                         )}
                       </div>
                     </div>
@@ -2883,7 +3134,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.email"
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.email"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.email"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${isFieldLocked("customer.email") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <input
@@ -2895,9 +3146,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           onChange={(e) => updateCustomer("email", e.target.value)}
                         />
                         {errors["customer.email"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.email"]}
-                          </span>
+                          <FieldError msg={errors["customer.email"]} />
                         )}
                       </div>
                     </div>
@@ -2908,7 +3157,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.orderRef"
                         className={`${CLS_VAL} flex-wrap ${
-                          errors["customer.orderRef"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.orderRef"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${
                           isFieldLocked("customer.orderRef") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
@@ -2923,16 +3172,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           onChange={(e) => updateCustomer("orderRef", e.target.value)}
                         />
                         {errors["customer.orderRef"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.orderRef"]}
-                          </span>
+                          <FieldError msg={errors["customer.orderRef"]} />
                         )}
                       </div>
                       <div className={CLS_LABEL}>Ticket ID<span className="nocap ml-0.5 text-red-600">*</span></div>
                       <div
                         data-err-key="customer.ticketId"
                         className={`${CLS_VAL} flex-wrap ${
-                          errors["customer.ticketId"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.ticketId"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${
                           isFieldLocked("customer.ticketId") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
@@ -2947,9 +3194,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           onChange={(e) => updateCustomer("ticketId", e.target.value)}
                         />
                         {errors["customer.ticketId"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.ticketId"]}
-                          </span>
+                          <FieldError msg={errors["customer.ticketId"]} />
                         )}
                       </div>
                     </div>
@@ -2960,7 +3205,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="customer.serviceType"
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.serviceType"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["customer.serviceType"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${
                           isFieldLocked("customer.serviceType") ? "bg-[#f3f0ef] opacity-75" : ""
                         }`}
@@ -2975,9 +3220,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           onChange={(e) => updateCustomer("serviceType", e.target.value)}
                         />
                         {errors["customer.serviceType"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.serviceType"]}
-                          </span>
+                          <FieldError msg={errors["customer.serviceType"]} />
                         )}
                       </div>
                     </div>
@@ -2994,7 +3237,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         data-err-key={salesCreateView ? undefined : "customer.deliveryDate"}
                         className={`${CLS_VAL} flex-wrap md:col-span-3 ${
                           !salesCreateView && errors["customer.deliveryDate"]
-                            ? "bg-red-50 ring-1 ring-inset ring-red-400"
+                            ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
                             : ""
                         } ${
                           salesCreateView || isFieldLocked("customer.deliveryDate")
@@ -3002,16 +3245,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             : ""
                         }`}
                       >
-                        <input
-                          type="date"
-                          className={CLS_SELECT}
+                        <DatePicker
                           value={salesCreateView ? "" : customer.deliveryDate}
+                          placeholder={salesCreateView ? "Support Team" : "Select delivery date"}
                           disabled={
                             salesCreateView ||
                             isSectionLocked("customer") ||
                             isFieldLocked("customer.deliveryDate")
                           }
-                          onChange={(e) => updateCustomer("deliveryDate", e.target.value)}
+                          onChange={(val) => updateCustomer("deliveryDate", val)}
                         />
                         {salesCreateView && (
                           <span className="nocap rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
@@ -3019,12 +3261,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           </span>
                         )}
                         <span className="ctl-print hidden font-semibold">
-                          {customer.deliveryDate}
+                          {formatIsoToDisplay(customer.deliveryDate)}
                         </span>
                         {!salesCreateView && errors["customer.deliveryDate"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["customer.deliveryDate"]}
-                          </span>
+                          <FieldError msg={errors["customer.deliveryDate"]} />
                         )}
                       </div>
                     </div>
@@ -3196,7 +3436,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.hostName`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center gap-1 ${
-                            hostErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            hostErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.hostName`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <div className="ctl-input flex w-full items-center gap-1.5">
@@ -3276,9 +3516,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
                           <span className="ctl-print hidden font-semibold">{vm.hostName}</span>
                           {hostErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {hostErr}
-                            </span>
+                            <FieldError msg={hostErr} />
                           )}
                         </div>
 
@@ -3291,7 +3529,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.os`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center ${
-                            osErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            osErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.os`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
@@ -3325,9 +3563,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             />
                           )}
                           {osErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {osErr}
-                            </span>
+                            <FieldError msg={osErr} />
                           )}
                         </div>
                       </div>
@@ -3338,7 +3574,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div className={CLS_LABEL}>
                           Public IP address<span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div data-err-key={`vm.${index}.publicIp`} className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""} ${isFieldLocked(`vm.${vm.id}.publicIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
+                        <div data-err-key={`vm.${index}.publicIp`} className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""} ${isFieldLocked(`vm.${vm.id}.publicIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
                           <input
                             className={CLS_INPUT}
                             placeholder="Public IP Address"
@@ -3347,14 +3583,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "publicIp", e.target.value)}
                           />
                           {pubIpErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {pubIpErr}
-                            </span>
+                            <FieldError msg={pubIpErr} />
                           )}
                         </div>
 
                         <div className={CLS_LABEL}>Private IP address<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div data-err-key={`vm.${index}.privateIp`} className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""} ${isFieldLocked(`vm.${vm.id}.privateIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
+                        <div data-err-key={`vm.${index}.privateIp`} className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""} ${isFieldLocked(`vm.${vm.id}.privateIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
                           <input
                             className={CLS_INPUT}
                             placeholder="Private IP Address"
@@ -3363,9 +3597,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "privateIp", e.target.value)}
                           />
                           {privIpErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {privIpErr}
-                            </span>
+                            <FieldError msg={privIpErr} />
                           )}
                         </div>
                       </div>
@@ -3380,7 +3612,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.cpu`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center ${
-                            cpuErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            cpuErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.cpu`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
@@ -3410,9 +3642,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             />
                           )}
                           {cpuErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {cpuErr}
-                            </span>
+                            <FieldError msg={cpuErr} />
                           )}
                         </div>
 
@@ -3422,7 +3652,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.ram`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center ${
-                            ramErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            ramErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.ram`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
@@ -3452,9 +3682,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             />
                           )}
                           {ramErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {ramErr}
-                            </span>
+                            <FieldError msg={ramErr} />
                           )}
                         </div>
                       </div>
@@ -3467,7 +3695,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.storage`}
                           className={`${CLS_VAL} flex-wrap ${
-                            storageErr ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            storageErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           }`}
                         >
                           <span
@@ -3478,9 +3706,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             {totalStorage || "Auto-calculated from Drives"}
                           </span>
                           {storageErr && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {storageErr}
-                            </span>
+                            <FieldError msg={storageErr} />
                           )}
                         </div>
                         {!salesCreateView && (
@@ -3489,7 +3715,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.customerId`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.customerId`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.customerId`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.customerId`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3500,9 +3726,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "customerId", e.target.value)}
                           />
                           {errors[`vm.${index}.customerId`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.customerId`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.customerId`]} />
                           )}
                         </div>
                         </>
@@ -3576,11 +3800,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                 {vm.drives.length > 1 && !driveLocked && (
                                   <button
                                     type="button"
-                                    className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm font-bold text-red-600 hover:bg-red-50"
+                                    aria-label="Remove drive"
+                                    className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-100"
                                     onClick={() => removeVmDrive(index, dIdx)}
                                     title="Remove drive"
                                   >
-                                    ×
+                                    <CloseIcon className="h-3 w-3" />
                                   </button>
                                 )}
                               </div>
@@ -3623,7 +3848,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           data-err-key={`vm.${index}.countriesAllowed`}
                           className={`relative flex min-w-0 flex-col items-start justify-center gap-1.5 px-3 py-2 text-[13.5px] md:col-span-3 ${
                             countriesErr
-                              ? "bg-red-50 ring-1 ring-inset ring-red-400"
+                              ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
                               : isFieldLocked(`vm.${vm.id}.countriesAllowed`)
                               ? "bg-[#f3f0ef] opacity-75"
                               : "bg-white"
@@ -3661,9 +3886,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                   {vm.countriesAllowed || "—"}
                                 </div>
                                 {countriesErr && (
-                                  <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                                    {countriesErr}
-                                  </span>
+                                  <FieldError msg={countriesErr} />
                                 )}
                               </>
                             );
@@ -3720,7 +3943,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.username`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.username`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.username`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.username`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3731,16 +3954,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "username", e.target.value)}
                           />
                           {errors[`vm.${index}.username`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.username`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.username`]} />
                           )}
                         </div>
                         <div className={CLS_LABEL}>Password<span className="nocap ml-0.5 text-red-600">*</span></div>
                         <div
                           data-err-key={`vm.${index}.password`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.password`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.password`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.password`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3751,9 +3972,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "password", e.target.value)}
                           />
                           {errors[`vm.${index}.password`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.password`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.password`]} />
                           )}
 
                         </div>
@@ -3764,7 +3983,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.remoteAccess`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.remoteAccess`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.remoteAccess`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.remoteAccess`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <select
@@ -3780,16 +3999,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           </select>
                           <span className="ctl-print hidden font-semibold">{vm.remoteAccess}</span>
                           {errors[`vm.${index}.remoteAccess`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.remoteAccess`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.remoteAccess`]} />
                           )}
                         </div>
                         <div className={CLS_LABEL}>RDP port<span className="nocap ml-0.5 text-red-600">*</span></div>
                         <div
                           data-err-key={`vm.${index}.rdpPort`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.rdpPort`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.rdpPort`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.rdpPort`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3800,9 +4017,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "rdpPort", e.target.value)}
                           />
                           {errors[`vm.${index}.rdpPort`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.rdpPort`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.rdpPort`]} />
                           )}
                         </div>
                       </div>
@@ -3812,7 +4027,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.controlPanel`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.controlPanel`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.controlPanel`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.controlPanel`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3823,16 +4038,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "controlPanel", e.target.value)}
                           />
                           {errors[`vm.${index}.controlPanel`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.controlPanel`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.controlPanel`]} />
                           )}
                         </div>
                         <div className={CLS_LABEL}>SQL user<span className="nocap ml-0.5 text-red-600">*</span></div>
                         <div
                           data-err-key={`vm.${index}.sqlUser`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.sqlUser`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.sqlUser`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.sqlUser`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3843,9 +4056,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "sqlUser", e.target.value)}
                           />
                           {errors[`vm.${index}.sqlUser`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.sqlUser`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.sqlUser`]} />
                           )}
                         </div>
                       </div>
@@ -3855,7 +4066,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         <div
                           data-err-key={`vm.${index}.sqlPassword`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.sqlPassword`] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                            errors[`vm.${index}.sqlPassword`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                           } ${isFieldLocked(`vm.${vm.id}.sqlPassword`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3870,9 +4081,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             onChange={(e) => updateVm(index, "sqlPassword", e.target.value)}
                           />
                           {errors[`vm.${index}.sqlPassword`] && (
-                            <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                              {errors[`vm.${index}.sqlPassword`]}
-                            </span>
+                            <FieldError msg={errors[`vm.${index}.sqlPassword`]} />
                           )}
                         </div>
                         <div className={CLS_LABEL}>Server status</div>
@@ -3920,7 +4129,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="security.antivirus"
                         className={`${CLS_VAL} flex-wrap ${
-                          errors["security.antivirus"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["security.antivirus"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${isFieldLocked("security.antivirus") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
@@ -3935,9 +4144,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         </select>
                         <span className="ctl-print hidden font-semibold">{security.antivirus}</span>
                         {errors["security.antivirus"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["security.antivirus"]}
-                          </span>
+                          <FieldError msg={errors["security.antivirus"]} />
                         )}
                       </div>
                       <div className={CLS_LABEL}>
@@ -3946,7 +4153,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="security.monitoring"
                         className={`${CLS_VAL} flex-wrap ${
-                          errors["security.monitoring"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["security.monitoring"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${isFieldLocked("security.monitoring") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
@@ -3961,9 +4168,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         </select>
                         <span className="ctl-print hidden font-semibold">{security.monitoring}</span>
                         {errors["security.monitoring"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["security.monitoring"]}
-                          </span>
+                          <FieldError msg={errors["security.monitoring"]} />
                         )}
                       </div>
                     </div>
@@ -3976,7 +4181,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="security.firewallProtection"
                         className={`${CLS_VAL} flex-wrap ${
-                          errors["security.firewallProtection"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["security.firewallProtection"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${isFieldLocked("security.firewallProtection") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
@@ -3994,9 +4199,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           {security.firewallProtection}
                         </span>
                         {errors["security.firewallProtection"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["security.firewallProtection"]}
-                          </span>
+                          <FieldError msg={errors["security.firewallProtection"]} />
                         )}
                       </div>
                       <div className={CLS_LABEL}>
@@ -4005,7 +4208,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       <div
                         data-err-key="security.rdpSshAccess"
                         className={`${CLS_VAL} flex-wrap ${
-                          errors["security.rdpSshAccess"] ? "bg-red-50 ring-1 ring-inset ring-red-400" : ""
+                          errors["security.rdpSshAccess"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
                         } ${isFieldLocked("security.rdpSshAccess") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
                         <select
@@ -4022,9 +4225,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           {security.rdpSshAccess}
                         </span>
                         {errors["security.rdpSshAccess"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["security.rdpSshAccess"]}
-                          </span>
+                          <FieldError msg={errors["security.rdpSshAccess"]} />
                         )}
                       </div>
                     </div>
@@ -4167,7 +4368,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         data-err-key="security.serviceTenure"
                         className={`${CLS_VAL} flex-wrap gap-2 ${
                           errors["security.serviceTenure"]
-                            ? "bg-red-50 ring-1 ring-inset ring-red-400"
+                            ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
                             : ""
                         } ${isFieldLocked("security.serviceTenure") ? "bg-[#f3f0ef] opacity-75" : ""}`}
                       >
@@ -4201,9 +4402,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           </label>
                         )}
                         {errors["security.serviceTenure"] && (
-                          <span className="nocap w-full text-[11px] font-semibold text-red-700">
-                            {errors["security.serviceTenure"]}
-                          </span>
+                          <FieldError msg={errors["security.serviceTenure"]} />
                         )}
                       </div>
                     </div>
@@ -4472,14 +4671,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           </div>
 
                           <div className="mt-2.5 mb-1 text-xs font-bold text-[#6b6b6b]">Date:</div>
-                          <input
-                            type="date"
-                            className={CLS_SELECT}
+                          <DatePicker
                             value={acceptance.date}
+                            placeholder="Select acceptance date"
                             disabled={isSectionLocked("acceptance") || isFieldLocked("acceptance.date")}
-                            onChange={(e) => updateAcceptance("date", e.target.value)}
+                            onChange={(val) => updateAcceptance("date", val)}
                           />
-                          <span className="ctl-print hidden font-semibold">{acceptance.date}</span>
+                          <span className="ctl-print hidden font-semibold">{formatIsoToDisplay(acceptance.date)}</span>
                         </div>
                       </div>
 
@@ -5214,50 +5412,129 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </button>
             )}
 
-            {!isSalesMode && adminUser && (
-              <div
-                className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 ${
-                  isSalesCreateMode
-                    ? "border-emerald-400/20 bg-emerald-500/10"
-                    : "border-white/10 bg-white/[0.05]"
-                }`}
-                title={`${adminUser?.name || adminUser?.fullName || adminUser?.username || adminUser?.email || "User"} (${isSuperUser ? "Super Admin" : adminUser?.role || "User"})`}
-              >
+            {!isSalesMode && adminUser && (() => {
+              const ownerEmail = String(
+                import.meta.env.VITE_OWNER_EMAIL || "tshubhamucem@gmail.com"
+              )
+                .trim()
+                .toLowerCase();
+              const isOwnerUser = Boolean(
+                adminUser?.isPrimarySuperAdmin ||
+                  String(adminUser?.email || "").trim().toLowerCase() === ownerEmail
+              );
+              const genericOwnerSet = new Set([
+                "project owner",
+                "project_owner",
+                "owner",
+                "super admin",
+                "super_admin",
+                "super_user",
+                "admin",
+              ]);
+              const envOwnerName = String(import.meta.env.VITE_OWNER_NAME || "").trim();
+              const rawCandidates = [
+                adminUser?.name,
+                adminUser?.fullName,
+                adminUser?.username,
+              ];
+              let headerDisplayName = "";
+              for (const c of rawCandidates) {
+                const clean = String(c || "").trim();
+                if (!clean) continue;
+                if (isOwnerUser && genericOwnerSet.has(clean.toLowerCase())) continue;
+                headerDisplayName = clean;
+                break;
+              }
+              if (!headerDisplayName) {
+                headerDisplayName = isOwnerUser
+                  ? envOwnerName && !genericOwnerSet.has(envOwnerName.toLowerCase())
+                    ? envOwnerName
+                    : "Shubham"
+                  : adminUser?.email || "User";
+              }
+              const headerInitial = headerDisplayName.trim().slice(0, 1).toUpperCase() || "U";
+              const roleLabel = isOwnerUser
+                ? "Owner · Primary Super Admin"
+                : isSuperUser
+                ? "Super Admin"
+                : isSalesCreateMode
+                ? "Sales Team"
+                : "System Admin";
+
+              return (
                 <div
-                  className={`flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full text-[11px] font-extrabold text-white shadow-xs ${
-                    isSalesCreateMode
-                      ? "bg-emerald-600"
+                  className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-2 transition ${
+                    isOwnerUser
+                      ? "border-amber-400/55 bg-gradient-to-r from-[#1c1508] via-[#2b1f0b] to-[#171209] shadow-[0_0_16px_rgba(245,158,11,0.22)] ring-1 ring-amber-300/20"
+                      : isSalesCreateMode
+                      ? "border-emerald-400/25 bg-emerald-500/10"
                       : isSuperUser
-                      ? "bg-gradient-to-br from-dhs-red to-amber-600"
-                      : "bg-dhs-red"
+                      ? "border-amber-400/30 bg-white/[0.06]"
+                      : "border-white/10 bg-white/[0.05]"
                   }`}
+                  title={`${headerDisplayName} (${roleLabel})`}
                 >
-                  {String(
-                    adminUser?.name ||
-                      adminUser?.fullName ||
-                      adminUser?.username ||
-                      adminUser?.email ||
-                      "U"
-                  )
-                    .trim()
-                    .slice(0, 1)
-                    .toUpperCase()}
-                </div>
-                <span className="hidden max-w-[100px] truncate text-[11.5px] font-bold text-gray-100 xl:inline">
-                  {adminUser?.name || adminUser?.fullName || adminUser?.username || "User"}
-                </span>
-                {onLogout && (
-                  <button
-                    type="button"
-                    title="Logout"
-                    className="ml-0.5 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-bold text-gray-300 transition hover:bg-red-500/25 hover:text-red-200"
-                    onClick={handleRequestLogout}
+                  <div
+                    className={`relative flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full text-[11px] font-black leading-none shadow-xs ${
+                      isOwnerUser
+                        ? "bg-gradient-to-br from-amber-200 via-amber-400 to-orange-500 text-[#1b1102] ring-2 ring-amber-300/70 shadow-[0_0_10px_rgba(251,191,36,0.45)]"
+                        : isSalesCreateMode
+                        ? "bg-emerald-600 text-white"
+                        : isSuperUser
+                        ? "bg-gradient-to-br from-dhs-red to-amber-500 text-white ring-1 ring-amber-300/40"
+                        : "bg-dhs-red text-white"
+                    }`}
                   >
-                    Logout
-                  </button>
-                )}
-              </div>
-            )}
+                    <span>{headerInitial}</span>
+                    {isOwnerUser && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#18130a] ring-1 ring-amber-300/80 shadow-xs"
+                      >
+                        <svg className="h-2.5 w-2.5 text-amber-300" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm14 3a1 1 0 01-1 1H6a1 1 0 01-1-1v-1h14v1z" />
+                        </svg>
+                      </span>
+                    )}
+                  </div>
+                  <div className="hidden items-center gap-1.5 lg:flex">
+                    <span
+                      className={`max-w-[115px] truncate text-[11.5px] font-extrabold ${
+                        isOwnerUser ? "text-amber-50" : "text-gray-100"
+                      }`}
+                    >
+                      {headerDisplayName}
+                    </span>
+                    {isOwnerUser ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-1.5 py-[1.5px] text-[8.5px] font-black uppercase tracking-[0.08em] text-[#1c1204] shadow-xs">
+                        <svg className="h-2.5 w-2.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm14 3a1 1 0 01-1 1H6a1 1 0 01-1-1v-1h14v1z" />
+                        </svg>
+                        OWNER
+                      </span>
+                    ) : isSuperUser ? (
+                      <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-1.5 py-[1px] text-[8.5px] font-extrabold uppercase tracking-wider text-amber-200">
+                        SUPER
+                      </span>
+                    ) : null}
+                  </div>
+                  {onLogout && (
+                    <button
+                      type="button"
+                      title="Logout"
+                      className={`ml-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold transition ${
+                        isOwnerUser
+                          ? "border border-amber-400/25 bg-amber-500/15 text-amber-100 hover:border-red-400/40 hover:bg-red-500/25 hover:text-red-100"
+                          : "bg-white/[0.08] text-gray-300 hover:bg-red-500/25 hover:text-red-200"
+                      }`}
+                      onClick={handleRequestLogout}
+                    >
+                      Logout
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {!isSalesMode && !adminUser && onLogout && (
               <button
@@ -5345,11 +5622,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             )}
             <button
               type="button"
+              aria-label="Dismiss"
               title="Dismiss"
-              className="rounded-lg border border-dhs-border bg-[#faf8f7] px-2.5 py-1.5 text-[11px] font-bold text-dhs-dark transition hover:bg-gray-100"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-dhs-border bg-[#faf8f7] text-dhs-dark transition hover:border-red-200 hover:bg-red-50 hover:text-dhs-red"
               onClick={() => setLastDownloadInfo(null)}
             >
-              ✕
+              <CloseIcon className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -5688,15 +5966,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           canDeleteAll={Boolean(
             isSuperUser ||
               adminUser?.canDeleteAll ||
-              adminUser?.canDeleteDelivered ||
-              (() => {
-                try {
-                  const m = JSON.parse(localStorage.getItem("dhs_user_delete_perms_v1") || "{}") || {};
-                  return Boolean(m[String(adminUser?.email || "").trim().toLowerCase()]);
-                } catch {
-                  return false;
-                }
-              })()
+              adminUser?.canDeleteDelivered
           )}
           onDeleteAll={executeDeleteAll}
         />
@@ -5725,19 +5995,21 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       <div className="nocap fixed right-4 bottom-5 z-[150] flex flex-col gap-1.5">
         <button
           type="button"
+          aria-label="Scroll to top"
           title="Scroll to top"
-          className="flex h-9 w-9 items-center justify-center rounded-md border border-[#2b2d38] bg-[#16171d]/90 text-sm font-bold text-white shadow-lg transition hover:border-dhs-red hover:bg-dhs-red"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2b2d38] bg-[#16171d]/90 text-white shadow-lg transition hover:border-dhs-red hover:bg-dhs-red"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
         >
-          ↑
+          <ArrowUpIcon className="h-4 w-4" />
         </button>
         <button
           type="button"
+          aria-label="Scroll to bottom"
           title="Scroll to bottom"
-          className="flex h-9 w-9 items-center justify-center rounded-md border border-[#2b2d38] bg-[#16171d]/90 text-sm font-bold text-white shadow-lg transition hover:border-dhs-red hover:bg-dhs-red"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2b2d38] bg-[#16171d]/90 text-white shadow-lg transition hover:border-dhs-red hover:bg-dhs-red"
           onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" })}
         >
-          ↓
+          <ArrowDownIcon className="h-4 w-4" />
         </button>
       </div>
 
@@ -5759,10 +6031,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </div>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={closeAllModals}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -5991,13 +6264,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <h3 className="m-0 text-base font-extrabold">Set Up Local Excel Auto-Log</h3>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={() => {
                   setPendingDownload(null);
                   closeAllModals();
                 }}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -6075,13 +6349,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <h3 className="m-0 text-base font-extrabold">Unable to Link Selected Sheet</h3>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={() => {
                   setPendingDownload(null);
                   closeAllModals();
                 }}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -6174,10 +6449,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   </div>
                   <button
                     type="button"
-                    className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                    aria-label="Close"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                     onClick={closeAllModals}
                   >
-                    ×
+                    <CloseIcon className="h-3.5 w-3.5" />
                   </button>
                 </div>
 
@@ -6263,10 +6539,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <h3 className="m-0 text-sm font-extrabold tracking-wide">PORTAL MENU</h3>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={closeAllModals}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2 p-4">
@@ -6356,14 +6633,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <h3 className="m-0 text-base font-extrabold">{confirmModal.title}</h3>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={() => {
                   const back = confirmModal.returnTo;
                   setConfirmModal(null);
                   setActiveModal(back || null);
                 }}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
             <div className="p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
@@ -6435,10 +6713,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <h3 className="m-0 text-base font-extrabold">{dbErrorModal.title}</h3>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={closeAllModals}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
             <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
@@ -6496,10 +6775,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </div>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={closeAllModals}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -6697,10 +6977,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <button
                 type="button"
                 aria-label="Close"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={dismissSalesSubmittedModal}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
             <div className="space-y-3 p-5 text-xs leading-relaxed text-[#2e2e2e]">
@@ -6761,6 +7041,136 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         </div>
       )}
 
+      {/* === Required Fields Validation Warning Dialog === */}
+      {activeModal === "validation-warning" && validationAlert && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dhsValidationAlertTitle"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10020] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
+          onClick={() => {
+            const firstKey = validationAlert.items?.[0]?.key;
+            closeAllModals(true);
+            if (firstKey) scrollToErrorKey(firstKey);
+          }}
+        >
+          <div
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200/80 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b-[3px] border-rose-500 bg-gradient-to-r from-[#181922] via-[#26161b] to-[#181922] px-5 py-4 text-white">
+              <div className="flex items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/40">
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                </span>
+                <div>
+                  <h3 id="dhsValidationAlertTitle" className="m-0 text-[15px] font-extrabold tracking-tight text-white">
+                    {validationAlert.mode === "sales"
+                      ? "Required Fields Missing — Cannot Submit"
+                      : "Incomplete Form — Required Fields Missing"}
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-rose-200/90">
+                    {validationAlert.count}{" "}
+                    {validationAlert.count === 1 ? "required field needs" : "required fields need"} your attention
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white transition hover:bg-rose-500"
+                onClick={() => {
+                  const firstKey = validationAlert.items?.[0]?.key;
+                  closeAllModals(true);
+                  if (firstKey) scrollToErrorKey(firstKey);
+                }}
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-5">
+              <div className="rounded-xl border border-rose-200/80 bg-rose-50/75 px-3.5 py-2.5 text-xs leading-relaxed text-rose-950">
+                {validationAlert.mode === "sales" ? (
+                  <>
+                    Please fill in all mandatory fields marked with{" "}
+                    <span className="font-extrabold text-rose-600">(*)</span> before submitting your VM request.{" "}
+                    <span className="font-bold">
+                      This form will not be submitted until every required detail is completed.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Please complete all mandatory fields marked with{" "}
+                    <span className="font-extrabold text-rose-600">(*)</span> before downloading or exporting the report.
+                  </>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                  <span>Pending Required Fields</span>
+                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                    Click any field to jump
+                  </span>
+                </div>
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {validationAlert.items.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => {
+                        closeAllModals(true);
+                        scrollToErrorKey(item.key);
+                      }}
+                      className="group flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200/90 bg-slate-50/70 px-3 py-2 text-left transition hover:border-rose-300 hover:bg-rose-50/70"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-dhs-dark">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />
+                          <span className="truncate">{item.label}</span>
+                        </div>
+                        <div className="mt-0.5 pl-3 text-[11px] font-medium text-rose-700">
+                          {item.message}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-slate-600 transition group-hover:border-rose-300 group-hover:text-rose-700">
+                        Fill →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              <button
+                type="button"
+                className="rounded-lg border border-[#d9d2d0] bg-white px-3.5 py-2 text-xs font-bold text-dhs-dark transition hover:bg-gray-50"
+                onClick={() => closeAllModals(true)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-gradient-to-r from-rose-600 to-dhs-red px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:from-rose-700 hover:to-dhs-redHover"
+                onClick={() => {
+                  const firstKey = validationAlert.items?.[0]?.key;
+                  closeAllModals(true);
+                  if (firstKey) scrollToErrorKey(firstKey);
+                }}
+              >
+                Fill Required Fields →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* === Add New Organization Account Manager Modal (Name <-> Email Linked) === */}
       {addAmModalOpen && canAddAccountManager && (
         <div
@@ -6791,10 +7201,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </div>
               <button
                 type="button"
-                className="flex h-7 w-7 items-center justify-center rounded bg-white/15 text-lg text-white hover:bg-dhs-red"
+                aria-label="Close"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                 onClick={() => setAddAmModalOpen(false)}
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
 

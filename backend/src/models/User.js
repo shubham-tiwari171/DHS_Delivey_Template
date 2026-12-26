@@ -4,9 +4,10 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, trim: true, default: "" },
     fullName: { type: String, trim: true, default: "" },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     username: { type: String, unique: true, sparse: true, trim: true },
     passwordHash: { type: String, default: null },
+    googleSub: { type: String, default: "" },
     authProvider: {
       type: String,
       enum: ["google", "local"],
@@ -21,7 +22,7 @@ const userSchema = new mongoose.Schema(
     requestedRole: { type: String, default: "" },
     role: {
       type: String,
-      enum: ["UNASSIGNED", "SALES", "USER", "SUPPORT", "SYSTEM_ADMIN", "SUPER_USER", "SUPER_ADMIN"],
+      enum: ["PENDING", "UNASSIGNED", "SALES", "USER", "SUPPORT", "SYSTEM_ADMIN", "SUPER_USER", "SUPER_ADMIN"],
       default: "UNASSIGNED",
     },
     status: {
@@ -29,6 +30,11 @@ const userSchema = new mongoose.Schema(
       enum: ["PENDING", "APPROVED", "DISABLED"],
       default: "PENDING",
     },
+    isPrimarySuperAdmin: { type: Boolean, default: false },
+    canDeleteAll: { type: Boolean, default: false },
+    canDeleteDelivered: { type: Boolean, default: false },
+    approvedBy: { type: String, default: "" },
+    approvedAt: { type: Date, default: null },
     lastLoginAt: { type: Date, default: null },
   },
   {
@@ -37,5 +43,5 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-export const User = mongoose.model("User", userSchema);
+export const User = mongoose.models.User || mongoose.model("User", userSchema);
 export default User;

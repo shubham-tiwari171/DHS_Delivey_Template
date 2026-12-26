@@ -110,7 +110,7 @@ export default function LoginModal({ apiBase = 'http://localhost:5000/api', onLo
                 <button
                   type="button"
                   onClick={() => setShowPass(!showPass)}
-                  className="absolute right-3 top-2 text-xs font-semibold text-gray-500"
+                  className="absolute inset-y-0 right-2.5 my-auto flex items-center text-xs font-semibold text-gray-500 hover:text-gray-800" style={{ transform: "none" }}
                 >
                   {showPass ? 'Hide' : 'Show'}
                 </button>

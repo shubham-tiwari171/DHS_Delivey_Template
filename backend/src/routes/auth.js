@@ -1,9 +1,24 @@
 import express from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
 import LoginLog from "../models/LoginLog.js";
+import {
+  authenticateSession,
+  requireSuperAdmin,
+} from "../middleware/auth.js";
+import { enforceOwnerAuthority } from "../middleware/ownerGuard.js";
+import {
+  signSessionToken,
+  verifyPasswordCredentials,
+} from "../utils/authTokens.js";
+import {
+  ensureOwnerOnGoogleLogin,
+  ensureOwnerOnLocalLogin,
+  isOwnerEmail,
+  isOwnerIdentifier,
+  resolveOwnerDisplayName,
+} from "../utils/ownerBootstrap.js";
 
 const router = express.Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -14,35 +29,66 @@ const getSuperAdminEmails = () =>
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 
-const signToken = (user) =>
-  jwt.sign(
-    {
-      id: String(user._id),
-      sub: String(user._id),
-      email: user.email,
-      username: user.username || user.email,
-      name: user.name || user.fullName || user.username || "",
-      role: user.role,
-    },
-    process.env.AUTH_SESSION_SECRET || "dhs-portal-secret-2026",
-    { expiresIn: "7d" }
-  );
+const normalizeRole = (role) => {
+  const r = String(role || "").toUpperCase();
+  if (r === "SUPER_ADMIN") return "SUPER_USER";
+  if (r === "SYSTEM_ADMIN") return "USER";
+  return r;
+};
 
-const sanitizeUser = (user) => ({
-  id: String(user._id),
-  _id: String(user._id),
-  name: user.name || user.fullName || user.username || user.email,
-  fullName: user.fullName || user.name || "",
-  email: user.email,
-  username: user.username || "",
-  authProvider: user.authProvider || "local",
-  requestedTeam: user.requestedTeam || "None",
-  requestedRole: user.requestedRole || "",
-  role: user.role,
-  status: user.status,
-  lastLoginAt: user.lastLoginAt,
-  createdAt: user.createdAt,
-});
+const signToken = (user, provider = "") => {
+  const email = String(user.email || "").trim().toLowerCase();
+  const owner = Boolean(user.isPrimarySuperAdmin) || isOwnerEmail(email);
+  const role = owner ? "SUPER_USER" : normalizeRole(user.role || "UNASSIGNED");
+  const status = owner ? "APPROVED" : user.status || "APPROVED";
+  const ownerDisplayName = owner
+    ? resolveOwnerDisplayName({ existingName: user.name || user.fullName || "" })
+    : "";
+  return signSessionToken({
+    id: user._id ? String(user._id) : "",
+    sub: email || (user._id ? String(user._id) : user.username || ""),
+    email,
+    username: user.username || (owner ? ownerDisplayName : user.email || ""),
+    name: owner ? ownerDisplayName : user.name || user.fullName || user.username || "",
+    picture: "",
+    role,
+    status,
+    isPrimarySuperAdmin: owner,
+    provider: provider || user.authProvider || "local",
+  });
+};
+
+const sanitizeUser = (user) => {
+  const email = String(user.email || "").trim().toLowerCase();
+  const owner = Boolean(user.isPrimarySuperAdmin) || isOwnerEmail(email);
+  const role = owner ? "SUPER_USER" : normalizeRole(user.role);
+  const status = owner ? "APPROVED" : user.status;
+  const isSuper = role === "SUPER_USER";
+  const ownerDisplayName = owner
+    ? resolveOwnerDisplayName({ existingName: user.name || user.fullName || "" })
+    : "";
+  return {
+    id: String(user._id),
+    _id: String(user._id),
+    name: owner ? ownerDisplayName : user.name || user.fullName || user.username || email,
+    fullName: owner ? ownerDisplayName : user.fullName || user.name || "",
+    email,
+    username: user.username || "",
+    picture: "",
+    authProvider: user.authProvider || "local",
+    requestedTeam: user.requestedTeam || "None",
+    requestedRole: user.requestedRole || "",
+    role,
+    status,
+    isPrimarySuperAdmin: owner,
+    canDeleteAll: Boolean(owner || isSuper || user.canDeleteAll),
+    canDeleteDelivered: Boolean(owner || isSuper || user.canDeleteDelivered),
+    approvedBy: user.approvedBy || "",
+    approvedAt: user.approvedAt || null,
+    lastLoginAt: user.lastLoginAt,
+    createdAt: user.createdAt,
+  };
+};
 
 const recordLog = async ({ user, email, username = "", authProvider, loginStatus, req }) => {
   try {
@@ -61,7 +107,7 @@ const recordLog = async ({ user, email, username = "", authProvider, loginStatus
           userId: user?._id || null,
           email: cleanEmail || cleanUsername || "unknown",
           username: cleanUsername,
-          authProvider,
+          authProvider: authProvider === "google" ? "google" : "local",
           roleAtLogin: user?.role || "UNASSIGNED",
           loginStatus,
           ipAddress: req.ip || req.headers["x-forwarded-for"] || "",
@@ -91,6 +137,14 @@ router.post("/signup", async (req, res) => {
     const cleanEmail = String(email).trim().toLowerCase();
     const cleanUsername = String(username).trim();
     const cleanName = String(fullName).trim();
+
+    if (isOwnerEmail(cleanEmail) || isOwnerIdentifier(cleanUsername)) {
+      return res.status(403).json({
+        ok: false,
+        error: "This email or username is reserved for the Project Owner.",
+        message: "This email or username is reserved for the Project Owner.",
+      });
+    }
 
     const existing = await User.findOne({
       $or: [{ email: cleanEmail }, { username: cleanUsername }],
@@ -153,20 +207,72 @@ router.post("/signup", async (req, res) => {
   }
 });
 
-// 2. NORMAL USERNAME / PASSWORD LOGIN (MongoDB local users)
+// 2. NORMAL USERNAME / PASSWORD LOGIN (MongoDB local users + Project Owner Auto-Bootstrap)
 router.post("/local-login", async (req, res) => {
   try {
-    const { username, password } = req.body || {};
-    const identifier = String(username || "").trim();
+    const rawIdentifier = req.body?.username ?? req.body?.email ?? "";
+    const password = String(req.body?.password || "");
+    const identifier = String(rawIdentifier).trim();
     if (!identifier || !password) {
       return res.status(400).json({ ok: false, error: "Please enter both username and password." });
     }
 
+    // 2a. Project Owner auto-bootstrap / password login (works on fresh empty DB & any browser)
+    const ownerDoc = await ensureOwnerOnLocalLogin({
+      identifier,
+      password,
+      hashPassword: (plain) => bcrypt.hash(plain, 10),
+      verifyPassword: (plain, hash) => bcrypt.compare(plain, hash),
+    });
+
+    if (ownerDoc) {
+      await recordLog({
+        user: ownerDoc,
+        email: ownerDoc.email,
+        username: ownerDoc.username,
+        authProvider: "local",
+        loginStatus: "SUCCESS",
+        req,
+      });
+      const token = signToken(ownerDoc, "local");
+      const outUser = sanitizeUser(ownerDoc);
+      const payload = { status: "APPROVED", token, user: outUser };
+      return res.json({ ok: true, data: payload, ...payload });
+    }
+
+    // 2b. Standard MongoDB local user login
+    const lowerId = identifier.toLowerCase();
     const user = await User.findOne({
-      $or: [{ username: identifier }, { email: identifier.toLowerCase() }],
+      $or: [{ username: identifier }, { username: lowerId }, { email: lowerId }],
     });
 
     if (!user || !user.passwordHash) {
+      // Optional fallback for legacy .env password credentials
+      const envMatched = verifyPasswordCredentials(identifier, password);
+      if (envMatched) {
+        const token = signSessionToken({
+          id: "",
+          sub: envMatched.username,
+          email: "",
+          username: envMatched.username,
+          name: envMatched.name,
+          picture: "",
+          role: envMatched.role,
+          status: "APPROVED",
+          isPrimarySuperAdmin: false,
+          provider: "password",
+        });
+        const envUser = {
+          ...envMatched,
+          picture: "",
+          isPrimarySuperAdmin: false,
+          canDeleteAll: envMatched.role === "SUPER_USER",
+          canDeleteDelivered: envMatched.role === "SUPER_USER",
+        };
+        const payload = { status: "APPROVED", token, user: envUser };
+        return res.json({ ok: true, data: payload, ...payload });
+      }
+
       await recordLog({
         email: identifier,
         username: identifier,
@@ -237,7 +343,7 @@ router.post("/local-login", async (req, res) => {
       req,
     });
 
-    const token = signToken(user);
+    const token = signToken(user, "local");
     const payload = { status: "APPROVED", token, user: sanitizeUser(user) };
     return res.json({ ok: true, data: payload, ...payload });
   } catch (err) {
@@ -266,11 +372,26 @@ router.post("/forgot-password", async (req, res) => {
       });
     }
 
+    if (isOwnerEmail(cleanEmail) || isOwnerIdentifier(cleanUsername)) {
+      return res.status(403).json({
+        ok: false,
+        error:
+          "Project Owner password is protected and cannot be reset here. Update OWNER_PASSWORD in backend .env.",
+      });
+    }
+
     const user = await User.findOne({ email: cleanEmail });
     if (!user) {
       return res.status(404).json({
         ok: false,
         error: "No account found with that email address.",
+      });
+    }
+
+    if (user.isPrimarySuperAdmin) {
+      return res.status(403).json({
+        ok: false,
+        error: "Project Owner account is protected and cannot be modified.",
       });
     }
 
@@ -284,7 +405,8 @@ router.post("/forgot-password", async (req, res) => {
     if (!user.username || user.username.toLowerCase() !== cleanUsername.toLowerCase()) {
       return res.status(400).json({
         ok: false,
-        error: "Username does not match this email address. Please contact the Super Admin for help.",
+        error:
+          "Username does not match this email address. Please contact the Super Admin for help.",
       });
     }
 
@@ -293,7 +415,9 @@ router.post("/forgot-password", async (req, res) => {
 
     return res.json({
       ok: true,
-      data: { message: "Password reset successfully! You can now sign in with your new password." },
+      data: {
+        message: "Password reset successfully! You can now sign in with your new password.",
+      },
       message: "Password reset successfully! You can now sign in with your new password.",
     });
   } catch (err) {
@@ -302,97 +426,124 @@ router.post("/forgot-password", async (req, res) => {
 });
 
 // 4. SUPER ADMIN: PRE-APPROVE / DIRECT CREATE USER (Supports optional username & password)
-router.post("/admin/pre-approve", async (req, res) => {
-  try {
-    const { email, name = "", fullName = "", username = "", password = "", role = "SALES" } = req.body || {};
-    const cleanEmail = String(email || "").trim().toLowerCase();
-    const cleanName = String(name || fullName || "").trim();
-    const cleanUsername = String(username || "").trim();
-    const cleanPassword = String(password || "").trim();
+router.post(
+  "/admin/pre-approve",
+  authenticateSession,
+  requireSuperAdmin,
+  enforceOwnerAuthority,
+  async (req, res) => {
+    try {
+      const {
+        email,
+        name = "",
+        fullName = "",
+        username = "",
+        password = "",
+        role = "SALES",
+      } = req.body || {};
+      const cleanEmail = String(email || "").trim().toLowerCase();
+      const cleanName = String(name || fullName || "").trim();
+      const cleanUsername = String(username || "").trim();
+      const cleanPassword = String(password || "").trim();
 
-    if (!cleanEmail || !role) {
-      return res.status(400).json({ ok: false, error: "Email and role are required." });
-    }
-
-    if (cleanUsername) {
-      const taken = await User.findOne({ username: cleanUsername, email: { $ne: cleanEmail } });
-      if (taken) {
-        return res.status(409).json({ ok: false, error: "This username is already in use by another account." });
+      if (!cleanEmail || !role) {
+        return res.status(400).json({ ok: false, error: "Email and role are required." });
       }
-    }
 
-    const updateFields = {
-      email: cleanEmail,
-      role,
-      status: "APPROVED",
-    };
+      if (cleanUsername) {
+        const taken = await User.findOne({
+          username: cleanUsername,
+          email: { $ne: cleanEmail },
+        });
+        if (taken) {
+          return res
+            .status(409)
+            .json({ ok: false, error: "This username is already in use by another account." });
+        }
+      }
 
-    if (cleanName) {
-      updateFields.name = cleanName;
-      updateFields.fullName = cleanName;
-    }
-    if (cleanUsername) {
-      updateFields.username = cleanUsername;
-    }
-    if (cleanPassword) {
-      updateFields.passwordHash = await bcrypt.hash(cleanPassword, 10);
-      updateFields.authProvider = "local";
-    } else {
-      updateFields.authProvider = "google";
-    }
+      const approver = req.user?.email || req.user?.username || "Super Admin";
+      const updateFields = {
+        email: cleanEmail,
+        role,
+        status: "APPROVED",
+        approvedBy: approver,
+        approvedAt: new Date(),
+      };
 
-    const user = await User.findOneAndUpdate(
-      { email: cleanEmail },
-      { $set: updateFields },
-      { upsert: true, new: true }
-    );
+      if (cleanName) {
+        updateFields.name = cleanName;
+        updateFields.fullName = cleanName;
+      }
+      if (cleanUsername) {
+        updateFields.username = cleanUsername;
+      }
+      if (cleanPassword) {
+        updateFields.passwordHash = await bcrypt.hash(cleanPassword, 10);
+        updateFields.authProvider = "local";
+      } else {
+        updateFields.authProvider = "google";
+      }
 
-    const out = sanitizeUser(user);
-    return res.json({ ok: true, data: out, user: out });
-  } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+      const user = await User.findOneAndUpdate(
+        { email: cleanEmail },
+        { $set: updateFields },
+        { upsert: true, new: true }
+      );
+
+      const out = sanitizeUser(user);
+      return res.json({ ok: true, data: out, user: out });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
   }
-});
+);
 
-// 5. SUPER ADMIN: CHANGE ANY USER'S PASSWORD
-router.patch("/admin/users/:id/password", async (req, res) => {
-  try {
-    const { newPassword, username } = req.body || {};
-    const cleanPass = String(newPassword || "").trim();
-    if (!cleanPass || cleanPass.length < 4) {
-      return res.status(400).json({
-        ok: false,
-        error: "New password must be at least 4 characters long.",
+// 5. SUPER ADMIN: CHANGE ANY USER'S PASSWORD (Protected by Owner Authority)
+router.patch(
+  "/admin/users/:id/password",
+  authenticateSession,
+  requireSuperAdmin,
+  enforceOwnerAuthority,
+  async (req, res) => {
+    try {
+      const { newPassword, username } = req.body || {};
+      const cleanPass = String(newPassword || "").trim();
+      if (!cleanPass || cleanPass.length < 4) {
+        return res.status(400).json({
+          ok: false,
+          error: "New password must be at least 4 characters long.",
+        });
+      }
+
+      const user = await User.findById(req.params.id);
+      if (!user) {
+        return res.status(404).json({ ok: false, error: "User not found." });
+      }
+
+      if (username && String(username).trim()) {
+        const cleanU = String(username).trim();
+        const taken = await User.findOne({ username: cleanU, _id: { $ne: user._id } });
+        if (taken) {
+          return res.status(409).json({ ok: false, error: "This username is already taken." });
+        }
+        user.username = cleanU;
+      }
+
+      user.passwordHash = await bcrypt.hash(cleanPass, 10);
+      await user.save();
+
+      const out = sanitizeUser(user);
+      return res.json({
+        ok: true,
+        data: out,
+        message: `Password updated for ${user.email}.`,
       });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
     }
-
-    const user = await User.findById(req.params.id);
-    if (!user) {
-      return res.status(404).json({ ok: false, error: "User not found." });
-    }
-
-    if (username && String(username).trim()) {
-      const cleanU = String(username).trim();
-      const taken = await User.findOne({ username: cleanU, _id: { $ne: user._id } });
-      if (taken) {
-        return res.status(409).json({ ok: false, error: "This username is already taken." });
-      }
-      user.username = cleanU;
-    }
-
-    user.passwordHash = await bcrypt.hash(cleanPass, 10);
-    await user.save();
-
-    const out = sanitizeUser(user);
-    return res.json({
-      ok: true,
-      data: out,
-      message: `Password updated for ${user.email}.`,
-    });
-  } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
   }
-});
+);
 
 // 6. AUTO-REFRESH POLLING ENDPOINT (Checks every 5s if Super Admin approved)
 router.get("/status", async (req, res) => {
@@ -404,7 +555,19 @@ router.get("/status", async (req, res) => {
 
     const user = await User.findOne({ email });
     if (!user) {
-      return res.status(404).json({ ok: false, status: "NOT_FOUND", data: { status: "NOT_FOUND" } });
+      return res
+        .status(404)
+        .json({ ok: false, status: "NOT_FOUND", data: { status: "NOT_FOUND" } });
+    }
+
+    // Security guard: never auto-mint a session token for Project Owner or Super Admins via unauthenticated /status
+    if (
+      user.isPrimarySuperAdmin ||
+      isOwnerEmail(email) ||
+      normalizeRole(user.role) === "SUPER_USER"
+    ) {
+      const payload = { status: user.status };
+      return res.json({ ok: true, data: payload, ...payload });
     }
 
     if (user.status === "APPROVED") {
@@ -432,59 +595,71 @@ router.post("/google", async (req, res) => {
     const email = payload.email.toLowerCase();
     const fullName = payload.name || email.split("@")[0];
 
-    let user = await User.findOne({ email });
-    const isSuperAdmin = getSuperAdminEmails().includes(email);
-
-    if (!user) {
-      user = await User.create({
-        name: fullName,
-        fullName,
+    let user = null;
+    if (isOwnerEmail(email)) {
+      user = await ensureOwnerOnGoogleLogin({
         email,
-        authProvider: "google",
-        role: isSuperAdmin ? "SUPER_USER" : "UNASSIGNED",
-        status: isSuperAdmin ? "APPROVED" : "PENDING",
-        lastLoginAt: isSuperAdmin ? new Date() : null,
+        googleSub: payload.sub || "",
+        name: fullName,
       });
+    } else {
+      user = await User.findOne({ email });
+      const isSuperAdmin = getSuperAdminEmails().includes(email);
 
-      if (!isSuperAdmin) {
+      if (!user) {
+        user = await User.create({
+          name: fullName,
+          fullName,
+          email,
+          googleSub: payload.sub || "",
+          authProvider: "google",
+          role: isSuperAdmin ? "SUPER_USER" : "UNASSIGNED",
+          status: isSuperAdmin ? "APPROVED" : "PENDING",
+          canDeleteAll: isSuperAdmin,
+          canDeleteDelivered: isSuperAdmin,
+          lastLoginAt: isSuperAdmin ? new Date() : null,
+        });
+
+        if (!isSuperAdmin) {
+          await recordLog({ user, email, authProvider: "google", loginStatus: "PENDING", req });
+          const out = {
+            status: "PENDING",
+            alreadyRequested: false,
+            email,
+            message:
+              "Request Sent! Your access request has been sent to the Super Admin. This page will automatically refresh once approved.",
+          };
+          return res.status(202).json({ ok: true, data: out, ...out });
+        }
+      }
+
+      if (user.status === "DISABLED") {
+        await recordLog({ user, email, authProvider: "google", loginStatus: "DISABLED", req });
+        return res.status(403).json({
+          ok: false,
+          status: "DISABLED",
+          error: "Your account has been disabled by the Super Admin.",
+        });
+      }
+
+      if (user.status === "PENDING") {
         await recordLog({ user, email, authProvider: "google", loginStatus: "PENDING", req });
         const out = {
           status: "PENDING",
-          alreadyRequested: false,
+          alreadyRequested: true,
           email,
           message:
-            "Request Sent! Your access request has been sent to the Super Admin. This page will automatically refresh once approved.",
+            "Request Already Sent! Your access request is already pending Super Admin approval.",
         };
         return res.status(202).json({ ok: true, data: out, ...out });
       }
-    }
 
-    if (user.status === "DISABLED") {
-      await recordLog({ user, email, authProvider: "google", loginStatus: "DISABLED", req });
-      return res.status(403).json({
-        ok: false,
-        status: "DISABLED",
-        error: "Your account has been disabled by the Super Admin.",
-      });
+      user.lastLoginAt = new Date();
+      await user.save();
     }
-
-    if (user.status === "PENDING") {
-      await recordLog({ user, email, authProvider: "google", loginStatus: "PENDING", req });
-      const out = {
-        status: "PENDING",
-        alreadyRequested: true,
-        email,
-        message:
-          "Request Already Sent! Your access request is already pending Super Admin approval.",
-      };
-      return res.status(202).json({ ok: true, data: out, ...out });
-    }
-
-    user.lastLoginAt = new Date();
-    await user.save();
 
     await recordLog({ user, email, authProvider: "google", loginStatus: "SUCCESS", req });
-    const token = signToken(user);
+    const token = signToken(user, "google");
     const out = { status: "APPROVED", token, user: sanitizeUser(user) };
     return res.json({ ok: true, data: out, ...out });
   } catch (err) {
@@ -492,8 +667,8 @@ router.post("/google", async (req, res) => {
   }
 });
 
-// 8. LOGIN AUDIT LOGS ENDPOINT
-router.get("/logs", async (req, res) => {
+// 8. LOGIN AUDIT LOGS ENDPOINT (Super Admin only)
+router.get("/logs", authenticateSession, requireSuperAdmin, async (req, res) => {
   try {
     const logs = await LoginLog.find().sort({ loginAt: -1 }).limit(100);
     return res.json({ ok: true, data: logs });

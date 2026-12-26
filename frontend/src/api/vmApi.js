@@ -89,25 +89,12 @@ export const vmApi = {
     return data;
   },
   loginWithPassword: async (username, password) => {
-    try {
-      const data = await request("post", "/auth/login", {
-        auth: false,
-        data: { username, password },
-      });
-      if (data?.token) setStoredToken(data.token);
-      return data;
-    } catch (err) {
-      // Fallback to MongoDB normal-signup user login if not an .env admin account
-      if (err?.status === 401 || err?.status === 404) {
-        const localData = await request("post", "/auth/local-login", {
-          auth: false,
-          data: { username, password },
-        });
-        if (localData?.token) setStoredToken(localData.token);
-        return localData;
-      }
-      throw err;
-    }
+    const data = await request("post", "/auth/login", {
+      auth: false,
+      data: { username, password },
+    });
+    if (data?.token) setStoredToken(data.token);
+    return data;
   },
   signupUser: (payload) =>
     request("post", "/auth/signup", {

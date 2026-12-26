@@ -1,7 +1,10 @@
 import mongoose from "mongoose";
 import { nanoid } from "nanoid";
 import { VmRecord } from "../models/VmRecord.js";
+import bcrypt from "bcryptjs";
+import { PortalUser } from "../models/PortalUser.js";
 import { verifySuperPasswordCredentials } from "../utils/authTokens.js";
+import { getOwnerConfig, isOwnerIdentifier } from "../utils/ownerBootstrap.js";
 
 function sanitizeAcceptanceForDb(acc) {
   if (!acc || typeof acc !== "object") return {};
@@ -302,10 +305,28 @@ export async function updateStatus(req, res) {
     if (!doc) return res.status(404).json({ error: "Record not found" });
 
     const superOverride = req.body?.superOverride;
-    const verifiedOverride = Boolean(
+    let verifiedOverride = Boolean(
       superOverride &&
         verifySuperPasswordCredentials(superOverride.username, superOverride.password)
     );
+    if (!verifiedOverride && superOverride?.username && superOverride?.password) {
+      const ovUser = String(superOverride.username).trim();
+      const ovPass = String(superOverride.password);
+      const { bootstrapPassword } = getOwnerConfig();
+      if (isOwnerIdentifier(ovUser) && bootstrapPassword && ovPass === bootstrapPassword) {
+        verifiedOverride = true;
+      } else {
+        const lowerOv = ovUser.toLowerCase();
+        const superDoc = await PortalUser.findOne({
+          $or: [{ email: lowerOv }, { username: ovUser }, { username: lowerOv }],
+          status: "APPROVED",
+          role: { $in: ["SUPER_USER", "SUPER_ADMIN"] },
+        }).lean();
+        if (superDoc?.passwordHash) {
+          verifiedOverride = Boolean(await bcrypt.compare(ovPass, superDoc.passwordHash));
+        }
+      }
+    }
     const superReq = req.user?.role === "SUPER_USER" || verifiedOverride;
     if (!superReq) {
       return res.status(403).json({
@@ -419,6 +440,9 @@ export async function deleteVm(req, res) {
 
 export async function deleteAllVms(req, res) {
   try {
+    if (req.user?.role !== "SUPER_USER" && !req.user?.canDeleteAll) {
+      return res.status(403).json({ error: "Delete All permission is required." });
+    }
     await VmRecord.deleteMany({});
     res.json({ data: { cleared: true } });
   } catch (err) {
@@ -430,10 +454,71 @@ export async function createSalesRequest(req, res) {
   try {
     const incoming = req.body?.report || req.body || {};
     const customer = incoming.customer && typeof incoming.customer === "object" ? incoming.customer : {};
-    if (!String(customer.name || "").trim()) {
-      return res.status(400).json({ error: "Customer name is required." });
+    const security = incoming.security && typeof incoming.security === "object" ? incoming.security : {};
+    const rawVms = Array.isArray(incoming.vms) && incoming.vms.length > 0 ? incoming.vms : [];
+
+    // Strict server-side validation so empty or incomplete Sales requests can never be saved
+    const missing = [];
+    const reqStr = (v) => String(v || "").trim();
+    const amName =
+      customer.accountManager === "Other"
+        ? reqStr(customer.accountManagerOther)
+        : reqStr(customer.accountManager || customer.resolvedAccountManager);
+    const amEmail =
+      customer.accountManagerEmail === "Other"
+        ? reqStr(customer.accountManagerEmailOther)
+        : reqStr(customer.accountManagerEmail || customer.resolvedAccountManagerEmail);
+
+    if (!reqStr(customer.name)) missing.push("Customer Name");
+    if (!amName) missing.push("Account Manager");
+    if (!amEmail) missing.push("Account Manager Email");
+    if (!reqStr(customer.contact)) missing.push("Customer Contact");
+    if (!reqStr(customer.email)) missing.push("Customer Email");
+    if (!reqStr(customer.orderRef)) missing.push("Order / Ref No.");
+    if (!reqStr(customer.ticketId)) missing.push("Ticket ID");
+    if (!reqStr(customer.serviceType)) missing.push("Service Type");
+
+    if (rawVms.length === 0) {
+      missing.push("At least one VM configuration");
+    } else {
+      rawVms.forEach((vm, idx) => {
+        const label = `VM ${idx + 1}`;
+        const osVal = vm?.os === "Other" ? reqStr(vm?.osOther) : reqStr(vm?.os || vm?.resolvedOs);
+        const cpuVal = vm?.cpu === "Other" ? reqStr(vm?.cpuOther) : reqStr(vm?.cpu || vm?.resolvedCpu);
+        const ramVal = vm?.ram === "Other" ? reqStr(vm?.ramOther) : reqStr(vm?.ram || vm?.resolvedRam);
+        const hasDriveSize =
+          (Array.isArray(vm?.drives) &&
+            vm.drives.some((d) => {
+              const n = parseFloat(d?.size);
+              return Number.isFinite(n) && n > 0;
+            })) ||
+          Boolean(reqStr(vm?.totalStorage || vm?.storage));
+
+        if (!osVal) missing.push(`${label} Operating System`);
+        if (!cpuVal) missing.push(`${label} CPU`);
+        if (!ramVal) missing.push(`${label} RAM`);
+        if (!hasDriveSize) missing.push(`${label} Storage / Drives`);
+        if (!reqStr(vm?.countriesAllowed)) missing.push(`${label} Countries Allowed`);
+      });
     }
-    const rawVms = Array.isArray(incoming.vms) && incoming.vms.length > 0 ? incoming.vms : [{}];
+
+    if (!reqStr(security.antivirus)) missing.push("Antivirus / Security");
+    if (!reqStr(security.monitoring)) missing.push("Monitoring");
+    if (!reqStr(security.firewallProtection)) missing.push("Firewall Protection");
+    if (!reqStr(security.rdpSshAccess)) missing.push("RDP / SSH Access");
+    if (!reqStr(security.backupPolicy)) missing.push("Backup Policy");
+    if (security.serviceTenureRequired !== false && !reqStr(security.serviceTenure)) {
+      missing.push("Service Tenure");
+    }
+
+    if (missing.length > 0) {
+      return res.status(400).json({
+        error: `Please fill all required fields before submitting: ${missing.slice(0, 5).join(", ")}${
+          missing.length > 5 ? ` (+${missing.length - 5} more)` : ""
+        }.`,
+        missingFields: missing,
+      });
+    }
     const nowIso = new Date().toISOString();
     const cleanVms = rawVms.map((vm, i) => ({
       ...vm,

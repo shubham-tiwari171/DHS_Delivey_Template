@@ -130,7 +130,7 @@ export default function PendingApproval({ user, onUserUpdated, onLogout }) {
         <div className="space-y-4 p-6">
           {/* First-Letter Avatar Only (No profile picture) */}
           <div className="flex items-center gap-3 rounded-xl border border-dhs-border bg-[#faf8f7] px-3.5 py-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-dhs-red text-sm font-extrabold text-white select-none">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-dhs-red text-sm font-extrabold leading-none text-white select-none">
               {initials}
             </div>
             <div className="min-w-0 flex-1">

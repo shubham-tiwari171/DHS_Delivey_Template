@@ -6,6 +6,7 @@ import {
   requireSuperAdmin,
   requireSystemAdmin,
 } from "../middleware/auth.js";
+import { enforceOwnerAuthority } from "../middleware/ownerGuard.js";
 import {
   createOrPreApproveUser,
   deleteUser,
@@ -75,9 +76,9 @@ router.patch("/notifications/read-all", authenticateSession, requireSystemAdmin,
 
 // Super Admin ONLY user management & approval routes
 router.get("/users", authenticateSession, requireSuperAdmin, listUsers);
-router.post("/users", authenticateSession, requireSuperAdmin, createOrPreApproveUser);
-router.patch("/users/:id", authenticateSession, requireSuperAdmin, updateUserAccess);
-router.delete("/users/:id", authenticateSession, requireSuperAdmin, deleteUser);
+router.post("/users", authenticateSession, requireSuperAdmin, enforceOwnerAuthority, createOrPreApproveUser);
+router.patch("/users/:id", authenticateSession, requireSuperAdmin, enforceOwnerAuthority, updateUserAccess);
+router.delete("/users/:id", authenticateSession, requireSuperAdmin, enforceOwnerAuthority, deleteUser);
 
 // Account Managers Directory (MongoDB-backed, synced across all users)
 router.get("/account-managers", authenticateSession, requireApproved, getAccountManagers);
