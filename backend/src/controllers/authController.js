@@ -82,7 +82,7 @@ async function recordAuthLog({ user, email, username = "", authProvider, loginSt
         },
         $inc: { loginCount: 1 },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     );
   } catch (err) {
     console.error("[LoginLog Error]", err.message);
@@ -195,7 +195,6 @@ export async function googleLogin(req, res) {
           authProvider: "google",
           lastLoginAt: now,
         });
-        console.log(`[Auth] New Google user pending Super Admin approval: ${profile.email}`);
       }
     }
 
@@ -454,7 +453,7 @@ export async function setRequestedRole(req, res) {
     const doc = await PortalUser.findOneAndUpdate(
       { email: req.user.email, status: "PENDING" },
       { $set: { requestedRole: hint } },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!doc) return res.status(404).json({ error: "Pending account not found." });
     res.json({ data: { ...serializePortalUser(doc), provider: "google" } });
@@ -544,7 +543,6 @@ export async function createOrPreApproveUser(req, res) {
       doc = await PortalUser.create(createData);
     }
 
-    console.log(`[Auth] Super Admin (${approver}) pre-approved ${email} as ${role}`);
     res.status(201).json({ data: serializePortalUser(doc) });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -598,9 +596,6 @@ export async function updateUserAccess(req, res) {
     }
 
     await doc.save();
-    console.log(
-      `[Auth] Super Admin (${approver}) updated ${doc.email} -> ${doc.status} / ${doc.role}`
-    );
     res.json({ data: serializePortalUser(doc) });
   } catch (err) {
     res.status(500).json({ error: err.message });

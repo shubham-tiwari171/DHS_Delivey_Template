@@ -129,7 +129,7 @@ export async function ensureOwnerOnGoogleLogin({ email, googleSub = "", name = "
       $setOnInsert: setOnInsertFields,
       $unset: { picture: "" },
     },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   );
 
   return user;
@@ -216,7 +216,7 @@ export async function ensureOwnerOnLocalLogin({
       $setOnInsert: setOnInsertFields,
       $unset: { picture: "" },
     },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   );
 
   return user;
@@ -281,7 +281,7 @@ export async function seedOwnerOnStartup(hashPassword) {
       $setOnInsert: setOnInsertFields,
       $unset: { picture: "" },
     },
-    { new: true, upsert: true }
+    { returnDocument: "after", upsert: true }
   );
 
   console.log(`[OwnerBootstrap] Owner ready in DB: ${doc.name} (${doc.email})`);

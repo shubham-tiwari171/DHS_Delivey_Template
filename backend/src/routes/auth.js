@@ -115,7 +115,7 @@ const recordLog = async ({ user, email, username = "", authProvider, loginStatus
         },
         $inc: { loginCount: 1 },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     );
   } catch (err) {
     console.error("[LoginLog Error]", err.message);
@@ -488,7 +488,7 @@ router.post(
       const user = await User.findOneAndUpdate(
         { email: cleanEmail },
         { $set: updateFields },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
       );
 
       const out = sanitizeUser(user);

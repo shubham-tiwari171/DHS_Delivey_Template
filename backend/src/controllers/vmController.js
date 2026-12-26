@@ -278,7 +278,7 @@ export async function saveVm(req, res) {
       saved = await VmRecord.findOneAndUpdate(
         { _id: saved._id },
         { $set: setDoc },
-        { new: true }
+        { returnDocument: "after" }
       );
     } else {
       if (!superReq && updatePayload.status === "DELIVERED" && !hasDownloadProof) {
@@ -410,7 +410,7 @@ export async function deleteVm(req, res) {
         const updatedDoc = await VmRecord.findOneAndUpdate(
           { _id: doc._id },
           { $set: { vms: nextVms, ...summaryFields } },
-          { new: true }
+          { returnDocument: "after" }
         );
         return res.json({
           data: {
@@ -572,7 +572,7 @@ export async function markNotificationRead(req, res) {
     const doc = await VmRecord.findOneAndUpdate(
       buildRecordLookup(req.params.id),
       { $set: { notificationRead: true } },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!doc) return res.status(404).json({ error: "Record not found" });
     res.json({ data: serializeRecord(doc) });
