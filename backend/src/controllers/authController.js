@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { PortalUser } from "../models/PortalUser.js";
 import LoginLog from "../models/LoginLog.js";
+import PortalSettings from "../models/PortalSettings.js";
 import {
   getEnvRoleLists,
   signSessionToken,
@@ -89,18 +90,42 @@ async function recordAuthLog({ user, email, username = "", authProvider, loginSt
   }
 }
 
-export function getAuthConfig(req, res) {
-  const clientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
-  res.json({
-    data: {
-      googleEnabled: Boolean(clientId),
-      googleClientId: clientId,
-    },
-  });
+export async function getAuthConfig(req, res) {
+  try {
+    const clientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
+    const flags = await PortalSettings.findOne({ key: "portal_feature_flags" }).lean();
+    const googleSignInEnabled = flags?.googleSignInEnabled !== false;
+    const liveStorageSyncEnabled = flags?.liveStorageSyncEnabled !== false;
+    res.json({
+      data: {
+        googleEnabled: Boolean(clientId) && googleSignInEnabled,
+        googleSignInEnabled,
+        liveStorageSyncEnabled,
+        googleClientId: googleSignInEnabled ? clientId : "",
+      },
+    });
+  } catch (err) {
+    const clientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
+    res.json({
+      data: {
+        googleEnabled: Boolean(clientId),
+        googleSignInEnabled: true,
+        liveStorageSyncEnabled: true,
+        googleClientId: clientId,
+      },
+    });
+  }
 }
 
 export async function googleLogin(req, res) {
   try {
+    const flags = await PortalSettings.findOne({ key: "portal_feature_flags" }).lean();
+    if (flags?.googleSignInEnabled === false) {
+      return res.status(403).json({
+        error: "Google Sign-In is currently disabled by the Super Admin.",
+      });
+    }
+
     const credential = String(req.body?.credential || "").trim();
     if (!credential) {
       return res.status(400).json({ error: "Missing Google sign-in credential." });

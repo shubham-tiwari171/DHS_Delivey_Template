@@ -148,6 +148,16 @@ export const vmApi = {
 
   // VM & Storage endpoints
   getStorage: () => request("get", "/storage", { auth: true }),
+  updateStorageSettings: (payload) =>
+    request("patch", "/storage/settings", {
+      auth: true,
+      data: payload,
+    }),
+  syncStorageCapacity: (payload = {}) =>
+    request("post", "/storage/sync", {
+      auth: true,
+      data: payload,
+    }),
   listVms: () => request("get", "/vms", { auth: true }),
   getVm: (id) => request("get", `/vms/${encodeURIComponent(id)}`, { auth: true }),
   saveVm: (report, statusOverride = null) =>
@@ -173,6 +183,11 @@ export const vmApi = {
       `/vms/${encodeURIComponent(id)}${typeof vmIndex === "number" ? `?vmIndex=${vmIndex}` : ""}`,
       { auth: true }
     ),
+  bulkDeleteVms: (items) =>
+    request("post", "/vms/bulk-delete", {
+      auth: true,
+      data: { items },
+    }),
   deleteAllVms: () => request("delete", "/vms", { auth: true }),
 
   createSalesRequest: (report, submittedBy = "") =>

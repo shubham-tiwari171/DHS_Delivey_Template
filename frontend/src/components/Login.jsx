@@ -79,6 +79,7 @@ export default function Login({ onLoginSuccess }) {
   const [googleClientId, setGoogleClientId] = useState(
     () => String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim()
   );
+  const [googleSignInEnabled, setGoogleSignInEnabled] = useState(true);
   const [googleLoading, setGoogleLoading] = useState(false);
   const googleBtnRef = useRef(null);
   const onLoginSuccessRef = useRef(onLoginSuccess);
@@ -117,7 +118,12 @@ export default function Login({ onLoginSuccess }) {
       .getAuthConfig()
       .then((cfg) => {
         if (!active) return;
-        if (cfg?.googleClientId && !import.meta.env.VITE_GOOGLE_CLIENT_ID) {
+        if (typeof cfg?.googleSignInEnabled === "boolean") {
+          setGoogleSignInEnabled(cfg.googleSignInEnabled);
+        }
+        if (cfg?.googleSignInEnabled === false) {
+          setGoogleClientId("");
+        } else if (cfg?.googleClientId && !import.meta.env.VITE_GOOGLE_CLIENT_ID) {
           setGoogleClientId(String(cfg.googleClientId).trim());
         }
       })
@@ -129,7 +135,7 @@ export default function Login({ onLoginSuccess }) {
 
   // Render official Google Identity Services button (only in login mode)
   useEffect(() => {
-    if (!googleClientId || mode !== "login") return;
+    if (!googleSignInEnabled || !googleClientId || mode !== "login") return;
     let cancelled = false;
     let pollTimer = null;
 
@@ -210,7 +216,7 @@ export default function Login({ onLoginSuccess }) {
       cancelled = true;
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [googleClientId, mode]);
+  }, [googleSignInEnabled, googleClientId, mode]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -481,39 +487,43 @@ export default function Login({ onLoginSuccess }) {
             </div>
 
             {/* Clean Divider + Sign in with Google */}
-            <div className="relative flex items-center py-0.5">
-              <div className="flex-grow border-t border-dhs-border" />
-              <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#888]">
-                OR
-              </span>
-              <div className="flex-grow border-t border-dhs-border" />
-            </div>
+            {googleSignInEnabled && (
+              <>
+                <div className="relative flex items-center py-0.5">
+                  <div className="flex-grow border-t border-dhs-border" />
+                  <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#888]">
+                    OR
+                  </span>
+                  <div className="flex-grow border-t border-dhs-border" />
+                </div>
 
-            {googleClientId ? (
-              <div className="flex flex-col items-center">
-                <div
-                  ref={googleBtnRef}
-                  className="flex min-h-[42px] w-full items-center justify-center"
-                />
-                {googleLoading && (
-              <div className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
-                <Spinner className="h-3.5 w-3.5 text-blue-600" />
-                <span>Verifying Google account...</span>
-              </div>
-            )}
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() =>
-                  setError(
-                    "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In."
-                  )
-                }
-                className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark shadow-xs transition hover:bg-[#faf8f7]"
-              >
-                <span>Sign in with Google</span>
-              </button>
+                {googleClientId ? (
+                  <div className="flex flex-col items-center">
+                    <div
+                      ref={googleBtnRef}
+                      className="flex min-h-[42px] w-full items-center justify-center"
+                    />
+                    {googleLoading && (
+                      <div className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
+                        <Spinner className="h-3.5 w-3.5 text-blue-600" />
+                        <span>Verifying Google account...</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setError(
+                        "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In."
+                      )
+                    }
+                    className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark shadow-xs transition hover:bg-[#faf8f7]"
+                  >
+                    <span>Sign in with Google</span>
+                  </button>
+                )}
+              </>
             )}
           </form>
         ) : mode === "forgot" ? (

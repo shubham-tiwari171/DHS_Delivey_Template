@@ -317,8 +317,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
       notify(
         val
-          ? "Normal users can now add/remove managers."
-          : "Manager add/remove access revoked for normal users."
+          ? "Account Managers directory: System Admins can now add & remove managers."
+          : "Account Managers directory: Restricted to Super Admins only."
       );
     } catch (err) {
       notify(err.message || "Failed to update permission.", "err");
@@ -721,6 +721,109 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
   };
 
+  const handleUpdateStorageSettings = async (payload) => {
+    const updated = await vmApi.updateStorageSettings(payload);
+    if (updated) setDbStorage(updated);
+    if (payload?.reset) {
+      const resetMb = updated?.limitMb || updated?.defaultLimitMb || 512;
+      notify(
+        updated?.syncMode === "auto" && updated?.syncConfigured && updated?.syncStatus === "synced"
+          ? `Reset to Live Sync (${resetMb} MB · ${updated?.alertThresholdPercent || 85}%).`
+          : `Storage alert settings reset to default (${resetMb} MB · ${updated?.alertThresholdPercent || 85}%).`
+      );
+    } else {
+      notify(
+        updated?.isStorageFull
+          ? `Storage settings saved — Critical Alert is now ACTIVE (${updated.usedPercent}% >= ${updated.alertThresholdPercent}%).`
+          : `Storage settings saved (${updated?.limitMb} MB · Alert at ${updated?.alertThresholdPercent}%).`
+      );
+    }
+    return updated;
+  };
+
+  const handleSyncStorageCapacity = async (payload = {}) => {
+    const updated = await vmApi.syncStorageCapacity(payload);
+    if (updated) setDbStorage(updated);
+    if (updated?.syncStatus === "synced") {
+      const tierLabel = updated.syncedTier ? ` (${updated.syncedTier})` : "";
+      notify(`Live DB capacity synced: ${updated.syncedLimitMb ?? updated.limitMb} MB${tierLabel}.`);
+    } else if (updated?.syncStatus === "error") {
+      notify(updated.syncError || "Atlas live sync failed.", "err");
+    } else if (updated?.syncStatus === "manual-override" && updated?.syncedLimitMb) {
+      notify(`Atlas live quota checked: ${updated.syncedLimitMb} MB (manual override still active).`);
+    } else {
+      notify("Add MongoDB Atlas API keys in backend/.env to enable live capacity sync.", "warn");
+    }
+    return updated;
+  };
+
+  const handleBulkDeleteVms = async (items = []) => {
+    if (!Array.isArray(items) || items.length === 0) return null;
+    mutationSeqRef.current += 1;
+    mutatingRef.current = true;
+    try {
+      const res = await vmApi.bulkDeleteVms(items);
+      if (res?.storage) {
+        setDbStorage(res.storage);
+      }
+      const deletedCount = Number(res?.deletedVmsCount || items.length);
+      mutatingRef.current = false;
+      const fresh = await refreshRecords();
+      if (report.id) {
+        const stillExists = (fresh || []).find(
+          (r) => String(r.id || r.recordId || "") === String(report.id)
+        );
+        if (!stillExists) {
+          setReport(createCleanInitialReport());
+          setIsDirty(false);
+        } else {
+          setReport(normalizeReport(stillExists));
+        }
+      }
+      if (excelHandleRef.current && Array.isArray(fresh)) {
+        writeExcelToLinkedFile(fresh, { requestPerm: true }).catch(() => {});
+      }
+      notify(
+        res?.storage && !res.storage.isStorageFull
+          ? `Deleted ${deletedCount} selected VM${deletedCount === 1 ? "" : "s"}. Storage updated.`
+          : `Deleted ${deletedCount} selected VM${deletedCount === 1 ? "" : "s"}.`,
+        "warn"
+      );
+      return res;
+    } catch (err) {
+      notify(err.message || "Failed to delete selected VMs.", "err");
+      throw err;
+    } finally {
+      mutatingRef.current = false;
+    }
+  };
+
+  const showStorageDeliveryBlockedModal = (storageSnap) => {
+    const st = storageSnap || dbStorage || {};
+    const usedMb = (Number(st.totalUsedBytes || 0) / (1024 * 1024)).toFixed(2);
+    const limitMb = st.limitMb || 512;
+    const pct = Number(st.usedPercent || 0).toFixed(2);
+    const threshold = st.alertThresholdPercent || 85;
+    setDbErrorModal({
+      locked: false,
+      title: "VM Delivery Locked — Database Storage Full",
+      message:
+        st.warningMessage ||
+        "Database storage has reached its critical alert limit. Please export all VM records to Excel (.xlsx) and delete old or selected VMs to free up storage before delivering any new VM.",
+      hint: `Current usage: ${usedMb} MB / ${limitMb} MB (${pct}% — alert threshold is ${threshold}%). Open Admin Panel to export your VM list (.xlsx) and delete selected or all VMs to unlock new VM deliveries.`,
+      actionLabel: "Open Admin Panel to Clear Storage →",
+      onAction: (e) => {
+        if (e) captureModalOrigin(e);
+        setAdminInitialTab("records");
+        setActiveModal("admin");
+        refreshRecords().catch(() => {});
+        refreshStorage().catch(() => {});
+        if (isSuperUser) refreshUsers().catch(() => {});
+      },
+    });
+    setActiveModal("db-error");
+  };
+
   const refreshUsers = async () => {
     if (!isSuperUser) return [];
     try {
@@ -788,6 +891,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (!activeModal) return;
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
+        if (activeModal === "db-error" && dbErrorModal?.locked) {
+          return;
+        }
+
         if (activeModal === "sales-submitted") {
           dismissSalesSubmittedModal();
           return;
@@ -806,7 +913,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeModal, confirmModal]);
+  }, [activeModal, confirmModal, dbErrorModal, dbStorage?.isStorageFull]);
 
   // Sync signature canvas when signatureDataUrl changes
   useEffect(() => {
@@ -895,6 +1002,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         .health()
         .then((h) => setDbStatus(h?.ok ? "online" : "offline"))
         .catch(() => setDbStatus("offline"));
+      refreshStorage().catch(() => {});
       return;
     }
 
@@ -1077,8 +1185,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           : updated.role === "USER"
           ? "System Admin"
           : "Pending";
+      const isDeletePermOnly =
+        patch &&
+        (typeof patch.canDeleteAll === "boolean" || typeof patch.canDeleteDelivered === "boolean") &&
+        patch.role === undefined &&
+        patch.status === undefined;
       notify(
-        updated.status === "DISABLED"
+        isDeletePermOnly
+          ? patch.canDeleteAll || patch.canDeleteDelivered
+            ? `Full VM delete access enabled for ${updated.name || updated.email} (Delivered VMs & Delete All).`
+            : `Restricted ${updated.name || updated.email} to Saved / Draft VM deletion only.`
+          : updated.status === "DISABLED"
           ? `Disabled access for ${updated.email}`
           : `Updated ${updated.email} → ${roleLabel} (${updated.status})`
       );
@@ -2248,6 +2365,25 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       return;
     }
 
+    // Check DB storage alert before delivering any new/non-delivered VM
+    const currentRec = report.id
+      ? records.find((r) => String(r.id || r.recordId || "") === String(report.id))
+      : null;
+    const alreadyFullyDelivered =
+      Boolean(currentRec) &&
+      String(currentRec.status || "").toUpperCase() === "DELIVERED" &&
+      (Array.isArray(currentRec.vms) && currentRec.vms.length > 0
+        ? currentRec.vms.every((v) => String(v?.status || "").toUpperCase() === "DELIVERED")
+        : true);
+
+    if (!alreadyFullyDelivered) {
+      const latestStorage = (await refreshStorage()) || dbStorage;
+      if (latestStorage?.isStorageFull || dbStorage?.isStorageFull) {
+        showStorageDeliveryBlockedModal(latestStorage || dbStorage);
+        return;
+      }
+    }
+
     const rawFirstMobile = String(report.customer?.contact || "").trim();
     if (passwordProtected && !rawFirstMobile) {
       notify("Enter the Customer's first contact number — it is used as the open password.", "err");
@@ -2428,6 +2564,27 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     rec,
     { format = "pdf", passwordProtected = true, splitPerVm = false, sourceRecord = null, vmIdx = null } = {}
   ) => {
+    const targetVmsList =
+      typeof vmIdx === "number" && sourceRecord?.vms?.[vmIdx]
+        ? [sourceRecord.vms[vmIdx]]
+        : Array.isArray(rec?.vms) && rec.vms.length > 0
+        ? rec.vms
+        : [{}];
+    const targetIsAlreadyDelivered = targetVmsList.every(
+      (v) => String(v?.status || rec?.status || "").toUpperCase() === "DELIVERED"
+    );
+
+    if (!targetIsAlreadyDelivered) {
+      const latestStorage = (await refreshStorage()) || dbStorage;
+      if (latestStorage?.isStorageFull || dbStorage?.isStorageFull) {
+        notify(
+          "New VM delivery is blocked because DB storage is full. Export & delete VMs or increase storage limit first.",
+          "err"
+        );
+        return;
+      }
+    }
+
     if (passwordProtected && !String(rec?.customer?.contact || "").trim()) {
       notify(
         "Customer's 1st Contact Number is missing — Edit the record to add it, or use the No Password download option.",
@@ -5633,6 +5790,43 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         </div>
       )}
 
+      {/* === Persistent Critical Storage Alert Banner (Visible to ALL Roles including Non-Super Admin) === */}
+      {dbStorage?.isStorageFull && (
+        <div
+          role="alert"
+          className="nocap mx-auto mb-4 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center justify-between gap-2.5 rounded-xl border-2 border-red-500 bg-red-50 px-4 py-3 text-xs text-red-950 shadow-sm"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="font-extrabold uppercase tracking-wide text-red-700">
+              ⚠ Critical Storage Alert — New VM Delivery Blocked
+            </div>
+            <div className="mt-0.5 font-semibold text-red-900">
+              {dbStorage.warningMessage ||
+                "Database storage has reached its critical alert limit. Please delete old VMs or increase storage limit before delivering any new VM."}
+            </div>
+            <div className="mt-1 text-[11px] font-bold text-red-700/90 tabular-nums">
+              Usage: {Number(dbStorage.usedPercent || 0).toFixed(2)}% / Alert threshold:{" "}
+              {dbStorage.alertThresholdPercent || 85}% ({dbStorage.limitMb || 512} MB limit)
+            </div>
+          </div>
+          {!isSalesCreateMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                captureModalOrigin(e);
+                setAdminInitialTab("records");
+                setActiveModal("admin");
+                refreshRecords().catch(() => {});
+                refreshStorage().catch(() => {});
+              }}
+              className="shrink-0 rounded-lg bg-red-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs transition hover:bg-red-700"
+            >
+              Open Admin Panel →
+            </button>
+          )}
+        </div>
+      )}
+
       {/* === Sales VM Creation Request Banner === */}
       {isSalesCreateMode && (
         <div className="nocap mx-auto mb-4 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center justify-between gap-2 rounded-xl border border-green-300 bg-green-50 px-4 py-3 text-xs text-green-950 shadow-sm">
@@ -5742,6 +5936,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           dbStatus={dbStatus}
           dbStorage={dbStorage}
           onRefreshStorage={refreshStorage}
+          onUpdateStorageSettings={handleUpdateStorageSettings}
+          onSyncStorageCapacity={handleSyncStorageCapacity}
+          onBulkDeleteVms={handleBulkDeleteVms}
           isSuperUser={isSuperUser}
           currentUserEmail={adminUser?.email || ""}
           initialTab={adminInitialTab}
@@ -5767,6 +5964,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           genieStyle={modalGenieStyle}
           onExportRecord={handleExportAdminRecord}
           onClose={closeAllModals}
+          onLogout={onLogout}
           onRefresh={async () => {
             try {
               await refreshRecords();
@@ -5853,6 +6051,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               } else {
                 notify(`Status updated to ${nextStatus}.`);
               }
+              refreshStorage();
             } catch (err) {
               notify(err.message, "err");
               if (superOverride) throw err;
@@ -6697,52 +6896,81 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         </div>
       )}
 
-      {/* === MongoDB Save Error Modal === */}
+      {/* === MongoDB Save Error / Storage Lock Modal === */}
       {activeModal === "db-error" && dbErrorModal && (
         <div
           role="dialog"
           aria-modal="true"
-          className="dhs-backdrop-anim nocap fixed inset-0 z-[10005] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]"
-          onClick={closeAllModals}
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10005] flex items-center justify-center bg-black/75 p-3 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!dbErrorModal.locked) closeAllModals();
+          }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-red-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
-              <h3 className="m-0 text-base font-extrabold">{dbErrorModal.title}</h3>
-              <button
-                type="button"
-                aria-label="Close"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
-                onClick={closeAllModals}
-              >
-                <CloseIcon className="h-3.5 w-3.5" />
-              </button>
+            <div className="flex items-center justify-between gap-2 border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                {dbErrorModal.locked && (
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-red-600/25 text-red-300 ring-1 ring-red-400/40">
+                    <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path
+                        fillRule="evenodd"
+                        d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  </span>
+                )}
+                <h3 className="m-0 text-base font-extrabold">{dbErrorModal.title}</h3>
+              </div>
+              {!dbErrorModal.locked && (
+                <button
+                  type="button"
+                  aria-label="Close"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
+                  onClick={closeAllModals}
+                >
+                  <CloseIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
             <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
               <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-bold text-red-900">
                 {dbErrorModal.message}
               </div>
               <p className="m-0 text-xs text-[#4a4a4a]">{dbErrorModal.hint}</p>
+              {dbErrorModal.locked && (
+                <p className="m-0 text-[11px] font-bold text-red-700">
+                  This alert cannot be closed until storage is cleared below the threshold.
+                </p>
+              )}
             </div>
             <div className="flex justify-end gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+              {!dbErrorModal.locked && (
+                <button
+                  type="button"
+                  className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                  onClick={closeAllModals}
+                >
+                  Close
+                </button>
+              )}
               <button
                 type="button"
-                className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
-                onClick={closeAllModals}
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
-                onClick={() => {
-                  closeAllModals();
-                  handleSave();
+                className="rounded-lg bg-dhs-red px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-dhs-redHover"
+                onClick={(e) => {
+                  const customAction = dbErrorModal?.onAction;
+                  closeAllModals(true);
+                  if (typeof customAction === "function") {
+                    customAction(e);
+                  } else {
+                    handleSave();
+                  }
                 }}
               >
-                Retry Save
+                {dbErrorModal.actionLabel || "Retry Save"}
               </button>
             </div>
           </div>

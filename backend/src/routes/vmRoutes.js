@@ -19,6 +19,7 @@ import {
   updateUserAccess,
 } from "../controllers/authController.js";
 import {
+  bulkDeleteVms,
   createSalesRequest,
   deleteAllVms,
   deleteVm,
@@ -28,7 +29,9 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   saveVm,
+  syncStorageCapacity,
   updateStatus,
+  updateStorageSettings,
 } from "../controllers/vmController.js";
 import {
   addAccountManager,
@@ -64,8 +67,11 @@ router.patch("/auth/request-role", authenticateSession, setRequestedRole);
 router.post("/sales-request", authenticateSession, requireApproved, createSalesRequest);
 
 // System Admin & Super Admin only VM routes (SALES & PENDING receive 403)
-router.get("/storage", authenticateSession, requireSystemAdmin, getStorage);
+router.get("/storage", authenticateSession, requireApproved, getStorage);
+router.patch("/storage/settings", authenticateSession, requireSuperAdmin, updateStorageSettings);
+router.post("/storage/sync", authenticateSession, requireSystemAdmin, syncStorageCapacity);
 router.get("/vms", authenticateSession, requireSystemAdmin, listVms);
+router.post("/vms/bulk-delete", authenticateSession, requireSystemAdmin, bulkDeleteVms);
 router.get("/vms/:id", authenticateSession, requireSystemAdmin, getVm);
 router.post("/vms", authenticateSession, requireSystemAdmin, saveVm);
 router.patch("/vms/:id/status", authenticateSession, requireSystemAdmin, updateStatus);

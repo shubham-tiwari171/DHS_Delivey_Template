@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RECORD_STATUSES } from "../constants/defaults";
+import { RECORD_STATUSES, calcTotalStorage } from "../constants/defaults";
 import { validateReport } from "../utils/validation";
 import { exportRecordsToExcel } from "../utils/storage";
 import { getFirstMobilePassword } from "../utils/exportPdf";
@@ -204,6 +204,32 @@ const STATUS_STYLE_MAP = {
   },
 };
 
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+
+function resolveVmSpecs(vm = {}) {
+  const cpu = vm?.cpu === "Other" ? String(vm?.cpuOther || "").trim() : String(vm?.cpu || "").trim();
+  const ram = vm?.ram === "Other" ? String(vm?.ramOther || "").trim() : String(vm?.ram || "").trim();
+  const storage =
+    calcTotalStorage(vm?.drives) ||
+    String(vm?.totalStorage || vm?.storage || "").trim();
+  const os = vm?.os === "Other" ? String(vm?.osOther || "").trim() : String(vm?.os || "").trim();
+  return { cpu, ram, storage, os };
+}
+
+function getVisiblePageNumbers(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+  if (start > 2) pages.push("ellipsis-left");
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (end < totalPages - 1) pages.push("ellipsis-right");
+  pages.push(totalPages);
+  return pages;
+}
+
 function computeSmartDropdownPos(
   triggerEl,
   {
@@ -380,6 +406,9 @@ export default function AdminPanel({
   dbStatus,
   dbStorage = null,
   onRefreshStorage = null,
+  onUpdateStorageSettings = null,
+  onSyncStorageCapacity = null,
+  onBulkDeleteVms = null,
   isSuperUser = false,
   currentUserEmail = "",
   initialTab = "records",
@@ -404,6 +433,7 @@ export default function AdminPanel({
   isClosing = false,
   genieStyle = null,
   onClose,
+  onLogout = null,
   onRefresh,
   onNewSheet,
   onEditRecord,
@@ -417,6 +447,7 @@ export default function AdminPanel({
     isSuperUser && initialTab === "users" ? "users" : "records"
   );
   const [userSearch, setUserSearch] = useState("");
+  const [permSearch, setPermSearch] = useState("");
   const [refreshingDb, setRefreshingDb] = useState(false);
   const [refreshingUsers, setRefreshingUsers] = useState(false);
   const [refreshingStorage, setRefreshingStorage] = useState(false);
@@ -424,6 +455,183 @@ export default function AdminPanel({
   const [exportingExcel, setExportingExcel] = useState(false);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [deletingAll, setDeletingAll] = useState(false);
+  const [deleteAllModalOpen, setDeleteAllModalOpen] = useState(false);
+  const [deleteAllAction, setDeleteAllAction] = useState(""); // "" | "export-delete" | "direct-delete"
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [jumpPageInput, setJumpPageInput] = useState("");
+  const scrollBodyRef = useRef(null);
+
+  // Multi-Select VM Deletion state
+  const [selectedVmKeys, setSelectedVmKeys] = useState(() => new Set());
+  const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkDeleteAction, setBulkDeleteAction] = useState(""); // "" | "export-delete" | "direct-delete"
+  const [exportingSelectedExcel, setExportingSelectedExcel] = useState(false);
+
+  // Configurable DB Storage Alert & Testing Controls state (Super Admin -> Permissions & Controls)
+  const [storageLimitInput, setStorageLimitInput] = useState("512");
+  const [storageThresholdInput, setStorageThresholdInput] = useState(85);
+  const [storageMsgInput, setStorageMsgInput] = useState("");
+  const [savingStorageCfg, setSavingStorageCfg] = useState(false);
+  const [syncingCapacity, setSyncingCapacity] = useState(false);
+  const [copiedAtlasEnv, setCopiedAtlasEnv] = useState(false);
+  const [storageCfgFeedback, setStorageCfgFeedback] = useState("");
+
+  useEffect(() => {
+    if (!dbStorage) return;
+    setStorageLimitInput(String(dbStorage.limitMb ?? 512));
+    setStorageThresholdInput(Number(dbStorage.alertThresholdPercent ?? 85));
+    setStorageMsgInput(String(dbStorage.warningMessage || ""));
+  }, [dbStorage?.limitMb, dbStorage?.alertThresholdPercent, dbStorage?.warningMessage]);
+
+  const isStorageFull = Boolean(dbStorage?.isStorageFull);
+  const storageAlertThreshold = Number(dbStorage?.alertThresholdPercent || 85);
+  const [storageLockNotice, setStorageLockNotice] = useState(false);
+  const [unsavedStorageNav, setUnsavedStorageNav] = useState(null);
+  const vmListSectionRef = useRef(null);
+  const lockNoticeTimerRef = useRef(null);
+
+  // Live capacity sync metadata (from Atlas Admin API v2 or local disk fsTotalSize)
+  const isLiveSyncConfigured = Boolean(dbStorage?.syncConfigured);
+  const isLiveAutoMode = Boolean(dbStorage?.syncMode === "auto");
+  const isLiveSyncActive = Boolean(
+    isLiveSyncConfigured && isLiveAutoMode && dbStorage?.syncStatus === "synced"
+  );
+  const isManualOverrideWithSync = Boolean(
+    isLiveSyncConfigured && dbStorage?.syncMode === "manual"
+  );
+  const liveSyncedLimitMb = Number(dbStorage?.syncedLimitMb || 0) || null;
+  const resetTargetLimitMb = Number(
+    (isLiveSyncConfigured && liveSyncedLimitMb) || dbStorage?.defaultLimitMb || 512
+  );
+  const resetBtnLabel = isLiveSyncConfigured
+    ? `Reset to Live Sync (${resetTargetLimitMb} MB · 85%)`
+    : `Reset Default (${resetTargetLimitMb} MB · 85%)`;
+
+  // Live storage threshold calculations (updates instantly while dragging slider or editing MB limit)
+  const savedLimitMb = Number(dbStorage?.limitMb ?? 512);
+  const savedThresholdPct = Number(dbStorage?.alertThresholdPercent ?? 85);
+  const savedWarningMsg = String(dbStorage?.warningMessage || "").trim();
+
+  const parsedPreviewLimitMb = Number(storageLimitInput);
+  const hasValidPreviewLimit =
+    String(storageLimitInput).trim() !== "" &&
+    Number.isFinite(parsedPreviewLimitMb) &&
+    parsedPreviewLimitMb >= 0.001;
+  const previewLimitMbSafe = hasValidPreviewLimit ? parsedPreviewLimitMb : savedLimitMb;
+  const previewThresholdPct = Math.max(1, Math.min(99, Number(storageThresholdInput) || 1));
+  const previewLimitBytes = Math.round(previewLimitMbSafe * 1024 * 1024);
+  const previewAlertBytes = Math.max(1, Math.round(previewLimitBytes * (previewThresholdPct / 100)));
+  const currentDbUsedBytes = Number(dbStorage?.totalUsedBytes || 0);
+  const previewRemainingBeforeAlertBytes = Math.max(0, previewAlertBytes - currentDbUsedBytes);
+  const previewUsedPct =
+    previewLimitBytes > 0 ? Number(((currentDbUsedBytes / previewLimitBytes) * 100).toFixed(2)) : 0;
+  const previewWillTriggerAlert =
+    hasValidPreviewLimit &&
+    Number(dbStorage?.recordCount || 0) > 0 &&
+    currentDbUsedBytes >= previewAlertBytes;
+
+  const isStorageCfgDirty = Boolean(
+    isSuperUser &&
+      dbStorage &&
+      (!hasValidPreviewLimit ||
+        Math.abs(parsedPreviewLimitMb - savedLimitMb) > 0.00005 ||
+        previewThresholdPct !== savedThresholdPct ||
+        String(storageMsgInput || "").trim() !== savedWarningMsg)
+  );
+
+  const resetStorageCfgInputs = () => {
+    if (!dbStorage) return;
+    setStorageLimitInput(String(dbStorage.limitMb ?? 512));
+    setStorageThresholdInput(Number(dbStorage.alertThresholdPercent ?? 85));
+    setStorageMsgInput(String(dbStorage.warningMessage || ""));
+    setStorageCfgFeedback("");
+  };
+
+  const saveStorageCfgNow = async () => {
+    if (!onUpdateStorageSettings) return { ok: false, error: "Storage settings handler unavailable." };
+    const parsedLimit = Number(storageLimitInput);
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 0.001) {
+      const errMsg = "Enter a valid Storage Capacity Limit (minimum 0.001 MB).";
+      setStorageCfgFeedback(errMsg);
+      return { ok: false, error: errMsg };
+    }
+    const limitChanged = Math.abs(parsedLimit - savedLimitMb) > 0.00005;
+    const preserveAutoSync = isLiveSyncConfigured && isLiveAutoMode && !limitChanged;
+    const payload = preserveAutoSync
+      ? {
+          keepAutoSync: true,
+          alertThresholdPercent: previewThresholdPct,
+          warningMessage: storageMsgInput,
+        }
+      : {
+          limitMb: parsedLimit,
+          syncMode: "manual",
+          alertThresholdPercent: previewThresholdPct,
+          warningMessage: storageMsgInput,
+        };
+    setSavingStorageCfg(true);
+    setStorageCfgFeedback("");
+    try {
+      const updated = await onUpdateStorageSettings(payload);
+      setStorageCfgFeedback(
+        updated?.isStorageFull
+          ? `Saved! Alert is now ACTIVE (${updated.usedPercent}% >= ${updated.alertThresholdPercent}%). Open VM Records tab to test.`
+          : `Saved! Current usage is ${updated?.usedPercent ?? 0}% (below ${updated?.alertThresholdPercent ?? previewThresholdPct}% threshold).`
+      );
+      return { ok: true, updated };
+    } catch (err) {
+      const errMsg = err?.message || "Failed to save storage settings.";
+      setStorageCfgFeedback(errMsg);
+      return { ok: false, error: errMsg };
+    } finally {
+      setSavingStorageCfg(false);
+    }
+  };
+
+  const focusStorageAlert = () => {
+    if (activeTab !== "records") setActiveTab("records");
+    setStorageLockNotice(true);
+    if (lockNoticeTimerRef.current) clearTimeout(lockNoticeTimerRef.current);
+    lockNoticeTimerRef.current = setTimeout(() => setStorageLockNotice(false), 3200);
+    requestAnimationFrame(() => {
+      if (scrollBodyRef.current) {
+        scrollBodyRef.current.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+  };
+
+  const guardStorageExit = (proceedFn, { label = "leave this page", isCloseAction = false } = {}) => {
+    if (activeTab === "permissions" && isStorageCfgDirty) {
+      setUnsavedStorageNav({
+        label,
+        isCloseAction,
+        proceed: proceedFn,
+      });
+      return false;
+    }
+    if (typeof proceedFn === "function") proceedFn();
+    return true;
+  };
+
+  useEffect(() => {
+    if (!isStorageFull) setStorageLockNotice(false);
+    return () => {
+      if (lockNoticeTimerRef.current) clearTimeout(lockNoticeTimerRef.current);
+    };
+  }, [isStorageFull]);
+
+  // Browser close/refresh protection when Storage Settings have unsaved edits
+  useEffect(() => {
+    if (activeTab !== "permissions" || !isStorageCfgDirty) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [activeTab, isStorageCfgDirty]);
   const [openRoleMenuId, setOpenRoleMenuId] = useState(null);
   const [roleMenuPos, setRoleMenuPos] = useState(null);
   const roleTriggerRef = useRef(null);
@@ -569,7 +777,22 @@ export default function AdminPanel({
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== "Escape") return;
-      if (superUnlockRow) {
+      if (unsavedStorageNav) {
+        if (!savingStorageCfg) {
+          e.stopPropagation();
+          setUnsavedStorageNav(null);
+        }
+      } else if (bulkDeleteModalOpen) {
+        if (!bulkDeleting) {
+          e.stopPropagation();
+          setBulkDeleteModalOpen(false);
+        }
+      } else if (deleteAllModalOpen) {
+        if (!deletingAll) {
+          e.stopPropagation();
+          setDeleteAllModalOpen(false);
+        }
+      } else if (superUnlockRow) {
         e.stopPropagation();
         setSuperUnlockRow(null);
       } else if (subConfirm) {
@@ -578,50 +801,239 @@ export default function AdminPanel({
       } else if (exportModalRow) {
         e.stopPropagation();
         setExportModalRow(null);
+      } else if (activeTab === "permissions" && isStorageCfgDirty) {
+        e.stopPropagation();
+        setUnsavedStorageNav({
+          label: "close Admin Panel",
+          isCloseAction: true,
+          proceed: () => onClose(),
+        });
       }
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [exportModalRow, subConfirm, superUnlockRow]);
+  }, [
+    activeTab,
+    bulkDeleteModalOpen,
+    bulkDeleting,
+    deleteAllModalOpen,
+    deletingAll,
+    exportModalRow,
+    isStorageCfgDirty,
+    onClose,
+    savingStorageCfg,
+    subConfirm,
+    superUnlockRow,
+    unsavedStorageNav,
+  ]);
 
-  // Flatten records into 1 complete row per VM so every VM appears on its own row with full details
-  const allVmRows = records.flatMap((rec) => {
-    const vms = rec.vms?.length ? rec.vms : [{}];
-    return vms.map((vm, vmIdx) => ({
-      rowKey: `${rec.id}_${vm.id || vmIdx}`,
-      rec,
-      vm,
-      vmIdx,
-      vmCount: vms.length,
-      rowStatus: getEffectiveVmStatus(rec, vm),
-    }));
-  });
+  // Flatten records into 1 complete row per VM (memoized for 100,000+ VM scalability)
+  const allVmRows = useMemo(
+    () =>
+      (records || []).flatMap((rec) => {
+        const vms = rec.vms?.length ? rec.vms : [{}];
+        return vms.map((vm, vmIdx) => ({
+          rowKey: `${rec.id}_${vm.id || vmIdx}`,
+          rec,
+          vm,
+          vmIdx,
+          vmCount: vms.length,
+          rowStatus: getEffectiveVmStatus(rec, vm),
+          specs: resolveVmSpecs(vm),
+        }));
+      }),
+    [records]
+  );
 
-  const totalVms = allVmRows.length;
-  const vmRequestedCount = allVmRows.filter(({ rowStatus }) => rowStatus === "VM_REQUESTED").length;
-  const savedCount = allVmRows.filter(({ rowStatus }) => rowStatus === "SAVED").length;
-  const deliveredCount = allVmRows.filter(({ rowStatus }) => rowStatus === "DELIVERED").length;
+  const { totalVms, vmRequestedCount, savedCount, deliveredCount } = useMemo(() => {
+    let reqC = 0;
+    let savC = 0;
+    let delC = 0;
+    for (let i = 0; i < allVmRows.length; i++) {
+      const st = allVmRows[i].rowStatus;
+      if (st === "VM_REQUESTED") reqC++;
+      else if (st === "SAVED") savC++;
+      else if (st === "DELIVERED") delC++;
+    }
+    return {
+      totalVms: allVmRows.length,
+      vmRequestedCount: reqC,
+      savedCount: savC,
+      deliveredCount: delC,
+    };
+  }, [allVmRows]);
 
-  const filteredRows = allVmRows.filter(({ rec, vm, rowStatus }) => {
-    if (statusFilter !== "ALL" && rowStatus !== statusFilter) return false;
+  const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return true;
-    const text = [
-      rec.id,
-      rec.customer?.name,
-      rec.customer?.email,
-      rec.customer?.ticketId,
-      rec.customer?.orderRef,
-      vm.hostName,
-      vm.publicIp,
-      vm.privateIp,
-      rec.acceptance?.representativeName,
-      rec.dhsRepresentative,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return text.includes(q);
-  });
+    return allVmRows.filter(({ rec, vm, rowStatus, specs }) => {
+      if (statusFilter !== "ALL" && rowStatus !== statusFilter) return false;
+      if (!q) return true;
+      const text = [
+        rec.id,
+        rec.customer?.name,
+        rec.customer?.email,
+        rec.customer?.ticketId,
+        rec.customer?.orderRef,
+        vm.hostName,
+        vm.publicIp,
+        vm.privateIp,
+        specs?.cpu,
+        specs?.ram,
+        specs?.storage,
+        specs?.os,
+        rec.acceptance?.representativeName,
+        rec.dhsRepresentative,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return text.includes(q);
+    });
+  }, [allVmRows, statusFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStartIdx = filteredRows.length === 0 ? 0 : (safePage - 1) * pageSize;
+  const pageEndIdx = Math.min(filteredRows.length, pageStartIdx + pageSize);
+  const paginatedRows = useMemo(
+    () => filteredRows.slice(pageStartIdx, pageEndIdx),
+    [filteredRows, pageStartIdx, pageEndIdx]
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, statusFilter, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const goToPage = (targetPage) => {
+    const clamped = Math.max(1, Math.min(totalPages, Number(targetPage) || 1));
+    setCurrentPage(clamped);
+    setJumpPageInput("");
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  // Multi-select helpers (respects per-user Delivered VM delete permission)
+  const isRowDeletable = (row) =>
+    effectiveCanDeleteAll ||
+    String(row?.vm?.status || row?.rec?.status || row?.rowStatus || "").toUpperCase() !== "DELIVERED";
+
+  // Automatically remove any stale selection keys after deletes/refreshes
+  useEffect(() => {
+    setSelectedVmKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const validKeys = new Set(
+        allVmRows.filter(isRowDeletable).map((r) => r.rowKey)
+      );
+      let changed = false;
+      const next = new Set();
+      prev.forEach((k) => {
+        if (validKeys.has(k)) next.add(k);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [allVmRows, effectiveCanDeleteAll]);
+
+  const deletableFilteredRows = useMemo(
+    () => filteredRows.filter(isRowDeletable),
+    [filteredRows, effectiveCanDeleteAll]
+  );
+
+  const deletablePageRows = useMemo(
+    () => paginatedRows.filter(isRowDeletable),
+    [paginatedRows, effectiveCanDeleteAll]
+  );
+
+  const selectedRows = useMemo(
+    () => allVmRows.filter((r) => selectedVmKeys.has(r.rowKey) && isRowDeletable(r)),
+    [allVmRows, selectedVmKeys, effectiveCanDeleteAll]
+  );
+
+  const allPageSelected =
+    deletablePageRows.length > 0 &&
+    deletablePageRows.every((r) => selectedVmKeys.has(r.rowKey));
+
+  const toggleSelectRow = (rowKey) => {
+    setSelectedVmKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowKey)) next.delete(rowKey);
+      else next.add(rowKey);
+      return next;
+    });
+  };
+
+  const toggleSelectCurrentPage = () => {
+    setSelectedVmKeys((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        deletablePageRows.forEach((r) => next.delete(r.rowKey));
+      } else {
+        deletablePageRows.forEach((r) => next.add(r.rowKey));
+      }
+      return next;
+    });
+  };
+
+  const selectAllFilteredDeletable = () => {
+    setSelectedVmKeys((prev) => {
+      const next = new Set(prev);
+      deletableFilteredRows.forEach((r) => next.add(r.rowKey));
+      return next;
+    });
+  };
+
+  const clearSelectedVms = () => setSelectedVmKeys(new Set());
+
+  // Build grouped record array containing ONLY selected VMs for .xlsx backup export
+  const buildSelectedExportRecords = (rowsToExport) => {
+    const grouped = new Map();
+    (rowsToExport || []).forEach(({ rec, vm }) => {
+      const key = rec.id;
+      if (!grouped.has(key)) {
+        grouped.set(key, { ...rec, vms: [] });
+      }
+      grouped.get(key).vms.push(vm);
+    });
+    return Array.from(grouped.values());
+  };
+
+  const executeSelectedBulkDelete = async ({ exportFirst = false } = {}) => {
+    if (bulkDeleting || selectedRows.length === 0) return;
+    const startedAt = Date.now();
+    setBulkDeleting(true);
+    setBulkDeleteAction(exportFirst ? "export-delete" : "direct-delete");
+    try {
+      if (exportFirst) {
+        const exportPayload = buildSelectedExportRecords(selectedRows);
+        const stamp = new Date().toISOString().slice(0, 10);
+        await exportRecordsToExcel(
+          exportPayload,
+          `DHS-Selected-VMs-Backup-${selectedRows.length}-${stamp}.xlsx`
+        );
+        await new Promise((r) => setTimeout(r, 550));
+      }
+      const items = selectedRows.map(({ rec, vm, vmIdx }) => ({
+        recordId: rec.id,
+        vmId: vm?.id || "",
+        vmIndex: vmIdx,
+      }));
+      await waitMinLoader(startedAt, 750);
+      if (onBulkDeleteVms) {
+        await onBulkDeleteVms(items);
+      }
+      clearSelectedVms();
+      setBulkDeleteModalOpen(false);
+    } finally {
+      setBulkDeleting(false);
+      setBulkDeleteAction("");
+    }
+  };
 
   const modalRec = exportModalRow?.rec || null;
   const modalVm = exportModalRow?.vm || null;
@@ -637,6 +1049,21 @@ export default function AdminPanel({
     const q = userSearch.trim().toLowerCase();
     if (!q) return true;
     return [u.name, u.email, u.role, u.status].join(" ").toLowerCase().includes(q);
+  });
+  const deletePermEligibleUsers = (portalUsers || []).filter((u) => {
+    if (u.status === "PENDING") return false;
+    if (u.role === "SUPER_USER" || u.isPrimarySuperAdmin) return false;
+    const hasElevated = Boolean(u.canDeleteAll || u.canDeleteDelivered);
+    // Show all System Admins (USER) plus any non-Super user who still has elevated delete flag enabled
+    return u.role === "USER" || hasElevated;
+  });
+  const elevatedDeleteCount = deletePermEligibleUsers.filter((u) =>
+    Boolean(u.canDeleteAll || u.canDeleteDelivered)
+  ).length;
+  const filteredPermUsers = deletePermEligibleUsers.filter((u) => {
+    const q = permSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [u.name, u.fullName, u.email, u.role, u.status].join(" ").toLowerCase().includes(q);
   });
 
   const handlePreApproveSubmit = async (e) => {
@@ -700,8 +1127,10 @@ export default function AdminPanel({
         role="dialog"
         aria-modal="true"
         aria-label="Admin Panel"
-        className={`${isClosing ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9998] flex items-center justify-center bg-black/65 p-2.5 backdrop-blur-[2px] sm:p-5`}
-        onClick={onClose}
+        className={`${isClosing ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9998] flex items-center justify-center bg-black/70 p-2.5 backdrop-blur-[2px] sm:p-5`}
+        onClick={() => {
+          guardStorageExit(onClose, { label: "close Admin Panel", isCloseAction: true });
+        }}
       >
         <div
           style={genieStyle || undefined}
@@ -757,7 +1186,7 @@ export default function AdminPanel({
               {isSuperUser && (
                 <button
                   type="button"
-                  title="Enable or disable Test Fill buttons across Sales View, Admin & Super Admin panels"
+                  title="Enable or disable Test Fill & Storage Alert Test buttons across Sales View, Admin & Super Admin panels"
                   onClick={triggerTestButtonsToggle}
                   style={{
                     display: "inline-flex",
@@ -807,12 +1236,18 @@ export default function AdminPanel({
               )}
               <button
                 type="button"
+                title="Create a new blank VM delivery sheet"
                 className="rounded-xl bg-gradient-to-r from-dhs-red to-[#c23318] px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:brightness-110"
                 onClick={() => {
-                  setExportModalRow(null);
-                  setSubConfirm(null);
-                  setSuperUnlockRow(null);
-                  onNewSheet();
+                  guardStorageExit(
+                    () => {
+                      setExportModalRow(null);
+                      setSubConfirm(null);
+                      setSuperUnlockRow(null);
+                      onNewSheet();
+                    },
+                    { label: "start a new delivery sheet", isCloseAction: true }
+                  );
                 }}
               >
                 + New Delivery Sheet
@@ -823,10 +1258,15 @@ export default function AdminPanel({
                 title="Close Admin Panel"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-gray-200 transition hover:bg-dhs-red hover:text-white"
                 onClick={() => {
-                  setExportModalRow(null);
-                  setSubConfirm(null);
-                  setSuperUnlockRow(null);
-                  onClose();
+                  guardStorageExit(
+                    () => {
+                      setExportModalRow(null);
+                      setSubConfirm(null);
+                      setSuperUnlockRow(null);
+                      onClose();
+                    },
+                    { label: "close Admin Panel", isCloseAction: true }
+                  );
                 }}
               >
                 <CloseIcon className="h-4 w-4" />
@@ -845,21 +1285,37 @@ export default function AdminPanel({
           <div className="flex flex-none flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-5 py-2.5">
             <button
               type="button"
-              onClick={() => setActiveTab("records")}
+              onClick={() =>
+                guardStorageExit(() => setActiveTab("records"), {
+                  label: "switch to VM Records",
+                })
+              }
               className={`rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                 activeTab === "records"
                   ? "bg-slate-900 text-white shadow-xs"
                   : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
               }`}
             >
-              VM Records ({totalVms})
+              <span className="inline-flex items-center gap-1.5">
+                <span>VM Records ({totalVms})</span>
+                {isStorageFull && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-white animate-pulse">
+                    Storage Full
+                  </span>
+                )}
+              </span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("managers");
-                if (onRefreshAccountManagers) onRefreshAccountManagers();
-              }}
+              onClick={() =>
+                guardStorageExit(
+                  () => {
+                    setActiveTab("managers");
+                    if (onRefreshAccountManagers) onRefreshAccountManagers();
+                  },
+                  { label: "switch to Account Managers" }
+                )
+              }
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                 activeTab === "managers"
                   ? "bg-slate-900 text-white shadow-xs"
@@ -880,10 +1336,15 @@ export default function AdminPanel({
             {isSuperUser && (
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab("users");
-                  if (onRefreshUsers) onRefreshUsers();
-                }}
+                onClick={() =>
+                  guardStorageExit(
+                    () => {
+                      setActiveTab("users");
+                      if (onRefreshUsers) onRefreshUsers();
+                    },
+                    { label: "switch to Users & Approvals" }
+                  )
+                }
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                   activeTab === "users"
                     ? "bg-dhs-red text-white shadow-xs"
@@ -904,10 +1365,74 @@ export default function AdminPanel({
                 )}
               </button>
             )}
+            {isSuperUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("permissions");
+                  if (onRefreshUsers) onRefreshUsers();
+                  if (onRefreshAccountManagers) onRefreshAccountManagers();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  activeTab === "permissions"
+                    ? "bg-slate-900 text-white shadow-xs"
+                    : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <svg
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    activeTab === "permissions" ? "text-amber-300" : "text-slate-500"
+                  }`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+                <span>Permissions &amp; Controls</span>
+                {elevatedDeleteCount > 0 && (
+                  <span
+                    title={`${elevatedDeleteCount} System Admin(s) have full VM delete access`}
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                      activeTab === "permissions"
+                        ? "bg-amber-400/20 text-amber-200"
+                        : "bg-rose-100 text-rose-700"
+                    }`}
+                  >
+                    {elevatedDeleteCount} elevated
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {/* Scrollable Modal Body */}
-          <div data-dhs-admin-scroll="true" className="flex-1 overflow-y-auto p-4 sm:p-5">
+          {isStorageFull && activeTab !== "records" && (
+            <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-red-300 bg-red-600 px-5 py-2 text-xs font-bold text-white">
+              <div className="flex items-center gap-2">
+                <span>
+                  ⚠ Storage Alert Active ({Number(dbStorage?.usedPercent || 0).toFixed(2)}% / threshold {storageAlertThreshold}%) — New VM delivery is blocked until cleared.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  guardStorageExit(() => setActiveTab("records"), {
+                    label: "switch to VM Records",
+                  })
+                }
+                className="rounded-lg bg-white px-3 py-1 text-[11px] font-extrabold text-red-700 shadow-2xs transition hover:bg-red-50"
+              >
+                Go to VM Records →
+              </button>
+            </div>
+          )}
+
+          <div ref={scrollBodyRef} data-dhs-admin-scroll="true" className="flex-1 overflow-y-auto p-4 sm:p-5">
             {activeTab === "managers" ? (
               <div className="space-y-4">
                 <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
@@ -920,21 +1445,35 @@ export default function AdminPanel({
                         Every manager&apos;s Name and Email are 2-way linked for instant auto-fill on the delivery sheet.
                       </p>
                     </div>
-                    {isSuperUser && onToggleAllowNormalUsersAddAm && (
-                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-800 transition hover:border-slate-300">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 accent-dhs-red"
-                          checked={Boolean(allowNormalUsersAddAm)}
-                          onChange={(e) => onToggleAllowNormalUsersAddAm(e.target.checked)}
+                    {isSuperUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("permissions");
+                          if (onRefreshUsers) onRefreshUsers();
+                          if (onRefreshAccountManagers) onRefreshAccountManagers();
+                        }}
+                        title="Change who can add or remove Account Managers in Permissions & Controls"
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[11.5px] font-bold transition ${
+                          allowNormalUsersAddAm
+                            ? "border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100/80"
+                            : "border-amber-200 bg-amber-50/80 text-amber-900 hover:bg-amber-100/80"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            allowNormalUsersAddAm ? "bg-emerald-500" : "bg-amber-500"
+                          }`}
                         />
                         <span>
-                          Normal Users Can Add:{" "}
-                          <b className={allowNormalUsersAddAm ? "text-emerald-700" : "text-red-600"}>
-                            {allowNormalUsersAddAm ? "ON" : "OFF"}
-                          </b>
+                          {allowNormalUsersAddAm
+                            ? "System Admins can edit directory"
+                            : "Directory locked to Super Admins"}
                         </span>
-                      </label>
+                        <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-700 shadow-2xs">
+                          Manage →
+                        </span>
+                      </button>
                     )}
                   </div>
 
@@ -1729,22 +2268,7 @@ export default function AdminPanel({
                                           </>
                                         )}
                                       </div>
-                                      {u.role !== "SUPER_USER" && !isSelf && (
-                                        <button
-                                          type="button"
-                                          title="Grant or revoke permission to Delete All & delete Delivered VMs"
-                                          onClick={() => toggleUserDeletePerm(u)}
-                                          className={`rounded-lg border px-2 py-1 text-[10.5px] font-bold transition ${
-                                            u.canDeleteAll || u.canDeleteDelivered
-                                              ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
-                                              : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                                          }`}
-                                        >
-                                          {u.canDeleteAll || u.canDeleteDelivered
-                                            ? "✓ Can Delete All/Delivered"
-                                            : "Saved Delete Only"}
-                                        </button>
-                                      )}
+
                                     </div>
                                   </td>
                                   <td className="whitespace-nowrap px-3.5 py-3">
@@ -1851,8 +2375,1110 @@ export default function AdminPanel({
                   )}
                 </div>
               </div>
+            ) : isSuperUser && activeTab === "permissions" ? (
+              <div className="space-y-5">
+                {/* Section 0: Database Storage Alert & Delivery Lock Configuration (Production + Testing) */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white shadow-2xs ${
+                          isStorageFull ? "bg-red-600 animate-pulse" : "bg-dhs-red"
+                        }`}
+                      >
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <ellipse cx="12" cy="5" rx="9" ry="3" />
+                          <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+                          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+                        </svg>
+                      </span>
+                      <div>
+                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
+                          Database Storage Alert &amp; Delivery Lock
+                        </h3>
+                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
+                          Configure storage capacity limit, alert threshold %, and custom warning message. When triggered, Admin Panel shows a persistent alert and locks new VM deliveries until storage is cleared.
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${
+                        isStorageFull
+                          ? "border-red-300 bg-red-100 text-red-800 animate-pulse"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isStorageFull ? "bg-red-600" : "bg-emerald-500"
+                        }`}
+                      />
+                      <span>
+                        {isStorageFull ? "Alert Active · Delivery Locked" : "Healthy · Delivery Open"}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="space-y-4 p-5">
+                    {/* Live Capacity Auto-Sync Status Banner */}
+                    {dbStorage && (
+                      isLiveSyncActive ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-4 py-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-emerald-950">
+                            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.9)] animate-pulse" />
+                            <span className="font-extrabold">
+                              Live Capacity Sync Active
+                            </span>
+                            <span className="rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 tabular-nums">
+                              {dbStorage.syncProvider === "local-disk"
+                                ? `Local Disk · ${dbStorage.syncedLimitMb ?? dbStorage.limitMb} MB`
+                                : `${dbStorage.syncedClusterName || "Atlas Cluster"}${dbStorage.syncedTier ? ` (${dbStorage.syncedTier})` : ""} · ${dbStorage.syncedLimitMb ?? dbStorage.limitMb} MB`}
+                            </span>
+                            <span className="text-[11px] font-medium text-emerald-800/85">
+                              {dbStorage.lastSyncedAt
+                                ? `Synced ${new Date(dbStorage.lastSyncedAt).toLocaleTimeString()} · Auto-checks every ${dbStorage.syncIntervalMinutes || 5} min`
+                                : `Auto-checks every ${dbStorage.syncIntervalMinutes || 5} min`}
+                            </span>
+                          </div>
+                          {onSyncStorageCapacity && (
+                            <button
+                              type="button"
+                              disabled={syncingCapacity}
+                              onClick={async () => {
+                                if (syncingCapacity) return;
+                                setSyncingCapacity(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  const res = await onSyncStorageCapacity({});
+                                  if (res?.syncStatus === "synced") {
+                                    setStorageCfgFeedback(
+                                      `Live capacity synced from ${res.syncProvider === "local-disk" ? "Local Disk" : "MongoDB Atlas"}: ${res.syncedLimitMb ?? res.limitMb} MB${res.syncedTier ? ` (${res.syncedTier})` : ""}.`
+                                    );
+                                  } else if (res?.syncError) {
+                                    setStorageCfgFeedback(res.syncError);
+                                  }
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Live sync failed.");
+                                } finally {
+                                  setSyncingCapacity(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              {syncingCapacity && <Spinner className="h-3 w-3" />}
+                              <span>{syncingCapacity ? "Syncing..." : "↻ Sync Live Capacity"}</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : isManualOverrideWithSync ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-amber-950">
+                            <span className="h-2 w-2 rounded-full bg-amber-500" />
+                            <span className="font-extrabold">Manual Limit Override Active</span>
+                            <span className="text-[11px] font-medium text-amber-900">
+                              Live {dbStorage.syncProvider === "local-disk" ? "disk" : "Atlas"} quota is{" "}
+                              <b>{liveSyncedLimitMb ?? dbStorage.defaultLimitMb} MB</b>
+                              {dbStorage.syncedTier ? ` (${dbStorage.syncedTier})` : ""}. Switch back to auto-sync so upgrades reflect automatically.
+                            </span>
+                          </div>
+                          {onSyncStorageCapacity && (
+                            <button
+                              type="button"
+                              disabled={syncingCapacity}
+                              onClick={async () => {
+                                if (syncingCapacity) return;
+                                setSyncingCapacity(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  const res = await onSyncStorageCapacity({ resumeAuto: true });
+                                  setStorageCfgFeedback(
+                                    res?.syncStatus === "synced"
+                                      ? `Resumed Live Auto-Sync: ${res.limitMb} MB${res.syncedTier ? ` (${res.syncedTier})` : ""}.`
+                                      : "Switched back to Auto-Sync mode."
+                                  );
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Failed to resume live sync.");
+                                } finally {
+                                  setSyncingCapacity(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-2xs transition hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              {syncingCapacity && <Spinner className="h-3 w-3" />}
+                              <span>{syncingCapacity ? "Resuming..." : "↻ Resume Live Sync"}</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : dbStorage.syncStatus === "disabled" || dbStorage.liveStorageSyncEnabled === false ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="h-2 w-2 rounded-full bg-slate-400" />
+                            <span className="font-extrabold text-slate-900">
+                              Live Storage Sync is OFF
+                            </span>
+                            <span className="text-[11px]">
+                              Using configured manual limit ({dbStorage.limitMb} MB). Turn it ON below anytime.
+                            </span>
+                          </div>
+                        </div>
+                      ) : dbStorage.syncStatus === "error" ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-rose-300 bg-rose-50/85 px-4 py-2.5 text-xs">
+                          <div className="min-w-0 flex-1 text-rose-950">
+                            <div className="font-extrabold">Atlas Live Sync Error — Using Fallback ({dbStorage.limitMb} MB)</div>
+                            <div className="mt-0.5 text-[11px] text-rose-800">{dbStorage.syncError || "Could not reach MongoDB Atlas Admin API."}</div>
+                          </div>
+                          {onSyncStorageCapacity && (
+                            <button
+                              type="button"
+                              disabled={syncingCapacity}
+                              onClick={async () => {
+                                if (syncingCapacity) return;
+                                setSyncingCapacity(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  const res = await onSyncStorageCapacity({});
+                                  if (res?.syncStatus === "synced") {
+                                    setStorageCfgFeedback(`Atlas sync recovered: ${res.limitMb} MB.`);
+                                  } else if (res?.syncError) {
+                                    setStorageCfgFeedback(res.syncError);
+                                  }
+                                } finally {
+                                  setSyncingCapacity(false);
+                                }
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              {syncingCapacity && <Spinner className="h-3 w-3" />}
+                              <span>{syncingCapacity ? "Retrying..." : "↻ Retry Sync"}</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-amber-200/90 bg-amber-50/65 px-4 py-3 text-xs text-amber-950">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="space-y-0.5">
+                              <div className="font-extrabold">
+                                Live Atlas Capacity Sync — One-Time Setup Required
+                              </div>
+                              <div className="text-[11px] text-amber-900/90">
+                                Add your MongoDB Atlas Admin API keys to <code>backend/.env</code> and restart the server so upgrades (e.g. 512 MB → 1 GB → 10 GB) sync automatically without manual edits.
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const tpl = [
+                                    "ATLAS_PROJECT_ID=your_atlas_project_id",
+                                    "ATLAS_CLUSTER_NAME=your_cluster_name",
+                                    "ATLAS_PUBLIC_KEY=your_atlas_public_key",
+                                    "ATLAS_PRIVATE_KEY=your_atlas_private_key",
+                                  ].join("\n");
+                                  try {
+                                    await navigator.clipboard.writeText(tpl);
+                                    setCopiedAtlasEnv(true);
+                                    setTimeout(() => setCopiedAtlasEnv(false), 2000);
+                                  } catch {
+                                    setStorageCfgFeedback("Copy ATLAS_PROJECT_ID, ATLAS_CLUSTER_NAME, ATLAS_PUBLIC_KEY, ATLAS_PRIVATE_KEY into backend/.env.");
+                                  }
+                                }}
+                                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-amber-950 transition hover:bg-amber-100"
+                              >
+                                {copiedAtlasEnv ? "✓ Copied .env Keys" : "Copy .env Keys"}
+                              </button>
+                              {onSyncStorageCapacity && (
+                                <button
+                                  type="button"
+                                  disabled={syncingCapacity}
+                                  onClick={async () => {
+                                    if (syncingCapacity) return;
+                                    setSyncingCapacity(true);
+                                    try {
+                                      await onSyncStorageCapacity({});
+                                    } finally {
+                                      setSyncingCapacity(false);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                                >
+                                  {syncingCapacity && <Spinner className="h-3 w-3" />}
+                                  <span>{syncingCapacity ? "Checking..." : "↻ Check Sync"}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    {/* Live Storage Telemetry Summary */}
+                    {dbStorage && (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-600">Current DB Usage:</span>
+                          <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-0.5 font-extrabold text-slate-900 tabular-nums">
+                            {formatStorageBytes(dbStorage.totalUsedBytes)} / {dbStorage.limitMb} MB (
+                            {Number(dbStorage.usedPercent || 0).toFixed(2)}%)
+                          </span>
+                          <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-0.5 font-bold text-slate-700 tabular-nums">
+                            Saved Alert: {storageAlertThreshold}% (
+                            {formatStorageBytes(dbStorage.thresholdBytes || 0)})
+                          </span>
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            · {Number(dbStorage.recordCount || 0).toLocaleString()} VM sheet
+                            {dbStorage.recordCount === 1 ? "" : "s"}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {effectiveTestEnabled && (
+                            <button
+                              type="button"
+                              disabled={savingStorageCfg || !onUpdateStorageSettings}
+                              title="Test Mode Tool: Sets a tight test limit right around current DB size so the Storage Full alert triggers immediately. Delete 1–2 selected VMs or Delete All to watch it clear!"
+                              onClick={async () => {
+                                if (!onUpdateStorageSettings || !dbStorage) return;
+                                if ((dbStorage.recordCount || 0) === 0) {
+                                  setStorageCfgFeedback(
+                                    "Save at least 1 VM sheet first so you can test triggering and clearing the storage alert."
+                                  );
+                                  return;
+                                }
+                                const totalUsed = Number(dbStorage.totalUsedBytes || 0);
+                                const avgDoc = Math.max(
+                                  512,
+                                  Number(dbStorage.avgRecordBytes || 2048)
+                                );
+                                const targetPct = Math.max(
+                                  1,
+                                  Math.min(99, Number(storageThresholdInput) || 85)
+                                );
+                                const overMargin = Math.max(350, Math.min(2048, Math.round(avgDoc * 0.45)));
+                                const targetThresholdBytes = Math.max(1024, totalUsed - overMargin);
+                                const testLimitBytes = targetThresholdBytes / (targetPct / 100);
+                                const testLimitMb = Number(
+                                  Math.max(0.005, testLimitBytes / (1024 * 1024)).toFixed(4)
+                                );
+                                setSavingStorageCfg(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  await onUpdateStorageSettings({
+                                    limitMb: testLimitMb,
+                                    syncMode: "manual",
+                                    alertThresholdPercent: targetPct,
+                                    warningMessage: storageMsgInput,
+                                  });
+                                  setStorageCfgFeedback(
+                                    `Test limit applied (${testLimitMb} MB · Alert at ${targetPct}%). Switch to VM Records tab to see the persistent Storage Full alert and test clearing selected VMs!`
+                                  );
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Failed to apply test limit.");
+                                } finally {
+                                  setSavingStorageCfg(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              <span>⚡ Trigger Test Alert Now</span>
+                            </button>
+                          )}
+                          {(effectiveTestEnabled || dbStorage.isCustomConfig || isStorageCfgDirty) && (
+                            <button
+                              type="button"
+                              disabled={savingStorageCfg || !onUpdateStorageSettings}
+                              onClick={async () => {
+                                if (!onUpdateStorageSettings) return;
+                                setSavingStorageCfg(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  await onUpdateStorageSettings({ reset: true });
+                                  setStorageCfgFeedback(
+                                    isLiveSyncConfigured
+                                      ? "Switched back to Live Auto-Sync (85% alert threshold)."
+                                      : `Restored production defaults (${resetTargetLimitMb} MB limit · 85% alert threshold).`
+                                  );
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Failed to reset settings.");
+                                } finally {
+                                  setSavingStorageCfg(false);
+                                }
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                            >
+                              {resetBtnLabel}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Controls Grid: Limit (MB) + Live-Calculated Threshold (%) */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                              Storage Capacity Limit (MB)
+                            </label>
+                            {isLiveSyncActive && (
+                              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-emerald-700">
+                                Auto-Synced
+                              </span>
+                            )}
+                            {isManualOverrideWithSync && (
+                              <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-amber-800">
+                                Override
+                              </span>
+                            )}
+                          </div>
+                          <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-extrabold text-slate-700 tabular-nums">
+                            {hasValidPreviewLimit
+                              ? `Alert @ ${formatStorageBytes(previewAlertBytes)}`
+                              : "Enter valid MB"}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0.001"
+                            max="1048576"
+                            value={storageLimitInput}
+                            onChange={(e) => setStorageLimitInput(e.target.value)}
+                            className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                            placeholder="512"
+                          />
+                          <span className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-extrabold text-slate-600">
+                            MB
+                          </span>
+                        </div>
+                        <p className="mt-1.5 mb-0 text-[11px] text-slate-500">
+                          {isLiveSyncActive ? (
+                            <>
+                              Automatically synced from{" "}
+                              <b>
+                                {dbStorage.syncProvider === "local-disk"
+                                  ? "Local Disk"
+                                  : dbStorage.syncedClusterName || "MongoDB Atlas"}
+                              </b>
+                              . Editing this box manually sets a temporary override.
+                            </>
+                          ) : (
+                            <>
+                              Current base limit is <b>{resetTargetLimitMb} MB</b>.{" "}
+                            </>
+                          )}{" "}
+                          {effectiveTestEnabled ? (
+                            <>
+                              Test Mode is <b>ON</b> — use <b>⚡ Trigger Test Alert Now</b> above or enter a custom MB limit.
+                            </>
+                          ) : (
+                            !isLiveSyncActive && (
+                              <>
+                                Enable <b>⚡ Test Mode</b> in the header for 1-click alert testing.
+                              </>
+                            )
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                            Alert &amp; Delivery-Lock Threshold
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-black text-rose-700 tabular-nums">
+                              {previewThresholdPct}%
+                            </span>
+                            <span className="rounded-full border border-indigo-200/80 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-900 tabular-nums">
+                              = {formatStorageBytes(previewAlertBytes)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mt-2 flex items-center gap-3">
+                          <input
+                            type="range"
+                            min={1}
+                            max={99}
+                            value={storageThresholdInput}
+                            onChange={(e) => setStorageThresholdInput(Number(e.target.value))}
+                            className="h-2 flex-1 cursor-pointer accent-dhs-red"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={storageThresholdInput}
+                            onChange={(e) => {
+                              const n = Math.max(1, Math.min(99, Number(e.target.value) || 1));
+                              setStorageThresholdInput(n);
+                            }}
+                            className="w-16 rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-2 py-1.5 text-center text-xs font-extrabold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                          />
+                        </div>
+                        {/* Live Calculated Storage Breakdown (updates smoothly on every drag step) */}
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-[#f8f9fb] px-2.5 py-1.5 text-[11px] tabular-nums">
+                          <span className="font-semibold text-slate-600">
+                            Triggers at{" "}
+                            <b className="text-slate-900">{formatStorageBytes(previewAlertBytes)}</b>{" "}
+                            of <b className="text-slate-900">{previewLimitMbSafe} MB</b>
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold ${
+                              previewWillTriggerAlert
+                                ? "bg-red-100 text-red-800"
+                                : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                previewWillTriggerAlert ? "bg-red-600" : "bg-emerald-600"
+                              }`}
+                            />
+                            {previewWillTriggerAlert
+                              ? `Will Trigger Alert (${previewUsedPct}% used)`
+                              : `${formatStorageBytes(previewRemainingBeforeAlertBytes)} left before alert`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          Storage Full Warning Message (Shown in Admin Panel)
+                        </label>
+                        {dbStorage?.defaultWarningMessage &&
+                          storageMsgInput !== dbStorage.defaultWarningMessage && (
+                            <button
+                              type="button"
+                              onClick={() => setStorageMsgInput(dbStorage.defaultWarningMessage)}
+                              className="text-[11px] font-bold text-dhs-red hover:underline"
+                            >
+                              Restore default message
+                            </button>
+                          )}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={storageMsgInput}
+                        onChange={(e) => setStorageMsgInput(e.target.value)}
+                        placeholder="Database storage is critically full. Please export all VM records to Excel (.xlsx) and delete old or selected VMs before delivering any new VM."
+                        className="mt-1.5 w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-medium leading-relaxed text-slate-800 outline-none focus:border-dhs-red focus:bg-white"
+                      />
+                    </div>
+
+                    {storageCfgFeedback && (
+                      <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-[11.5px] font-semibold text-blue-900">
+                        {storageCfgFeedback}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                        {isStorageCfgDirty ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-extrabold text-amber-900">
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            <span>Unsaved changes — click Save Storage Settings to apply</span>
+                          </span>
+                        ) : (
+                          <span>
+                            Alert only shows inside <b>Admin Panel</b> (never cluttering the normal form), and blocks delivering new VMs until space is freed.
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {isStorageCfgDirty && (
+                          <button
+                            type="button"
+                            disabled={savingStorageCfg}
+                            onClick={resetStorageCfgInputs}
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingStorageCfg || !onUpdateStorageSettings}
+                          onClick={saveStorageCfgNow}
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
+                            isStorageCfgDirty
+                              ? "bg-gradient-to-r from-dhs-red to-[#b32400] ring-2 ring-dhs-red/25 hover:brightness-110"
+                              : "bg-slate-900 hover:bg-black"
+                          }`}
+                        >
+                          {savingStorageCfg && <Spinner className="h-3.5 w-3.5" />}
+                          <span>{savingStorageCfg ? "Saving..." : "Save Storage Settings"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 0.5: Portal Feature Controls (Google Sign-In & Live Storage Sync) */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
+                    <div>
+                      <h3 className="m-0 text-sm font-extrabold text-slate-900">
+                        Portal Feature Controls (Google Sign-In &amp; Live Storage Sync)
+                      </h3>
+                      <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
+                        Turn Google Sign-In or MongoDB Atlas Live Storage Sync ON/OFF anytime.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 p-5 md:grid-cols-2">
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-3.5">
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900">Google Sign-In</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {dbStorage?.googleSignInEnabled !== false
+                            ? "ON · Visible on Login screen"
+                            : "OFF · Hidden on Login screen"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={dbStorage?.googleSignInEnabled !== false}
+                        disabled={!onUpdateStorageSettings || savingStorageCfg}
+                        onClick={async () => {
+                          if (!onUpdateStorageSettings) return;
+                          setSavingStorageCfg(true);
+                          try {
+                            await onUpdateStorageSettings({
+                              googleSignInEnabled: !(dbStorage?.googleSignInEnabled !== false),
+                            });
+                          } finally {
+                            setSavingStorageCfg(false);
+                          }
+                        }}
+                        className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                          dbStorage?.googleSignInEnabled !== false
+                            ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                            : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                            dbStorage?.googleSignInEnabled !== false ? "bg-white/30" : "bg-slate-300"
+                          }`}
+                        >
+                          <span
+                            className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                              dbStorage?.googleSignInEnabled !== false ? "translate-x-4" : "translate-x-0"
+                            }`}
+                          />
+                        </span>
+                        <span>{dbStorage?.googleSignInEnabled !== false ? "ON" : "OFF"}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-3.5">
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900">
+                          Live Storage Sync (Atlas)
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {dbStorage?.liveStorageSyncEnabled !== false
+                            ? "ON · Syncs quota from MongoDB Atlas"
+                            : "OFF · Manual limit only (no Atlas API calls)"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={dbStorage?.liveStorageSyncEnabled !== false}
+                        disabled={!onUpdateStorageSettings || savingStorageCfg}
+                        onClick={async () => {
+                          if (!onUpdateStorageSettings) return;
+                          setSavingStorageCfg(true);
+                          try {
+                            await onUpdateStorageSettings({
+                              liveStorageSyncEnabled: !(dbStorage?.liveStorageSyncEnabled !== false),
+                            });
+                          } finally {
+                            setSavingStorageCfg(false);
+                          }
+                        }}
+                        className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                          dbStorage?.liveStorageSyncEnabled !== false
+                            ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                            : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                            dbStorage?.liveStorageSyncEnabled !== false ? "bg-white/30" : "bg-slate-300"
+                          }`}
+                        >
+                          <span
+                            className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                              dbStorage?.liveStorageSyncEnabled !== false ? "translate-x-4" : "translate-x-0"
+                            }`}
+                          />
+                        </span>
+                        <span>{dbStorage?.liveStorageSyncEnabled !== false ? "ON" : "OFF"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 1: Account Manager Directory Access */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-amber-300 shadow-2xs">
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                          <circle cx="9" cy="7" r="4" />
+                          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                        </svg>
+                      </span>
+                      <div>
+                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
+                          Account Manager Directory Access
+                        </h3>
+                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
+                          Control who can add new Account Managers or remove entries in the Account Managers tab.
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${
+                        allowNormalUsersAddAm
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-amber-200 bg-amber-50 text-amber-900"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          allowNormalUsersAddAm ? "bg-emerald-500" : "bg-amber-500"
+                        }`}
+                      />
+                      <span>
+                        {allowNormalUsersAddAm ? "System Admins Allowed" : "Super Admin Only"}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="p-5">
+                    <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200/80 bg-[#f8f9fb] p-4 sm:flex-row sm:items-center">
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="text-[13px] font-extrabold text-slate-900">
+                          Allow System Admins to Add &amp; Remove Account Managers
+                        </div>
+                        <p className="m-0 text-xs leading-relaxed text-slate-600">
+                          {allowNormalUsersAddAm ? (
+                            <>
+                              <b className="text-emerald-700">Currently ON:</b> Both{" "}
+                              <b>Super Admins</b> and <b>System Admins</b> can link new Account Managers
+                              and remove managers from the shared directory.
+                            </>
+                          ) : (
+                            <>
+                              <b className="text-amber-800">Currently OFF (Restricted):</b> Only{" "}
+                              <b>Super Admins</b> can add or remove Account Managers. System Admins and
+                              Sales users can still pick existing managers on delivery sheets.
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      {onToggleAllowNormalUsersAddAm && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(allowNormalUsersAddAm)}
+                          onClick={() => onToggleAllowNormalUsersAddAm(!allowNormalUsersAddAm)}
+                          className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition ${
+                            allowNormalUsersAddAm
+                              ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span
+                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                              allowNormalUsersAddAm ? "bg-white/30" : "bg-slate-300"
+                            }`}
+                          >
+                            <span
+                              className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                                allowNormalUsersAddAm ? "translate-x-4" : "translate-x-0"
+                              }`}
+                            />
+                          </span>
+                          <span>{allowNormalUsersAddAm ? "ON · Allowed" : "OFF · Restricted"}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 2: Per-User VM Record Deletion Permissions */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white shadow-2xs">
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                          <path d="M9 12l2 2 4-4" />
+                        </svg>
+                      </span>
+                      <div>
+                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
+                          VM Record Deletion Permissions ({deletePermEligibleUsers.length})
+                        </h3>
+                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
+                          Decide which System Admins are allowed to delete finalized Delivered VMs or clear all records.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {deletePermEligibleUsers.length > 0 && (
+                        <input
+                          type="text"
+                          placeholder="Search System Admin..."
+                          className="w-48 rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs outline-none focus:border-dhs-red"
+                          value={permSearch}
+                          onChange={(e) => setPermSearch(e.target.value)}
+                        />
+                      )}
+                      {onRefreshUsers && (
+                        <button
+                          type="button"
+                          disabled={refreshingUsers}
+                          onClick={async () => {
+                            const startedAt = Date.now();
+                            setRefreshingUsers(true);
+                            try {
+                              await onRefreshUsers();
+                            } finally {
+                              await waitMinLoader(startedAt);
+                              setRefreshingUsers(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          {refreshingUsers && <Spinner className="h-3 w-3" />}
+                          <span>{refreshingUsers ? "Refreshing..." : "↻ Refresh"}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-4 p-5">
+                    {/* Clear 2-State Explanation Cards */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2 w-2 rounded-full bg-slate-500" />
+                          <span className="text-xs font-extrabold text-slate-800">
+                            OFF · Saved / Draft Only (Default &amp; Recommended)
+                          </span>
+                        </div>
+                        <p className="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-slate-600">
+                          User can only delete unfinished <b>Saved</b> VM sheets. Finalized{" "}
+                          <b>Delivered</b> VM records and the <b>Delete All</b> button stay locked to
+                          prevent accidental data loss.
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-rose-200 bg-rose-50/65 p-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.7)]" />
+                          <span className="text-xs font-extrabold text-rose-900">
+                            ON · Full Delete Access (Delivered VMs + Delete All)
+                          </span>
+                        </div>
+                        <p className="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-rose-900/85">
+                          Grants elevated permission to permanently delete <b>Delivered</b> VM
+                          records and use the <b>Delete All</b> button inside VM Records. Enable only
+                          for trusted admins.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Per-User Toggle List */}
+                    {filteredPermUsers.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-5 py-8 text-center">
+                        <div className="text-xs font-extrabold text-slate-800">
+                          {deletePermEligibleUsers.length === 0
+                            ? "No System Admin Accounts Found"
+                            : "No Matching System Admins"}
+                        </div>
+                        <p className="mx-auto mt-1 mb-0 max-w-md text-[11.5px] text-slate-500">
+                          {deletePermEligibleUsers.length === 0
+                            ? "Approve or assign a user as System Admin in the Users & Approvals tab to configure their VM record deletion access here."
+                            : "Try clearing your search filter."}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+                        {filteredPermUsers.map((u) => {
+                          const hasFullDelete = Boolean(u.canDeleteAll || u.canDeleteDelivered);
+                          const displayName = u.name || u.fullName || u.username || u.email || "User";
+                          const initial = String(displayName).trim().slice(0, 1).toUpperCase() || "U";
+                          return (
+                            <div
+                              key={u.id}
+                              className={`flex flex-col justify-between gap-3 p-4 transition sm:flex-row sm:items-center ${
+                                hasFullDelete ? "bg-rose-50/35" : "bg-white hover:bg-slate-50/70"
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div
+                                  className={`flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-full text-xs font-black leading-none text-white ${
+                                    u.status === "DISABLED"
+                                      ? "bg-slate-300 text-slate-600"
+                                      : u.role === "SALES"
+                                      ? "bg-gradient-to-br from-emerald-500 to-teal-600"
+                                      : "bg-gradient-to-br from-sky-500 to-indigo-600"
+                                  }`}
+                                >
+                                  {initial}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="truncate text-xs font-extrabold text-slate-900">
+                                      {displayName}
+                                    </span>
+                                    <span
+                                      className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
+                                        u.role === "SALES"
+                                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                          : "border-sky-200 bg-sky-50 text-sky-800"
+                                      }`}
+                                    >
+                                      {u.role === "SALES" ? "Sales View" : "System Admin"}
+                                    </span>
+                                    {u.status === "DISABLED" && (
+                                      <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[9.5px] font-extrabold uppercase text-rose-700">
+                                        Disabled
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                    {u.email}
+                                  </div>
+                                  <div
+                                    className={`mt-1 text-[11px] font-semibold ${
+                                      hasFullDelete ? "text-rose-700" : "text-slate-500"
+                                    }`}
+                                  >
+                                    {hasFullDelete
+                                      ? "Can delete Saved VMs, Delivered VMs, and use Delete All."
+                                      : "Protected: can only delete unfinished Saved / Draft VM sheets."}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={hasFullDelete}
+                                onClick={() => toggleUserDeletePerm(u)}
+                                className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-xl border px-3.5 py-2 text-xs font-extrabold transition sm:self-center ${
+                                  hasFullDelete
+                                    ? "border-rose-300 bg-rose-600 text-white shadow-xs hover:bg-rose-700"
+                                    : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                                }`}
+                              >
+                                <span
+                                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                                    hasFullDelete ? "bg-white/30" : "bg-slate-300"
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                                      hasFullDelete ? "translate-x-4" : "translate-x-0"
+                                    }`}
+                                  />
+                                </span>
+                                <span>
+                                  {hasFullDelete ? "Full Delete · ON" : "Saved Only · OFF"}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Helpful Policy Note */}
+                    <div className="flex items-start gap-2 rounded-xl border border-slate-200/80 bg-[#faf8f7] px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
+                      <svg
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400"
+                        viewBox="0 0 20 20"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <path
+                          fillRule="evenodd"
+                          d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                      <span>
+                        <b>Role Policy:</b> Primary Owner and Super Admins automatically have full VM
+                        deletion permissions. Sales Team users only submit new VM creation requests
+                        and do not have access to delete VM records.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             ) : (
             <>
+            {/* Persistent Non-Dismissible Critical DB Storage Full Alert (Admin Panel ONLY — Blocks New VM Delivery Until Cleared) */}
+            {isStorageFull && dbStorage && (
+              <div
+                role="alert"
+                className={`mb-4 overflow-hidden rounded-2xl border-2 border-red-500 bg-gradient-to-r from-[#fff5f5] via-white to-[#fff1f2] transition-all ${
+                  storageLockNotice
+                    ? "ring-4 ring-red-500/45 shadow-[0_0_32px_rgba(220,38,38,0.35)]"
+                    : "shadow-[0_10px_30px_rgba(220,38,38,0.16)]"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-[#991b1b] via-[#dc2626] to-[#b91c1c] px-4 py-2.5 text-white">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/20 ring-1 ring-white/30">
+                      <svg
+                        className="h-4 w-4 text-white"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                        <line x1="12" y1="9" x2="12" y2="13" />
+                        <line x1="12" y1="17" x2="12.01" y2="17" />
+                      </svg>
+                    </span>
+                    <div>
+                      <div className="text-xs font-black uppercase tracking-wider text-white">
+                        Critical Storage Alert — New VM Delivery Locked
+                      </div>
+                      <div className="text-[11px] font-medium text-red-100">
+                        New VM delivery is blocked until storage drops below {storageAlertThreshold}% (delete VMs or increase storage limit to clear this alert)
+                      </div>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-white/30 bg-black/25 px-3 py-1 text-[11px] font-extrabold text-white tabular-nums">
+                    Used {formatStorageBytes(dbStorage.totalUsedBytes)} / {dbStorage.limitMb} MB (
+                    {Number(dbStorage.usedPercent || 0).toFixed(2)}%)
+                  </span>
+                </div>
+
+                <div className="space-y-3 p-4">
+                  <p className="m-0 text-[12.5px] font-bold leading-relaxed text-red-950">
+                    {dbStorage.warningMessage ||
+                      "Database storage has reached its critical alert limit. Please export all VM records to Excel (.xlsx) and delete old or selected VMs to free up storage before delivering any new VM."}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-200/90 bg-red-50/70 px-3.5 py-2.5">
+                    <div className="text-[11.5px] font-semibold text-red-900">
+                      <b>Action Required:</b> Export your complete VM backup to Excel (<code>.xlsx</code>), then select specific VMs below and click <b>Delete Selected</b> — or use <b>Delete All</b> — to unlock VM deliveries.
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={records.length === 0 || exportingExcel}
+                        onClick={async () => {
+                          if (exportingExcel) return;
+                          const startedAt = Date.now();
+                          setExportingExcel(true);
+                          try {
+                            const stamp = new Date().toISOString().slice(0, 10);
+                            await waitMinLoader(startedAt, 650);
+                            await exportRecordsToExcel(
+                              records,
+                              `DHS-Full-VM-Backup-${stamp}.xlsx`
+                            );
+                          } finally {
+                            setExportingExcel(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11.5px] font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {exportingExcel && <Spinner className="h-3 w-3" />}
+                        <span>Export All VMs (.xlsx)</span>
+                      </button>
+                      {deletableFilteredRows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (vmListSectionRef.current) {
+                              vmListSectionRef.current.scrollIntoView({
+                                behavior: "smooth",
+                                block: "start",
+                              });
+                            }
+                          }}
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11.5px] font-extrabold text-white shadow-xs transition hover:bg-black"
+                        >
+                          Select VMs to Delete ↓
+                        </button>
+                      )}
+                      {effectiveCanDeleteAll && (
+                        <button
+                          type="button"
+                          disabled={records.length === 0 || deletingAll}
+                          onClick={() => setDeleteAllModalOpen(true)}
+                          className="rounded-lg bg-red-600 px-3 py-1.5 text-[11.5px] font-extrabold text-white shadow-xs transition hover:bg-red-700 disabled:opacity-50"
+                        >
+                          Delete All VMs
+                        </button>
+                      )}
+                      {isSuperUser && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("permissions")}
+                          className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-[11.5px] font-bold text-red-800 transition hover:bg-red-50"
+                        >
+                          Storage Settings →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Pending Sales VM Creation Alert Banner */}
             {vmRequestedCount > 0 && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-300 bg-purple-50 px-4 py-3 text-xs text-purple-950">
@@ -1962,12 +3588,14 @@ export default function AdminPanel({
               </button>
             </div>
 
-            {/* Live MongoDB Storage Usage Meter (512 MB Atlas M0 Free Tier) */}
+            {/* Live MongoDB Storage Usage Meter */}
             {dbStorage && (() => {
               const pct = Math.min(100, Math.max(0, Number(dbStorage.usedPercent || 0)));
               const barWidth = pct > 0 ? Math.max(pct, 1) : 0;
-              const isDanger = pct >= 85;
-              const isWarn = pct >= 70 && pct < 85;
+              const alertThreshold = Number(dbStorage.alertThresholdPercent || 85);
+              const warnThreshold = Math.max(1, Math.min(alertThreshold - 10, Math.round(alertThreshold * 0.8)));
+              const isDanger = Boolean(dbStorage.isStorageFull) || pct >= alertThreshold;
+              const isWarn = !isDanger && pct >= warnThreshold;
               const barColor = isDanger
                 ? "bg-red-600"
                 : isWarn
@@ -1985,9 +3613,20 @@ export default function AdminPanel({
                       <span className="font-extrabold text-dhs-dark">
                         Storage Usage
                       </span>
-                      <span className="rounded-full border border-dhs-border bg-white px-2.5 py-0.5 text-[11px] font-bold text-dhs-dark shadow-xs">
+                      <span className="rounded-full border border-dhs-border bg-white px-2.5 py-0.5 text-[11px] font-bold text-dhs-dark shadow-xs tabular-nums">
                         Used: <b>{formatStorageBytes(dbStorage.totalUsedBytes)}</b> / {dbStorage.limitMb || 512} MB ({pct.toFixed(2)}%)
                       </span>
+                      {dbStorage.syncMode === "auto" && dbStorage.syncStatus === "synced" && (
+                        <span
+                          title={`Live synced from ${dbStorage.syncedClusterName || "database"}${dbStorage.syncedTier ? ` (${dbStorage.syncedTier})` : ""}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          <span>
+                            Live{dbStorage.syncedTier ? ` · ${dbStorage.syncedTier}` : ""}
+                          </span>
+                        </span>
+                      )}
                       <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-[11px] font-bold text-green-900">
                         Free: {formatStorageBytes(dbStorage.remainingBytes)}
                       </span>
@@ -2017,10 +3656,15 @@ export default function AdminPanel({
                     )}
                   </div>
 
-                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
+                  <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                       style={{ width: `${barWidth}%` }}
+                    />
+                    <div
+                      title={`Alert & Delivery Lock Threshold: ${alertThreshold}%`}
+                      className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-slate-900/75"
+                      style={{ left: `${Math.min(99, Math.max(1, alertThreshold))}%` }}
                     />
                   </div>
 
@@ -2040,7 +3684,7 @@ export default function AdminPanel({
                   {dbStorage.otherDbsUsedBytes > 0 && (
                     <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-950">
                       <b>Extra DBs detected ({formatStorageBytes(dbStorage.otherDbsUsedBytes)}):</b>{" "}
-                      {(dbStorage.otherDbNames || []).join(", ")} &mdash; Drop unused sample databases in Atlas/Compass to reclaim full 512 MB.
+                      {(dbStorage.otherDbNames || []).join(", ")} &mdash; Drop unused sample databases in Atlas/Compass to reclaim full {dbStorage.limitMb || 512} MB.
                     </div>
                   )}
 
@@ -2049,8 +3693,8 @@ export default function AdminPanel({
                       isDanger ? "bg-red-100 text-red-900" : "bg-amber-100 text-amber-900"
                     }`}>
                       {isDanger
-                        ? "⚠ Storage almost full (85%+). Click Export Excel (.xlsx) first to backup, then delete old delivered records."
-                        : "⚠ Storage above 70%. Export Excel (.xlsx) backup and clear old records soon."}
+                        ? `⚠ Storage reached ${pct.toFixed(2)}% (limit threshold: ${alertThreshold}%). ${dbStorage.warningMessage || "Export Excel (.xlsx) and delete old VMs to unlock new deliveries."}`
+                        : `⚠ Storage approaching alert threshold (${pct.toFixed(2)}% of ${alertThreshold}% limit). Export Excel (.xlsx) backup and clear old records soon.`}
                     </div>
                   )}
                 </div>
@@ -2168,26 +3812,7 @@ export default function AdminPanel({
                     type="button"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
                     disabled={records.length === 0 || deletingAll}
-                    onClick={() =>
-                      setSubConfirm({
-                        title: "Delete All Saved Records",
-                        message:
-                          "This will permanently delete all saved & delivered VM records. Continue?",
-                        confirmLabel: "Yes, Delete All",
-                        danger: true,
-                        closeImmediately: true,
-                        onConfirm: async () => {
-                          const startedAt = Date.now();
-                          setDeletingAll(true);
-                          try {
-                            await waitMinLoader(startedAt, 900);
-                            if (onDeleteAll) await onDeleteAll();
-                          } finally {
-                            setDeletingAll(false);
-                          }
-                        },
-                      })
-                    }
+                    onClick={() => setDeleteAllModalOpen(true)}
                   >
                     {deletingAll && <Spinner className="h-3.5 w-3.5 text-red-600" />}
                     <span>{deletingAll ? "Deleting..." : "Delete All"}</span>
@@ -2227,18 +3852,207 @@ export default function AdminPanel({
                 No matching VM records found.
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-200/90 bg-[#eef0f4] p-2.5 shadow-inner sm:p-3.5">
+              <div className="space-y-3">
+                {/* Top Pagination, Multi-Select & Rows-Per-Page Bar (Available to Everyone — Ready for 100,000+ VMs) */}
+                <div ref={vmListSectionRef} className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 shadow-2xs">
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <label
+                      className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11.5px] font-bold transition ${
+                        deletablePageRows.length === 0
+                          ? "cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400"
+                          : allPageSelected
+                          ? "cursor-pointer border-dhs-red/40 bg-rose-50 text-dhs-red"
+                          : "cursor-pointer border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                      }`}
+                      title={
+                        deletablePageRows.length === 0
+                          ? "No deletable VMs on this page"
+                          : "Select or deselect all deletable VMs on this page"
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={deletablePageRows.length === 0}
+                        checked={allPageSelected}
+                        onChange={toggleSelectCurrentPage}
+                        className="h-3.5 w-3.5 cursor-pointer accent-dhs-red disabled:cursor-not-allowed"
+                      />
+                      <span>
+                        Select Page ({deletablePageRows.length})
+                      </span>
+                    </label>
+                    <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" />
+                    <span className="font-bold text-slate-500">Show VMs per page:</span>
+                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                      {PAGE_SIZE_OPTIONS.map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => setPageSize(sz)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-extrabold tabular-nums transition ${
+                            pageSize === sz
+                              ? "bg-slate-900 text-white shadow-2xs"
+                              : "text-slate-600 hover:bg-white hover:text-slate-900"
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold text-slate-600 tabular-nums">
+                    <span>
+                      Showing{" "}
+                      <b className="text-slate-900">
+                        {(pageStartIdx + 1).toLocaleString()}–{pageEndIdx.toLocaleString()}
+                      </b>{" "}
+                      of <b className="text-slate-900">{filteredRows.length.toLocaleString()}</b> VM
+                      {filteredRows.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="text-slate-300">&bull;</span>
+                    <span>
+                      Page <b className="text-slate-900">{safePage.toLocaleString()}</b> /{" "}
+                      <b className="text-slate-900">{totalPages.toLocaleString()}</b>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Contextual Bulk Selection Action Bar (Appears when 1+ VMs are checked) */}
+                {selectedRows.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-800 bg-gradient-to-r from-[#121520] via-[#1c2030] to-[#121520] px-4 py-2.5 text-white shadow-md">
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-dhs-red px-2.5 py-0.5 text-[11px] font-black text-white shadow-2xs tabular-nums">
+                        {selectedRows.length.toLocaleString()} VM
+                        {selectedRows.length === 1 ? "" : "s"} selected
+                      </span>
+                      {deletableFilteredRows.length > selectedRows.length && (
+                        <button
+                          type="button"
+                          onClick={selectAllFilteredDeletable}
+                          className="rounded-lg border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-bold text-amber-200 transition hover:bg-white/15"
+                        >
+                          Select all {deletableFilteredRows.length.toLocaleString()} filtered
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={clearSelectedVms}
+                        className="rounded-lg px-2 py-1 text-[11px] font-bold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                      >
+                        Clear
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={exportingSelectedExcel || bulkDeleting}
+                        onClick={async () => {
+                          if (exportingSelectedExcel || selectedRows.length === 0) return;
+                          const startedAt = Date.now();
+                          setExportingSelectedExcel(true);
+                          try {
+                            const exportPayload = buildSelectedExportRecords(selectedRows);
+                            const stamp = new Date().toISOString().slice(0, 10);
+                            await waitMinLoader(startedAt, 550);
+                            await exportRecordsToExcel(
+                              exportPayload,
+                              `DHS-Selected-VMs-${selectedRows.length}-${stamp}.xlsx`
+                            );
+                          } finally {
+                            setExportingSelectedExcel(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-[11.5px] font-extrabold text-emerald-100 transition hover:bg-emerald-600 hover:text-white disabled:opacity-50"
+                      >
+                        {exportingSelectedExcel && <Spinner className="h-3 w-3" />}
+                        <span>
+                          {exportingSelectedExcel
+                            ? "Exporting..."
+                            : "Export Selected (.xlsx)"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={bulkDeleting}
+                        onClick={() => setBulkDeleteModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-dhs-red px-3.5 py-1.5 text-[11.5px] font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover disabled:opacity-50"
+                      >
+                        {bulkDeleting && <Spinner className="h-3 w-3" />}
+                        <span>
+                          {bulkDeleting
+                            ? "Deleting..."
+                            : `Delete Selected (${selectedRows.length.toLocaleString()})`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-slate-200/90 bg-[#eef0f4] p-2.5 shadow-inner sm:p-3.5">
                 <div className="space-y-3">
                   {(() => {
-                    // Group filtered rows by record ID while keeping exact order
+                    // Group ONLY current page rows by record ID so rendering stays instant even at 100,000+ VMs
                     const groupedMap = new Map();
-                    filteredRows.forEach((item) => {
+                    paginatedRows.forEach((item) => {
                       const key = item.rec.id;
                       if (!groupedMap.has(key)) {
                         groupedMap.set(key, { rec: item.rec, vmCount: item.vmCount, items: [] });
                       }
                       groupedMap.get(key).items.push(item);
                     });
+
+                    const renderSpecsPills = (specs, compact = false) => {
+                      const cpuVal = specs?.cpu || "—";
+                      const ramVal = specs?.ram || "—";
+                      const storVal = specs?.storage || "—";
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            title={`CPU: ${cpuVal}`}
+                            className={`inline-flex items-center gap-1 rounded-md border border-indigo-200/80 bg-indigo-50/75 font-bold text-indigo-900 ${
+                              compact ? "px-1.5 py-0.5 text-[10.5px]" : "px-2 py-0.5 text-[11px]"
+                            }`}
+                          >
+                            <svg className="h-3 w-3 shrink-0 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect x="4" y="4" width="16" height="16" rx="2" />
+                              <rect x="9" y="9" width="6" height="6" />
+                              <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+                            </svg>
+                            <span className="font-semibold text-indigo-600/85">CPU</span>
+                            <span>{cpuVal}</span>
+                          </span>
+                          <span
+                            title={`RAM: ${ramVal}`}
+                            className={`inline-flex items-center gap-1 rounded-md border border-teal-200/80 bg-teal-50/75 font-bold text-teal-900 ${
+                              compact ? "px-1.5 py-0.5 text-[10.5px]" : "px-2 py-0.5 text-[11px]"
+                            }`}
+                          >
+                            <svg className="h-3 w-3 shrink-0 text-teal-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect x="2" y="6" width="20" height="12" rx="2" />
+                              <path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01" />
+                            </svg>
+                            <span className="font-semibold text-teal-600/90">RAM</span>
+                            <span>{ramVal}</span>
+                          </span>
+                          <span
+                            title={`Storage: ${storVal}`}
+                            className={`inline-flex items-center gap-1 rounded-md border border-amber-200/90 bg-amber-50/80 font-bold text-amber-950 ${
+                              compact ? "px-1.5 py-0.5 text-[10.5px]" : "px-2 py-0.5 text-[11px]"
+                            }`}
+                          >
+                            <svg className="h-3 w-3 shrink-0 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <ellipse cx="12" cy="5" rx="9" ry="3" />
+                              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+                              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+                            </svg>
+                            <span className="font-semibold text-amber-700/90">Storage</span>
+                            <span>{storVal}</span>
+                          </span>
+                        </div>
+                      );
+                    };
 
                     const renderStatusControl = ({ rec, vm, vmIdx, rowStatus }) => {
                       const isStatusLocked = !isSuperUser;
@@ -2263,7 +4077,15 @@ export default function AdminPanel({
                       ) : (
                         <StatusDropdown
                           value={rowStatus}
-                          onChange={(nextVal) => onStatusChange(rec.id, nextVal, vmIdx, null)}
+                          onChange={(nextVal) => {
+                            if (nextVal === "DELIVERED" && rowStatus !== "DELIVERED" && isStorageFull) {
+                              if (scrollBodyRef.current) {
+                                scrollBodyRef.current.scrollTo({ top: 0, behavior: "smooth" });
+                              }
+                              return;
+                            }
+                            onStatusChange(rec.id, nextVal, vmIdx, null);
+                          }}
                         />
                       );
                     };
@@ -2272,6 +4094,7 @@ export default function AdminPanel({
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
+                          title="Open this VM in the delivery sheet"
                           className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-black"
                           onClick={() => {
                             setExportModalRow(null);
@@ -2283,29 +4106,49 @@ export default function AdminPanel({
                           Edit
                         </button>
 
-                        {onExportRecord && (
-                          <button
-                            type="button"
-                            disabled={exporting}
-                            className="rounded-lg bg-dhs-red px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-dhs-redHover disabled:opacity-50"
-                            onClick={() => {
-                              const errs = validateReport(rec, records, { strict: true });
-                              const missingKeys = Object.keys(errs || {});
-                              if (missingKeys.length > 0) {
-                                setIncompleteModal({
-                                  rec,
-                                  vm,
-                                  missingLabels: missingKeys.map(formatMissingFieldLabel),
-                                });
-                                return;
+                        {onExportRecord && (() => {
+                          const rowIsDelivered =
+                            String(vm?.status || rec?.status || "").toUpperCase() === "DELIVERED";
+                          const deliveryBlocked = isStorageFull && !rowIsDelivered;
+                          return (
+                            <button
+                              type="button"
+                              disabled={exporting}
+                              title={
+                                deliveryBlocked
+                                  ? "Delivery locked: DB storage is full. Export & delete VMs first."
+                                  : undefined
                               }
-                              setRowExportScope("single");
-                              setExportModalRow({ rec, vm, vmIdx, vmCount });
-                            }}
-                          >
-                            {exporting ? "..." : "Download"}
-                          </button>
-                        )}
+                              className={`rounded-lg px-3 py-1.5 text-[11px] font-bold shadow-2xs transition disabled:opacity-50 ${
+                                deliveryBlocked
+                                  ? "cursor-not-allowed border border-red-300 bg-red-100 text-red-700 hover:bg-red-200/80"
+                                  : "bg-dhs-red text-white hover:bg-dhs-redHover"
+                              }`}
+                              onClick={() => {
+                                if (deliveryBlocked) {
+                                  if (scrollBodyRef.current) {
+                                    scrollBodyRef.current.scrollTo({ top: 0, behavior: "smooth" });
+                                  }
+                                  return;
+                                }
+                                const errs = validateReport(rec, records, { strict: true });
+                                const missingKeys = Object.keys(errs || {});
+                                if (missingKeys.length > 0) {
+                                  setIncompleteModal({
+                                    rec,
+                                    vm,
+                                    missingLabels: missingKeys.map(formatMissingFieldLabel),
+                                  });
+                                  return;
+                                }
+                                setRowExportScope("single");
+                                setExportModalRow({ rec, vm, vmIdx, vmCount });
+                              }}
+                            >
+                              {exporting ? "..." : deliveryBlocked ? "🔒 Locked" : "Download"}
+                            </button>
+                          );
+                        })()}
 
                         {(effectiveCanDeleteAll ||
                           String(vm?.status || rec?.status || "").toUpperCase() !== "DELIVERED") && (
@@ -2343,18 +4186,46 @@ export default function AdminPanel({
                       if (!isMulti) {
                         const row = items[0];
                         const { rowKey, vm, vmIdx, rowStatus } = row;
+                        const rowDeletable = isRowDeletable(row);
+                        const rowSelected = rowDeletable && selectedVmKeys.has(rowKey);
                         return (
                           <div
                             key={rowKey}
                             className={`rounded-2xl border p-3.5 shadow-2xs transition hover:shadow-sm ${
-                              rec.id === activeId
+                              rowSelected
+                                ? "border-dhs-red/70 bg-rose-50/45 ring-2 ring-dhs-red/20"
+                                : rec.id === activeId
                                 ? "border-dhs-red/50 bg-[#fff8f6] ring-1 ring-dhs-red/20"
                                 : "border-slate-200/90 bg-white hover:border-slate-300"
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-3">
-                              {/* Left: ID + Status + Customer */}
+                              {/* Left: Checkbox + ID + Status + Customer */}
                               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+                                <label
+                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition ${
+                                    !rowDeletable
+                                      ? "cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-50"
+                                      : rowSelected
+                                      ? "cursor-pointer border-dhs-red/50 bg-rose-100/80"
+                                      : "cursor-pointer border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-white"
+                                  }`}
+                                  title={
+                                    rowDeletable
+                                      ? rowSelected
+                                        ? "Deselect VM"
+                                        : "Select VM for bulk export or delete"
+                                      : "Full Delete permission required to select Delivered VMs"
+                                  }
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={!rowDeletable}
+                                    checked={rowSelected}
+                                    onChange={() => rowDeletable && toggleSelectRow(rowKey)}
+                                    className="h-3.5 w-3.5 cursor-pointer accent-dhs-red disabled:cursor-not-allowed"
+                                  />
+                                </label>
                                 <div className="min-w-[125px]">
                                   <div className="text-xs font-extrabold text-slate-900">
                                     {rec.id}
@@ -2420,6 +4291,28 @@ export default function AdminPanel({
                               {/* Right: Actions */}
                               {renderActionButtons(row)}
                             </div>
+
+                            {/* Sleek Hardware Specs Strip: CPU, RAM & Storage */}
+                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                              {renderSpecsPills(row.specs, false)}
+                              {(vm.hostName || row.specs?.os) && (
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                  {vm.hostName && (
+                                    <span className="font-semibold text-slate-600">
+                                      Host: <b className="text-slate-800">{vm.hostName}</b>
+                                    </span>
+                                  )}
+                                  {vm.hostName && row.specs?.os && (
+                                    <span className="text-slate-300">&bull;</span>
+                                  )}
+                                  {row.specs?.os && (
+                                    <span className="max-w-[220px] truncate font-medium text-slate-600">
+                                      {row.specs.os}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         );
                       }
@@ -2480,12 +4373,42 @@ export default function AdminPanel({
                           <div className="space-y-2">
                             {items.map((row) => {
                               const { rowKey, vm, vmIdx } = row;
+                              const rowDeletable = isRowDeletable(row);
+                              const rowSelected = rowDeletable && selectedVmKeys.has(rowKey);
                               return (
                                 <div
                                   key={rowKey}
-                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/90 bg-white/95 px-3.5 py-2.5 shadow-2xs transition hover:bg-white hover:shadow-xs"
+                                  className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 shadow-2xs transition hover:shadow-xs ${
+                                    rowSelected
+                                      ? "border-dhs-red/65 bg-rose-50/75 ring-1 ring-dhs-red/20"
+                                      : "border-white/90 bg-white/95 hover:bg-white"
+                                  }`}
                                 >
                                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+                                    <label
+                                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition ${
+                                        !rowDeletable
+                                          ? "cursor-not-allowed border-slate-200 bg-slate-100 opacity-50"
+                                          : rowSelected
+                                          ? "cursor-pointer border-dhs-red/50 bg-rose-100"
+                                          : "cursor-pointer border-slate-200 bg-slate-50 hover:border-slate-300"
+                                      }`}
+                                      title={
+                                        rowDeletable
+                                          ? rowSelected
+                                            ? "Deselect VM"
+                                            : "Select VM for bulk export or delete"
+                                          : "Full Delete permission required to select Delivered VMs"
+                                      }
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={!rowDeletable}
+                                        checked={rowSelected}
+                                        onChange={() => rowDeletable && toggleSelectRow(rowKey)}
+                                        className="h-3.5 w-3.5 cursor-pointer accent-dhs-red disabled:cursor-not-allowed"
+                                      />
+                                    </label>
                                     <span
                                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-extrabold ${palette.vmChip}`}
                                     >
@@ -2506,6 +4429,8 @@ export default function AdminPanel({
                                       )}
                                     </div>
 
+                                    {renderSpecsPills(row.specs, true)}
+
                                     <div className="text-[11px] font-medium text-slate-500">
                                       {vm.deliveredAt
                                         ? new Date(vm.deliveredAt).toLocaleString()
@@ -2525,6 +4450,129 @@ export default function AdminPanel({
                     });
                   })()}
                 </div>
+                </div>
+
+                {/* Bottom Full Pagination Bar (First / Prev / Page Numbers / Next / Last / Jump to Page) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 shadow-2xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 tabular-nums">
+                    <span>
+                      Showing{" "}
+                      <b className="text-slate-900">
+                        {(pageStartIdx + 1).toLocaleString()}–{pageEndIdx.toLocaleString()}
+                      </b>{" "}
+                      of <b className="text-slate-900">{filteredRows.length.toLocaleString()}</b> VM
+                      {filteredRows.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="hidden text-slate-300 sm:inline">|</span>
+                    <div className="hidden items-center gap-1 sm:inline-flex">
+                      <span className="text-[11px] font-semibold text-slate-500">Per page:</span>
+                      {PAGE_SIZE_OPTIONS.map((sz) => (
+                        <button
+                          key={`btm_${sz}`}
+                          type="button"
+                          onClick={() => setPageSize(sz)}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold transition ${
+                            pageSize === sz
+                              ? "bg-slate-900 text-white"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(1)}
+                      title="First page"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      « First
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(safePage - 1)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      ‹ Prev
+                    </button>
+
+                    <div className="flex items-center gap-1">
+                      {getVisiblePageNumbers(safePage, totalPages).map((item) =>
+                        typeof item === "string" ? (
+                          <span
+                            key={item}
+                            className="px-1 text-xs font-bold text-slate-400 select-none"
+                          >
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={item}
+                            type="button"
+                            onClick={() => goToPage(item)}
+                            className={`min-w-[28px] rounded-lg px-2 py-1 text-[11px] font-extrabold tabular-nums transition ${
+                              item === safePage
+                                ? "bg-dhs-red text-white shadow-2xs"
+                                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
+                            {item.toLocaleString()}
+                          </button>
+                        )
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(safePage + 1)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Next ›
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(totalPages)}
+                      title="Last page"
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Last »
+                    </button>
+
+                    {totalPages > 5 && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (jumpPageInput.trim()) goToPage(jumpPageInput);
+                        }}
+                        className="ml-1 inline-flex items-center gap-1"
+                      >
+                        <input
+                          type="number"
+                          min={1}
+                          max={totalPages}
+                          placeholder="Page #"
+                          value={jumpPageInput}
+                          onChange={(e) => setJumpPageInput(e.target.value)}
+                          className="w-16 rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-800 outline-none focus:border-dhs-red focus:bg-white"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-slate-900 px-2 py-1 text-[11px] font-bold text-white hover:bg-black"
+                        >
+                          Go
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
             </>
@@ -2532,20 +4580,469 @@ export default function AdminPanel({
           </div>
 
           {/* Modal Footer */}
-          <div className="flex flex-none items-center justify-between border-t border-dhs-border bg-dhs-label px-5 py-3">
-            <span className="text-[11px] font-semibold text-[#6b6b6b]">
-              Showing {filteredRows.length} of {totalVms} VM{totalVms === 1 ? "" : "s"} ({records.length} sheet{records.length === 1 ? "" : "s"})
+          <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+            <span className="text-[11px] font-semibold text-[#6b6b6b] tabular-nums">
+              {filteredRows.length > 0
+                ? `Showing ${(pageStartIdx + 1).toLocaleString()}–${pageEndIdx.toLocaleString()} of ${filteredRows.length.toLocaleString()} filtered`
+                : "Showing 0"}{" "}
+              · Total {totalVms.toLocaleString()} VM{totalVms === 1 ? "" : "s"} ({records.length.toLocaleString()} sheet{records.length === 1 ? "" : "s"})
             </span>
-            <button
-              type="button"
-              className="rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
-              onClick={onClose}
-            >
-              Close
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isStorageFull && !isSuperUser && deletableFilteredRows.length === 0 && onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  title="Sign out so a Super Admin can clear Delivered VMs or adjust storage limits"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  Sign Out
+                </button>
+              )}
+              <button
+                type="button"
+                title="Close Admin Panel"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d9d2d0] bg-white px-4 py-1.5 text-xs font-bold text-dhs-dark transition hover:bg-gray-50"
+                onClick={() => {
+                  guardStorageExit(onClose, {
+                    label: "close Admin Panel",
+                    isCloseAction: true,
+                  });
+                }}
+              >
+                <span>Close</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
+
+      {/* === Unsaved Storage Settings Warning Dialog === */}
+      {unsavedStorageNav && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dhsUnsavedStorageTitle"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10068] flex items-center justify-center bg-black/70 p-3 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!savingStorageCfg) setUnsavedStorageNav(null);
+          }}
+        >
+          <div
+            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b-[3px] border-amber-500 bg-gradient-to-r from-[#141722] via-[#261f12] to-[#141722] px-5 py-4 text-white">
+              <div className="flex items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/40">
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+                    <polyline points="17 21 17 13 7 13 7 21" />
+                    <polyline points="7 3 7 8 15 8" />
+                  </svg>
+                </span>
+                <div>
+                  <h3 id="dhsUnsavedStorageTitle" className="m-0 text-[15px] font-extrabold tracking-tight text-white">
+                    Save Storage Settings?
+                  </h3>
+                  <p className="mt-0.5 mb-0 text-[11px] text-amber-200/90">
+                    You have unsaved changes before you {unsavedStorageNav.label || "leave"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                disabled={savingStorageCfg}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red disabled:opacity-40"
+                onClick={() => setUnsavedStorageNav(null)}
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+              <p className="m-0 text-[12.5px] font-medium text-slate-700">
+                You modified the <b>Database Storage Alert &amp; Delivery Lock</b> settings but
+                haven&apos;t saved them yet. Do you want to save your changes before leaving?
+              </p>
+
+              <div className="rounded-xl border border-slate-200 bg-[#f8f9fb] p-3 text-[11.5px] space-y-1.5 tabular-nums">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-500">Storage Capacity Limit:</span>
+                  <span className="font-extrabold text-slate-900">
+                    {hasValidPreviewLimit ? `${parsedPreviewLimitMb} MB` : "Invalid value"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-500">Alert Threshold:</span>
+                  <span className="font-extrabold text-rose-700">
+                    {previewThresholdPct}% ({formatStorageBytes(previewAlertBytes)})
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <button
+                type="button"
+                disabled={savingStorageCfg}
+                className="rounded-lg border border-[#d9d2d0] bg-white px-3.5 py-2 text-xs font-bold text-dhs-dark transition hover:bg-gray-50 disabled:opacity-50"
+                onClick={() => setUnsavedStorageNav(null)}
+              >
+                Stay Here
+              </button>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  disabled={savingStorageCfg}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                  onClick={() => {
+                    const nav = unsavedStorageNav;
+                    resetStorageCfgInputs();
+                    setUnsavedStorageNav(null);
+
+                    if (typeof nav?.proceed === "function") nav.proceed();
+                  }}
+                >
+                  Discard &amp; Leave
+                </button>
+                <button
+                  type="button"
+                  disabled={savingStorageCfg || !hasValidPreviewLimit}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50"
+                  onClick={async () => {
+                    const nav = unsavedStorageNav;
+                    const res = await saveStorageCfgNow();
+                    if (!res?.ok) return;
+                    setUnsavedStorageNav(null);
+
+                    if (typeof nav?.proceed === "function") nav.proceed();
+                  }}
+                >
+                  {savingStorageCfg && <Spinner className="h-3.5 w-3.5 text-white" />}
+                  <span>
+                    {savingStorageCfg ? "Saving..." : "Save Settings & Continue"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === Delete Selected VMs Confirmation Modal (With Optional Excel .xlsx Export Backup) === */}
+      {bulkDeleteModalOpen && selectedRows.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dhsBulkDeleteTitle"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10066] flex items-center justify-center bg-black/70 p-3 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!bulkDeleting) setBulkDeleteModalOpen(false);
+          }}
+        >
+          <div
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b-[3px] border-dhs-red bg-gradient-to-r from-[#161822] via-[#2b1417] to-[#161822] px-5 py-4 text-white">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/40">
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6" />
+                    <path d="M10 11v6M14 11v6" />
+                    <path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2" />
+                  </svg>
+                </span>
+                <div>
+                  <h3 id="dhsBulkDeleteTitle" className="m-0 text-[15px] font-extrabold tracking-tight text-white">
+                    Delete {selectedRows.length.toLocaleString()} Selected VM
+                    {selectedRows.length === 1 ? "" : "s"}?
+                  </h3>
+                  <p className="mt-0.5 mb-0 text-[11px] text-rose-200/90">
+                    Only the checked VM{selectedRows.length === 1 ? "" : "s"} will be permanently deleted
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                disabled={bulkDeleting}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red disabled:opacity-40"
+                onClick={() => setBulkDeleteModalOpen(false)}
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+              <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-3 text-rose-950">
+                You are about to permanently remove{" "}
+                <b>
+                  {selectedRows.length.toLocaleString()} selected VM
+                  {selectedRows.length === 1 ? "" : "s"}
+                </b>{" "}
+                from MongoDB. Unselected VMs (including other VMs inside multi-VM sheets) will stay
+                untouched.
+              </div>
+
+              <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                {selectedRows.slice(0, 20).map((row) => (
+                  <div
+                    key={`sel_preview_${row.rowKey}`}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-[11px] shadow-2xs"
+                  >
+                    <div className="min-w-0 truncate">
+                      <b className="text-slate-900">{row.rec.id}</b>
+                      <span className="mx-1.5 text-slate-300">·</span>
+                      <span className="font-semibold text-slate-700">
+                        {row.rec.customer?.name || "Customer"}
+                      </span>
+                    </div>
+                    <code className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-bold text-slate-800">
+                      {row.vm?.publicIp || row.vm?.hostName || `VM #${row.vmIdx + 1}`}
+                    </code>
+                  </div>
+                ))}
+                {selectedRows.length > 20 && (
+                  <div className="pt-1 text-center text-[11px] font-bold text-slate-500">
+                    + {(selectedRows.length - 20).toLocaleString()} more selected VM(s)
+                  </div>
+                )}
+              </div>
+
+              <p className="m-0 text-[11.5px] font-semibold text-slate-700">
+                Want to download an Excel (<code>.xlsx</code>) backup of these selected VMs before deleting?
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                className="rounded-lg border border-[#d9d2d0] bg-white px-3.5 py-2 text-xs font-bold text-dhs-dark transition hover:bg-gray-50 disabled:opacity-50"
+                onClick={() => setBulkDeleteModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                  onClick={() => executeSelectedBulkDelete({ exportFirst: false })}
+                >
+                  {bulkDeleting && bulkDeleteAction === "direct-delete" && (
+                    <Spinner className="h-3.5 w-3.5 text-rose-600" />
+                  )}
+                  <span>
+                    {bulkDeleting && bulkDeleteAction === "direct-delete"
+                      ? "Deleting Selected..."
+                      : "Delete Selected Only"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50"
+                  onClick={() => executeSelectedBulkDelete({ exportFirst: true })}
+                >
+                  {bulkDeleting && bulkDeleteAction === "export-delete" && (
+                    <Spinner className="h-3.5 w-3.5 text-white" />
+                  )}
+                  <span>
+                    {bulkDeleting && bulkDeleteAction === "export-delete"
+                      ? "Exporting & Deleting..."
+                      : "Export Excel (.xlsx) & Delete"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === Delete All Safety Warning Dialog (Always Offers Excel .xlsx Backup Before Deleting) === */}
+      {deleteAllModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dhsDeleteAllTitle"
+          className="dhs-backdrop-anim nocap fixed inset-0 z-[10065] flex items-center justify-center bg-black/70 p-3 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!deletingAll) setDeleteAllModalOpen(false);
+          }}
+        >
+          <div
+            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b-[3px] border-dhs-red bg-gradient-to-r from-[#161822] via-[#2b1417] to-[#161822] px-5 py-4 text-white">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/40">
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                </span>
+                <div>
+                  <h3 id="dhsDeleteAllTitle" className="m-0 text-[15px] font-extrabold tracking-tight text-white">
+                    Delete All VM Records — Export Backup First?
+                  </h3>
+                  <p className="mt-0.5 mb-0 text-[11px] text-rose-200/90">
+                    {totalVms.toLocaleString()} VM{totalVms === 1 ? "" : "s"} across{" "}
+                    {records.length.toLocaleString()} sheet{records.length === 1 ? "" : "s"} will be permanently erased
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                disabled={deletingAll}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red disabled:opacity-40"
+                onClick={() => setDeleteAllModalOpen(false)}
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+              <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-rose-950">
+                <div className="font-extrabold text-rose-900">
+                  ⚠ Permanent Data Loss Warning
+                </div>
+                <p className="mt-1 mb-0 leading-relaxed">
+                  Please export the <b>entire VM list</b> before deleting — otherwise all{" "}
+                  <b>Saved</b>, <b>VM Requested</b>, and <b>Delivered</b> records will be
+                  permanently lost and cannot be recovered.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200/90 bg-emerald-50/70 p-3.5 text-emerald-950">
+                <div className="flex items-center gap-1.5 font-extrabold text-emerald-900">
+                  <span>Recommended: Export Complete Excel Workbook (.xlsx)</span>
+                </div>
+                <p className="mt-1 mb-0 text-[11.5px] leading-relaxed text-emerald-900/90">
+                  Choosing <b>Yes, Export Excel (.xlsx) &amp; Delete All</b> will first download
+                  the complete VM list as a genuine Microsoft Excel (<code>.xlsx</code>) file (not
+                  CSV), and then clear all VM records from the database.
+                </p>
+              </div>
+
+              <p className="m-0 text-[12px] font-bold text-slate-800">
+                Do you want to export the full Excel (.xlsx) backup before deleting everything?
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <button
+                type="button"
+                disabled={deletingAll}
+                className="rounded-lg border border-[#d9d2d0] bg-white px-3.5 py-2 text-xs font-bold text-dhs-dark transition hover:bg-gray-50 disabled:opacity-50"
+                onClick={() => setDeleteAllModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  disabled={deletingAll}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                  onClick={async () => {
+                    if (deletingAll) return;
+                    const startedAt = Date.now();
+                    setDeletingAll(true);
+                    setDeleteAllAction("direct-delete");
+                    try {
+                      await waitMinLoader(startedAt, 700);
+                      if (onDeleteAll) await onDeleteAll();
+                      setCurrentPage(1);
+                      setDeleteAllModalOpen(false);
+                    } finally {
+                      setDeletingAll(false);
+                      setDeleteAllAction("");
+                    }
+                  }}
+                >
+                  {deletingAll && deleteAllAction === "direct-delete" && (
+                    <Spinner className="h-3.5 w-3.5 text-rose-600" />
+                  )}
+                  <span>
+                    {deletingAll && deleteAllAction === "direct-delete"
+                      ? "Deleting All..."
+                      : "No, Delete Without Export"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingAll}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50"
+                  onClick={async () => {
+                    if (deletingAll) return;
+                    const startedAt = Date.now();
+                    setDeletingAll(true);
+                    setDeleteAllAction("export-delete");
+                    try {
+                      const stamp = new Date().toISOString().slice(0, 10);
+                      await exportRecordsToExcel(
+                        records,
+                        `DHS-Full-VM-Backup-${stamp}.xlsx`
+                      );
+                      // Allow browser download trigger to complete cleanly before clearing DB
+                      await new Promise((r) => setTimeout(r, 650));
+                      await waitMinLoader(startedAt, 900);
+                      if (onDeleteAll) await onDeleteAll();
+                      setCurrentPage(1);
+                      setDeleteAllModalOpen(false);
+                    } finally {
+                      setDeletingAll(false);
+                      setDeleteAllAction("");
+                    }
+                  }}
+                >
+                  {deletingAll && deleteAllAction === "export-delete" && (
+                    <Spinner className="h-3.5 w-3.5 text-white" />
+                  )}
+                  <span>
+                    {deletingAll && deleteAllAction === "export-delete"
+                      ? "Exporting & Deleting..."
+                      : "Yes, Export Excel (.xlsx) & Delete All"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* === Incomplete Form Validation Dialog (Blocks Download Until Complete) === */}
       {incompleteModal && (

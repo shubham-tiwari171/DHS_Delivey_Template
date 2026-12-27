@@ -146,30 +146,29 @@ function recordToExcelRows(rec) {
 
 function buildDeduplicatedRows(records = []) {
   const rowsList = [];
+  const ipIndexMap = new Map();
+  const noIpKeyMap = new Map();
   const norm = (v) => String(v || "").trim().toLowerCase();
 
-  const upsertRow = (arr) => {
+  const upsertRow = (arr, vmIdx) => {
     const recId = norm(arr[COL_RECORD_ID]);
     const pubIp = norm(arr[COL_PUBLIC_IP]);
-    let matchIdx = -1;
 
-    for (let i = 0; i < rowsList.length; i++) {
-      const cur = rowsList[i];
-      const cId = norm(cur[COL_RECORD_ID]);
-      const cIp = norm(cur[COL_PUBLIC_IP]);
-      if (pubIp && cIp && pubIp === cIp) {
-        matchIdx = i;
-        break;
+    if (pubIp) {
+      if (ipIndexMap.has(pubIp)) {
+        rowsList[ipIndexMap.get(pubIp)] = arr.slice();
+      } else {
+        ipIndexMap.set(pubIp, rowsList.length);
+        rowsList.push(arr.slice());
       }
-      if (!pubIp && !cIp && recId && cId && recId === cId) {
-        matchIdx = i;
-        break;
-      }
+      return;
     }
 
-    if (matchIdx >= 0) {
-      rowsList[matchIdx] = arr.slice();
+    const fallbackKey = recId ? `${recId}::${vmIdx}` : "";
+    if (fallbackKey && noIpKeyMap.has(fallbackKey)) {
+      rowsList[noIpKeyMap.get(fallbackKey)] = arr.slice();
     } else {
+      if (fallbackKey) noIpKeyMap.set(fallbackKey, rowsList.length);
       rowsList.push(arr.slice());
     }
   };
@@ -177,9 +176,9 @@ function buildDeduplicatedRows(records = []) {
   (records || []).forEach((rec) => {
     const recId = String(rec?.id || rec?.recordId || "").trim();
     if (!recId || recId.startsWith("LOCAL-")) return;
-    recordToExcelRows(rec).forEach((row) => {
+    recordToExcelRows(rec).forEach((row, vmIdx) => {
       const hasAnyData = row[COL_CUSTOMER_NAME] || row[COL_HOST_NAME] || row[COL_PUBLIC_IP];
-      if (hasAnyData) upsertRow(row);
+      if (hasAnyData) upsertRow(row, vmIdx);
     });
   });
 
@@ -404,16 +403,18 @@ export async function isExcelFileBlank(file) {
 }
 
 export async function exportRecordsToExcel(records, filename = "") {
-  const { blob } = await buildMasterExcelBlob(records);
+  const { blob, count } = await buildMasterExcelBlob(records);
+  const outName =
+    filename || `DHS-VM-Delivery-Records-${new Date().toISOString().slice(0, 10)}.xlsx`;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download =
-    filename || `DHS-VM-Delivery-Records-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  a.download = outName;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return { filename: outName, count };
 }
 
 // Backwards-compatible alias

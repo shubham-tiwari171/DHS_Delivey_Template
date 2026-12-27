@@ -2,6 +2,7 @@ import dns from "node:dns";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { seedOwnerOnStartup } from "../utils/ownerBootstrap.js";
+import { warmStorageCapacitySync } from "../controllers/vmController.js";
 
 function isSrvDnsError(err) {
   const msg = String(err?.message || "");
@@ -73,4 +74,7 @@ export async function connectDB() {
   } catch (err) {
     console.warn("[OwnerBootstrap] Startup sync warning:", err.message);
   }
+
+  // Non-blocking initial live DB capacity sync (if Atlas API keys are configured in .env)
+  warmStorageCapacitySync().catch(() => {});
 }

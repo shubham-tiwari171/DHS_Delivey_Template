@@ -16,5 +16,10 @@ const vmRecordSchema = new mongoose.Schema(
   { timestamps: true, strict: false }
 );
 
+// Indexes for fast sorting & lookup across 100,000+ VM records
+vmRecordSchema.index({ updatedAt: -1 });
+vmRecordSchema.index({ recordId: 1 });
+vmRecordSchema.index({ status: 1, updatedAt: -1 });
+
 export const VmRecord = mongoose.model('VmRecord', vmRecordSchema);
 export default VmRecord;
