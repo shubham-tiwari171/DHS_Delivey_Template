@@ -77,7 +77,10 @@ const PASSWORD_POLICY_ITEMS = [
     "Avoid Common Patterns:",
     'Do not use dictionary words, names, dates, or sequential patterns (e.g. "Password123").',
   ],
-  ["Use a Password Manager:", "Store passwords securely using a trusted password manager."],
+  [
+    "Use a Password Manager:",
+    "Store passwords securely using a trusted password manager.",
+  ],
   [
     "Never Share Passwords:",
     "Do not share your password via email, chat, or any unsecured channel.",
@@ -93,6 +96,317 @@ const CLS_INPUT =
   "w-full rounded border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
 const CLS_SELECT =
   "ctl-input max-w-full cursor-pointer rounded-md border border-dhs-border bg-white px-2 py-1 text-[13px] font-medium text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]";
+
+function SmartPortalSelect({
+  value,
+  onChange,
+  disabled = false,
+  className = "",
+  style,
+  children,
+  placeholder = "Select...",
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const [hovered, setHovered] = useState(null);
+  const wrapRef = useRef(null);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  // Flatten React children arrays (e.g. [7, " ", "days"]) into clean text without commas
+  const toText = (node) => {
+    if (node === null || node === undefined || typeof node === "boolean")
+      return "";
+    if (Array.isArray(node)) return node.map(toText).join("");
+    if (typeof node === "object" && node.props?.children !== undefined) {
+      return toText(node.props.children);
+    }
+    return String(node);
+  };
+
+  // Parse <option> and <optgroup> children cleanly into groups
+  const groups = useMemo(() => {
+    const out = [];
+    let defaultItems = [];
+    const walk = (nodes) => {
+      const arr = Array.isArray(nodes) ? nodes : nodes ? [nodes] : [];
+      arr.forEach((node) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          walk(node);
+          return;
+        }
+        const t = node.type;
+        if (t === "optgroup") {
+          const gLabel = node.props?.label || "";
+          const gItems = [];
+          const gc = Array.isArray(node.props?.children)
+            ? node.props.children
+            : node.props?.children
+              ? [node.props.children]
+              : [];
+          gc.forEach((opt) => {
+            if (opt && opt.type === "option") {
+              const optVal =
+                opt.props?.value !== undefined
+                  ? opt.props.value
+                  : opt.props?.children;
+              const optLabel = opt.props?.children ?? optVal;
+              gItems.push({
+                value: toText(optVal),
+                label: toText(optLabel).replace(/\s+/g, " ").trim(),
+                disabled: Boolean(opt.props?.disabled),
+              });
+            }
+          });
+          if (gItems.length) out.push({ label: gLabel, items: gItems });
+        } else if (t === "option") {
+          const optVal =
+            node.props?.value !== undefined
+              ? node.props.value
+              : node.props?.children;
+          const optLabel = node.props?.children ?? optVal;
+          defaultItems.push({
+            value: toText(optVal),
+            label: toText(optLabel).replace(/\s+/g, " ").trim(),
+            disabled: Boolean(node.props?.disabled),
+          });
+        } else if (node.props?.children) {
+          walk(node.props.children);
+        }
+      });
+    };
+    walk(children);
+    if (defaultItems.length) {
+      out.push({ label: "", items: defaultItems });
+    }
+    return out;
+  }, [children]);
+
+  const flatItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+
+  const selectedItem = useMemo(
+    () => flatItems.find((it) => it.value === String(value ?? "")) || null,
+    [flatItems, value],
+  );
+
+  const computePos = () => {
+    const el = btnRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    const headerEl = document.getElementById("dhsUnifiedHeader");
+    const headerBottom = headerEl
+      ? Math.max(8, headerEl.getBoundingClientRect().bottom + 4)
+      : 8;
+    const hidden = rect.top < headerBottom || rect.bottom > window.innerHeight;
+    if (hidden) return { hidden: true };
+    const minW = Math.max(rect.width, 100);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - minW - 8));
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 10);
+    const spaceAbove = Math.max(0, rect.top - headerBottom);
+    const estimated = Math.min(
+      260,
+      flatItems.length * 32 + groups.length * 22 + 12,
+    );
+    const openUp = spaceBelow < estimated && spaceAbove > spaceBelow;
+    const avail = openUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(110, Math.min(280, Math.floor(avail - 6)));
+    return {
+      hidden: false,
+      openUp,
+      top: openUp ? undefined : Math.round(rect.bottom + 4),
+      bottom: openUp
+        ? Math.round(window.innerHeight - rect.top + 4)
+        : undefined,
+      left: Math.round(left),
+      minWidth: Math.round(minW),
+      maxHeight,
+    };
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => {
+      if (wrapRef.current?.contains(e.target)) return;
+      if (menuRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const onReposition = () => {
+      const p = computePos();
+      if (!p || p.hidden) {
+        setOpen(false);
+        return;
+      }
+      setPos(p);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onReposition, true);
+    window.addEventListener("resize", onReposition);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onReposition, true);
+      window.removeEventListener("resize", onReposition);
+    };
+  }, [open, flatItems.length, groups.length]);
+
+  const isFullWidth = className.split(/\s+/).includes("w-full");
+  return (
+    <div
+      ref={wrapRef}
+      style={{
+        display: "inline-flex",
+        position: "relative",
+        maxWidth: "100%",
+        flexShrink: isFullWidth ? undefined : 0,
+        ...style,
+      }}
+      className={isFullWidth ? "w-full" : ""}
+    >
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return;
+          if (!open) {
+            setPos(computePos());
+            setOpen(true);
+          } else {
+            setOpen(false);
+          }
+        }}
+        className={`ctl-input inline-flex ${isFullWidth ? "w-full" : "w-auto"} items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[13px] font-semibold outline-none transition ${
+          disabled
+            ? "cursor-not-allowed border-slate-200 bg-[#f3f0ef] text-slate-500"
+            : open
+              ? "cursor-pointer border-dhs-red bg-white text-slate-900 ring-2 ring-dhs-red/15 shadow-xs"
+              : "cursor-pointer border-slate-300/90 bg-white text-slate-800 shadow-2xs hover:border-slate-400 hover:bg-slate-50/70"
+        } ${className}`}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {selectedItem ? selectedItem.label : placeholder}
+        </span>
+        <svg
+          className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-150 ${
+            open ? "rotate-180 text-dhs-red" : ""
+          }`}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            fillRule="evenodd"
+            d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+            clipRule="evenodd"
+          />
+        </svg>
+      </button>
+
+      {open &&
+        pos &&
+        !pos.hidden &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="nocap dhs-menu-anim"
+            style={{
+              position: "fixed",
+              ...(pos.openUp ? { bottom: pos.bottom } : { top: pos.top }),
+              left: pos.left,
+              minWidth: pos.minWidth,
+              maxHeight: pos.maxHeight,
+              overflowY: "auto",
+              zIndex: 10090,
+              backgroundColor: "#ffffff",
+              border: "1px solid #cbd5e1",
+              borderRadius: "12px",
+              padding: "5px",
+              boxShadow: "0 16px 36px rgba(15, 23, 42, 0.22)",
+            }}
+          >
+            {groups.map((grp, gi) => (
+              <div
+                key={grp.label || `g_${gi}`}
+                className={
+                  gi > 0 ? "mt-1.5 border-t border-slate-100 pt-1.5" : ""
+                }
+              >
+                {grp.label && (
+                  <div className="px-2.5 pb-1 pt-0.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    {grp.label}
+                  </div>
+                )}
+                {grp.items.map((it) => {
+                  const isActive = it.value === String(value ?? "");
+                  const isHov = hovered === `${gi}_${it.value}`;
+                  return (
+                    <button
+                      key={`${gi}_${it.value}`}
+                      type="button"
+                      disabled={it.disabled}
+                      onMouseEnter={() => setHovered(`${gi}_${it.value}`)}
+                      onMouseLeave={() => setHovered(null)}
+                      onClick={() => {
+                        if (it.disabled) return;
+                        setOpen(false);
+                        setHovered(null);
+                        if (onChange) {
+                          onChange({ target: { value: it.value } });
+                        }
+                      }}
+                      style={{
+                        display: "flex",
+                        width: "100%",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        borderRadius: "8px",
+                        padding: "7px 10px",
+                        textAlign: "left",
+                        fontSize: "12.5px",
+                        fontWeight: isActive ? 700 : 500,
+                        border: "none",
+                        cursor: it.disabled ? "not-allowed" : "pointer",
+                        opacity: it.disabled ? 0.45 : 1,
+                        backgroundColor: isActive
+                          ? "#151822"
+                          : isHov
+                            ? "#fdecec"
+                            : "transparent",
+                        color: isActive
+                          ? "#ffffff"
+                          : isHov
+                            ? "#c82315"
+                            : "#1e293b",
+                        transition:
+                          "background-color 100ms ease, color 100ms ease",
+                      }}
+                    >
+                      <span className="truncate">{it.label}</span>
+                      {isActive && (
+                        <span style={{ fontSize: "11px", flexShrink: 0 }}>
+                          ✓
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
 const CLS_TEXTAREA =
   "w-full resize-none overflow-hidden rounded border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium leading-snug text-dhs-dark outline-none transition hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent";
 const CLS_SMALL_BTN =
@@ -172,6 +486,9 @@ function formatValidationFieldLabel(key) {
     "security.sslAddons": "SSL / Add-ons",
     "security.serviceTenure": "Service Tenure",
     "security.specialNotes": "Special Notes",
+    "acceptance.representativeName": "DHS Representative Name",
+    "acceptance.signatureDataUrl": "DHS Representative Signature",
+    "acceptance.date": "Acceptance Date",
   };
   if (map[key]) return map[key];
   const vmMatch = /^vm\.(\d+)\.(.+)$/.exec(key);
@@ -200,10 +517,16 @@ function formatValidationFieldLabel(key) {
   return key;
 }
 
-export default function VmPortal({ adminUser = null, isAuthenticated = true, onLogout = null }) {
+export default function VmPortal({
+  adminUser = null,
+  isAuthenticated = true,
+  onLogout = null,
+}) {
   // === Core Report & Workflow State ===
   const isSalesCreateMode = adminUser?.role === "SALES";
-  const isSuperUser = ["SUPER_USER", "SUPER_ADMIN"].includes(String(adminUser?.role || "").toUpperCase());
+  const isSuperUser = ["SUPER_USER", "SUPER_ADMIN"].includes(
+    String(adminUser?.role || "").toUpperCase(),
+  );
 
   const createCleanInitialReport = () => {
     const r = createInitialReport();
@@ -259,19 +582,25 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       onLogout();
     };
     window.addEventListener("dhs:unauthorized", handleUnauthorized);
-    return () => window.removeEventListener("dhs:unauthorized", handleUnauthorized);
+    return () =>
+      window.removeEventListener("dhs:unauthorized", handleUnauthorized);
   }, [isAuthenticated, onLogout]);
-
 
   const allAccountManagers = accountManagersList;
   const canAddAccountManager = isSuperUser || allowNormalUsersAddAm;
 
-  const handleAddAccountManager = async ({ name, email }, autoSelect = false) => {
+  const handleAddAccountManager = async (
+    { name, email },
+    autoSelect = false,
+  ) => {
     const cleanName = String(name || "").trim();
     const cleanEmail = String(email || "").trim();
     if (!cleanName || !cleanEmail) return;
     try {
-      const res = await vmApi.addAccountManager({ name: cleanName, email: cleanEmail });
+      const res = await vmApi.addAccountManager({
+        name: cleanName,
+        email: cleanEmail,
+      });
       if (Array.isArray(res?.managers)) setAccountManagersList(res.managers);
       if (typeof res?.allowNormalUsersAdd === "boolean") {
         setAllowNormalUsersAddAm(res.allowNormalUsersAdd);
@@ -318,7 +647,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       notify(
         val
           ? "Account Managers directory: System Admins can now add & remove managers."
-          : "Account Managers directory: Restricted to Super Admins only."
+          : "Account Managers directory: Restricted to Super Admins only.",
       );
     } catch (err) {
       notify(err.message || "Failed to update permission.", "err");
@@ -361,7 +690,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       .map((r) => {
         const vms = Array.isArray(r.vms) ? r.vms : [];
         const deliveredVms = vms.filter(
-          (v) => v?.status === "DELIVERED" || (!v?.status && r.status === "DELIVERED")
+          (v) =>
+            v?.status === "DELIVERED" ||
+            (!v?.status && r.status === "DELIVERED"),
         );
         if (deliveredVms.length === 0) return null;
         return { ...r, vms: deliveredVms };
@@ -386,9 +717,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   useEffect(() => {
     const syncTestMode = (e) => {
-      if (e?.type === "storage" && e.key !== "dhs_test_buttons_enabled_v1") return;
+      if (e?.type === "storage" && e.key !== "dhs_test_buttons_enabled_v1")
+        return;
       try {
-        const enabled = localStorage.getItem("dhs_test_buttons_enabled_v1") === "true";
+        const enabled =
+          localStorage.getItem("dhs_test_buttons_enabled_v1") === "true";
         setTestButtonsEnabled(enabled);
         if (!enabled) setTestFillActive(false);
       } catch {}
@@ -406,14 +739,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setTestButtonsEnabled(next);
     if (!next) setTestFillActive(false);
     try {
-      localStorage.setItem("dhs_test_buttons_enabled_v1", next ? "true" : "false");
+      localStorage.setItem(
+        "dhs_test_buttons_enabled_v1",
+        next ? "true" : "false",
+      );
       window.dispatchEvent(new Event("dhs:test-buttons-changed"));
     } catch {}
     notify(
       next
         ? "Test buttons enabled across Sales View, Admin & Super Admin."
         : "Test buttons disabled and hidden everywhere.",
-      next ? "ok" : "warn"
+      next ? "ok" : "warn",
     );
   };
   const [exporting, setExporting] = useState(false);
@@ -460,7 +796,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         const rect = target.getBoundingClientRect();
         cx = rect.left + rect.width / 2;
         cy = rect.top + rect.height / 2;
-      } else if (typeof e?.clientX === "number" && typeof e?.clientY === "number") {
+      } else if (
+        typeof e?.clientX === "number" &&
+        typeof e?.clientY === "number"
+      ) {
         cx = e.clientX;
         cy = e.clientY;
       }
@@ -500,11 +839,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (!triggerEl) return null;
     const rect = triggerEl.getBoundingClientRect();
     const headerEl = document.getElementById("dhsUnifiedHeader");
-    const headerBottom = headerEl ? Math.max(8, headerEl.getBoundingClientRect().bottom + 4) : 8;
+    const headerBottom = headerEl
+      ? Math.max(8, headerEl.getBoundingClientRect().bottom + 4)
+      : 8;
     const bottomBound = window.innerHeight - 10;
     const estimatedHeight = Math.min(240, Math.max(96, itemCount * 35 + 14));
     const width = Math.max(180, Math.round(rect.width));
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const left = Math.max(
+      8,
+      Math.min(rect.left, window.innerWidth - width - 8),
+    );
     const spaceBelow = Math.max(0, bottomBound - rect.bottom);
     const spaceAbove = Math.max(0, rect.top - headerBottom);
     const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
@@ -514,7 +858,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     return {
       openUp,
       top: openUp ? undefined : Math.round(rect.bottom + 4),
-      bottom: openUp ? Math.round(window.innerHeight - rect.top + 4) : undefined,
+      bottom: openUp
+        ? Math.round(window.innerHeight - rect.top + 4)
+        : undefined,
       left: Math.round(left),
       width,
       maxHeight,
@@ -605,8 +951,6 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setActiveModal(null);
   };
 
-
-
   // === Signature Canvas Refs ===
   const sigCanvasRef = useRef(null);
   const sigDrawingRef = useRef(false);
@@ -621,7 +965,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       const el = document.querySelector(`[data-err-key="${fieldKey}"]`);
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        const focusable = el.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])");
+        const focusable = el.querySelector(
+          "input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])",
+        );
         if (focusable) {
           setTimeout(() => focusable.focus({ preventScroll: true }), 250);
         }
@@ -668,6 +1014,21 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (isSalesCreateMode && rawErrs["customer.deliveryDate"]) {
       const { "customer.deliveryDate": _omit, ...rest } = rawErrs;
       setErrors(rest);
+    } else if (hasValidated) {
+      const acc = report?.acceptance || {};
+      const nextErrs = { ...rawErrs };
+      if (!String(acc.representativeName || "").trim()) {
+        nextErrs["acceptance.representativeName"] =
+          "DHS Representative Name is required.";
+      }
+      if (!String(acc.signatureDataUrl || "").trim()) {
+        nextErrs["acceptance.signatureDataUrl"] =
+          "DHS Representative Signature is required.";
+      }
+      if (!String(acc.date || "").trim()) {
+        nextErrs["acceptance.date"] = "Acceptance Date is required.";
+      }
+      setErrors(nextErrs);
     } else {
       setErrors(rawErrs);
     }
@@ -680,11 +1041,29 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       : validateReport(report, records, { strict: true });
     const vErrs = isSalesCreateMode
       ? Object.fromEntries(
-          Object.entries(rawErrs).filter(([k]) => k !== "customer.deliveryDate")
+          Object.entries(rawErrs).filter(
+            ([k]) => k !== "customer.deliveryDate",
+          ),
         )
       : rawErrs;
     setErrors(vErrs);
-    const entries = Object.entries(vErrs);
+    const mergedErrs = { ...vErrs };
+    if (!isSalesCreateMode) {
+      const acc = report?.acceptance || {};
+      if (!String(acc.representativeName || "").trim()) {
+        mergedErrs["acceptance.representativeName"] =
+          "DHS Representative Name is required.";
+      }
+      if (!String(acc.signatureDataUrl || "").trim()) {
+        mergedErrs["acceptance.signatureDataUrl"] =
+          "DHS Representative Signature is required.";
+      }
+      if (!String(acc.date || "").trim()) {
+        mergedErrs["acceptance.date"] = "Acceptance Date is required.";
+      }
+    }
+    setErrors(mergedErrs);
+    const entries = Object.entries(mergedErrs);
     if (entries.length > 0) {
       if (showDialog) {
         setValidationAlert({
@@ -727,15 +1106,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (payload?.reset) {
       const resetMb = updated?.limitMb || updated?.defaultLimitMb || 512;
       notify(
-        updated?.syncMode === "auto" && updated?.syncConfigured && updated?.syncStatus === "synced"
+        updated?.syncMode === "auto" &&
+          updated?.syncConfigured &&
+          updated?.syncStatus === "synced"
           ? `Reset to Live Sync (${resetMb} MB · ${updated?.alertThresholdPercent || 85}%).`
-          : `Storage alert settings reset to default (${resetMb} MB · ${updated?.alertThresholdPercent || 85}%).`
+          : `Storage alert settings reset to default (${resetMb} MB · ${updated?.alertThresholdPercent || 85}%).`,
       );
     } else {
       notify(
         updated?.isStorageFull
           ? `Storage settings saved — Critical Alert is now ACTIVE (${updated.usedPercent}% >= ${updated.alertThresholdPercent}%).`
-          : `Storage settings saved (${updated?.limitMb} MB · Alert at ${updated?.alertThresholdPercent}%).`
+          : `Storage settings saved (${updated?.limitMb} MB · Alert at ${updated?.alertThresholdPercent}%).`,
       );
     }
     return updated;
@@ -746,13 +1127,23 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (updated) setDbStorage(updated);
     if (updated?.syncStatus === "synced") {
       const tierLabel = updated.syncedTier ? ` (${updated.syncedTier})` : "";
-      notify(`Live DB capacity synced: ${updated.syncedLimitMb ?? updated.limitMb} MB${tierLabel}.`);
+      notify(
+        `Live DB capacity synced: ${updated.syncedLimitMb ?? updated.limitMb} MB${tierLabel}.`,
+      );
     } else if (updated?.syncStatus === "error") {
       notify(updated.syncError || "Atlas live sync failed.", "err");
-    } else if (updated?.syncStatus === "manual-override" && updated?.syncedLimitMb) {
-      notify(`Atlas live quota checked: ${updated.syncedLimitMb} MB (manual override still active).`);
+    } else if (
+      updated?.syncStatus === "manual-override" &&
+      updated?.syncedLimitMb
+    ) {
+      notify(
+        `Atlas live quota checked: ${updated.syncedLimitMb} MB (manual override still active).`,
+      );
     } else {
-      notify("Add MongoDB Atlas API keys in backend/.env to enable live capacity sync.", "warn");
+      notify(
+        "Add MongoDB Atlas API keys in backend/.env to enable live capacity sync.",
+        "warn",
+      );
     }
     return updated;
   };
@@ -771,7 +1162,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       const fresh = await refreshRecords();
       if (report.id) {
         const stillExists = (fresh || []).find(
-          (r) => String(r.id || r.recordId || "") === String(report.id)
+          (r) => String(r.id || r.recordId || "") === String(report.id),
         );
         if (!stillExists) {
           setReport(createCleanInitialReport());
@@ -787,7 +1178,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         res?.storage && !res.storage.isStorageFull
           ? `Deleted ${deletedCount} selected VM${deletedCount === 1 ? "" : "s"}. Storage updated.`
           : `Deleted ${deletedCount} selected VM${deletedCount === 1 ? "" : "s"}.`,
-        "warn"
+        "warn",
       );
       return res;
     } catch (err) {
@@ -936,37 +1327,47 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (!rec) return createCleanInitialReport();
     const base = createCleanInitialReport();
     const legacyDriveMap = { "/ (Root)": "C:", "/data": "D:" };
-    const safeVms = (rec.vms?.length ? rec.vms : [createEmptyVm()]).map((vm, i) => {
-      const used = new Set();
-      const drives = (vm.drives?.length ? vm.drives : [{ letter: "C:", size: "", unit: "GB" }]).map((d) => {
-        let ltr = legacyDriveMap[d.letter] || d.letter || "C:";
-        if (!DRIVE_LETTERS.includes(ltr) || used.has(ltr)) {
-          ltr = DRIVE_LETTERS.find((l) => !used.has(l)) || "C:";
+    const safeVms = (rec.vms?.length ? rec.vms : [createEmptyVm()]).map(
+      (vm, i) => {
+        const used = new Set();
+        const drives = (
+          vm.drives?.length
+            ? vm.drives
+            : [{ letter: "C:", size: "", unit: "GB" }]
+        ).map((d) => {
+          let ltr = legacyDriveMap[d.letter] || d.letter || "C:";
+          if (!DRIVE_LETTERS.includes(ltr) || used.has(ltr)) {
+            ltr = DRIVE_LETTERS.find((l) => !used.has(l)) || "C:";
+          }
+          used.add(ltr);
+          return {
+            letter: ltr,
+            size: d.size ?? "",
+            unit: d.unit === "TB" ? "TB" : "GB",
+          };
+        });
+        const pref = vm.hostPrefix || "WIN-DHSCS";
+        const sfx = String(vm.hostSuffix ?? "").replace(/^-+/, "");
+        let cleanHost = String(vm.hostName || "").trim();
+        if (pref !== "Custom") {
+          if (sfx) {
+            cleanHost = `${pref}${sfx}`;
+          } else if (cleanHost.startsWith(`${pref}-`)) {
+            cleanHost = `${pref}${cleanHost.slice(pref.length + 1)}`;
+          }
         }
-        used.add(ltr);
-        return { letter: ltr, size: d.size ?? "", unit: d.unit === "TB" ? "TB" : "GB" };
-      });
-      const pref = vm.hostPrefix || "WIN-DHSCS";
-      const sfx = String(vm.hostSuffix ?? "").replace(/^-+/, "");
-      let cleanHost = String(vm.hostName || "").trim();
-      if (pref !== "Custom") {
-        if (sfx) {
-          cleanHost = `${pref}${sfx}`;
-        } else if (cleanHost.startsWith(`${pref}-`)) {
-          cleanHost = `${pref}${cleanHost.slice(pref.length + 1)}`;
-        }
-      }
-      return {
-        ...createEmptyVm(),
-        ...vm,
-        id: vm.id || `vm_${Date.now()}_${i}`,
-        hostPrefix: pref,
-        hostSuffix: sfx,
-        hostName: cleanHost,
-        drives,
-        firewallPorts: DEFAULT_FIREWALL_PORTS,
-      };
-    });
+        return {
+          ...createEmptyVm(),
+          ...vm,
+          id: vm.id || `vm_${Date.now()}_${i}`,
+          hostPrefix: pref,
+          hostSuffix: sfx,
+          hostName: cleanHost,
+          drives,
+          firewallPorts: DEFAULT_FIREWALL_PORTS,
+        };
+      },
+    );
     return {
       ...base,
       ...rec,
@@ -1011,7 +1412,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         const arr = Array.isArray(list) ? list : [];
         arr.forEach((r) => {
           if (r.notificationRead === false || r.status === "VM_REQUESTED") {
-            seenNotifIdsRef.current.add(`${r.id}_${r.salesSubmittedAt || r.updatedAt || ""}`);
+            seenNotifIdsRef.current.add(
+              `${r.id}_${r.salesSubmittedAt || r.updatedAt || ""}`,
+            );
           }
         });
         initialLoadDoneRef.current = true;
@@ -1051,12 +1454,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           });
           if (freshNotifs.length > 0) {
             freshNotifs.forEach((r) => {
-              seenNotifIdsRef.current.add(`${r.id}_${r.salesSubmittedAt || r.updatedAt || ""}`);
+              seenNotifIdsRef.current.add(
+                `${r.id}_${r.salesSubmittedAt || r.updatedAt || ""}`,
+              );
             });
             const top = freshNotifs[0];
             notify(
               `🔔 ${top.notificationMessage || `New VM Request: ${top.customer?.name || top.id}`}`,
-              "warn"
+              "warn",
             );
           }
         }
@@ -1066,14 +1471,18 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           const uArr = Array.isArray(uList) ? uList : [];
           setPortalUsers(uArr);
           const freshPendingUsers = uArr.filter(
-            (u) => u.status === "PENDING" && !seenPendingUserIdsRef.current.has(u.id)
+            (u) =>
+              u.status === "PENDING" &&
+              !seenPendingUserIdsRef.current.has(u.id),
           );
           if (freshPendingUsers.length > 0) {
-            freshPendingUsers.forEach((u) => seenPendingUserIdsRef.current.add(u.id));
+            freshPendingUsers.forEach((u) =>
+              seenPendingUserIdsRef.current.add(u.id),
+            );
             const firstU = freshPendingUsers[0];
             notify(
               `👤 New Google access request: ${firstU.name || firstU.email} (${firstU.email})`,
-              "warn"
+              "warn",
             );
           }
         }
@@ -1093,7 +1502,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const totalPages = useMemo(() => 4 + report.vms.length, [report.vms.length]);
   const totalSavedVms = useMemo(
     () => records.reduce((acc, r) => acc + (r.vms?.length || 1), 0),
-    [records]
+    [records],
   );
 
   // Keep every Sales VM request visible in ALL Support & Super Admin panels until DELIVERED or cleared by Super Admin (Mark All Read).
@@ -1102,7 +1511,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     return (records || [])
       .filter((r) => {
         const isSalesReq = Boolean(
-          r.status === "VM_REQUESTED" || r.salesSubmittedAt || r.salesSubmittedBy
+          r.status === "VM_REQUESTED" ||
+          r.salesSubmittedAt ||
+          r.salesSubmittedBy,
         );
         if (!isSalesReq) return false;
         const vms = Array.isArray(r.vms) && r.vms.length ? r.vms : [{}];
@@ -1114,7 +1525,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       .sort(
         (a, b) =>
           new Date(b.salesSubmittedAt || b.updatedAt || 0).getTime() -
-          new Date(a.salesSubmittedAt || a.updatedAt || 0).getTime()
+          new Date(a.salesSubmittedAt || a.updatedAt || 0).getTime(),
       );
   }, [records]);
 
@@ -1128,22 +1539,39 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   }, [adminNotifications]);
 
   const pendingAccessUsers = useMemo(
-    () => (isSuperUser ? (portalUsers || []).filter((u) => u.status === "PENDING") : []),
-    [portalUsers, isSuperUser]
+    () =>
+      isSuperUser
+        ? (portalUsers || []).filter((u) => u.status === "PENDING")
+        : [],
+    [portalUsers, isSuperUser],
   );
 
   const unreadNotificationCount = useMemo(
     () => pendingVmAlertCount + pendingAccessUsers.length,
-    [pendingVmAlertCount, pendingAccessUsers]
+    [pendingVmAlertCount, pendingAccessUsers],
   );
 
   const totalAlertCount = pendingVmAlertCount + pendingAccessUsers.length;
 
-  const handlePreApproveUser = async ({ email, name, username = "", password = "", role }) => {
+  const handlePreApproveUser = async ({
+    email,
+    name,
+    username = "",
+    password = "",
+    role,
+  }) => {
     try {
-      const saved = await vmApi.preApproveUser({ email, name, username, password, role });
+      const saved = await vmApi.preApproveUser({
+        email,
+        name,
+        username,
+        password,
+        role,
+      });
       await refreshUsers();
-      notify(`Pre-approved ${saved.email} as ${role === "SALES" ? "Sales" : role === "SUPER_USER" ? "Super Admin" : "System Admin"}!`);
+      notify(
+        `Pre-approved ${saved.email} as ${role === "SALES" ? "Sales" : role === "SUPER_USER" ? "Super Admin" : "System Admin"}!`,
+      );
       return true;
     } catch (err) {
       notify(err.message || "Failed to add user.", "err");
@@ -1152,22 +1580,31 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const OWNER_EMAIL = String(
-    import.meta.env.VITE_OWNER_EMAIL || "tshubhamucem@gmail.com"
+    import.meta.env.VITE_OWNER_EMAIL || "tshubhamucem@gmail.com",
   )
     .trim()
     .toLowerCase();
 
   const isCurrentUserOwner = Boolean(
     adminUser?.isPrimarySuperAdmin ||
-      String(adminUser?.email || "").trim().toLowerCase() === OWNER_EMAIL
+    String(adminUser?.email || "")
+      .trim()
+      .toLowerCase() === OWNER_EMAIL,
   );
 
   const handleUpdateUserAccess = async (id, patch) => {
     const target = (portalUsers || []).find((u) => u.id === id || u._id === id);
-    const targetEmail = String(target?.email || "").trim().toLowerCase();
-    const targetIsOwner = Boolean(target?.isPrimarySuperAdmin || targetEmail === OWNER_EMAIL);
+    const targetEmail = String(target?.email || "")
+      .trim()
+      .toLowerCase();
+    const targetIsOwner = Boolean(
+      target?.isPrimarySuperAdmin || targetEmail === OWNER_EMAIL,
+    );
     if (targetIsOwner) {
-      notify("Project Owner account is protected and cannot be modified.", "err");
+      notify(
+        "Project Owner account is protected and cannot be modified.",
+        "err",
+      );
       return;
     }
     if (!isCurrentUserOwner && target?.role === "SUPER_USER") {
@@ -1181,13 +1618,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         updated.role === "SALES"
           ? "Sales View"
           : updated.role === "SUPER_USER"
-          ? "Super Admin"
-          : updated.role === "USER"
-          ? "System Admin"
-          : "Pending";
+            ? "Super Admin"
+            : updated.role === "USER"
+              ? "System Admin"
+              : "Pending";
       const isDeletePermOnly =
         patch &&
-        (typeof patch.canDeleteAll === "boolean" || typeof patch.canDeleteDelivered === "boolean") &&
+        (typeof patch.canDeleteAll === "boolean" ||
+          typeof patch.canDeleteDelivered === "boolean") &&
         patch.role === undefined &&
         patch.status === undefined;
       notify(
@@ -1196,8 +1634,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             ? `Full VM delete access enabled for ${updated.name || updated.email} (Delivered VMs & Delete All).`
             : `Restricted ${updated.name || updated.email} to Saved / Draft VM deletion only.`
           : updated.status === "DISABLED"
-          ? `Disabled access for ${updated.email}`
-          : `Updated ${updated.email} → ${roleLabel} (${updated.status})`
+            ? `Disabled access for ${updated.email}`
+            : `Updated ${updated.email} → ${roleLabel} (${updated.status})`,
       );
     } catch (err) {
       notify(err.message || "Failed to update user access.", "err");
@@ -1206,8 +1644,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
   const handleDeleteUser = async (id) => {
     const target = (portalUsers || []).find((u) => u.id === id || u._id === id);
-    const targetEmail = String(target?.email || "").trim().toLowerCase();
-    const targetIsOwner = Boolean(target?.isPrimarySuperAdmin || targetEmail === OWNER_EMAIL);
+    const targetEmail = String(target?.email || "")
+      .trim()
+      .toLowerCase();
+    const targetIsOwner = Boolean(
+      target?.isPrimarySuperAdmin || targetEmail === OWNER_EMAIL,
+    );
     if (targetIsOwner) {
       notify("Project Owner account cannot be removed.", "err");
       return;
@@ -1270,7 +1712,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       customer: {
         ...r.customer,
         accountManager: val,
-        accountManagerEmail: match ? match.email : val === "Other" ? "Other" : "",
+        accountManagerEmail: match
+          ? match.email
+          : val === "Other"
+            ? "Other"
+            : "",
       },
     }));
   };
@@ -1282,23 +1728,32 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       customer: {
         ...r.customer,
         accountManagerEmail: val,
-        accountManager: match ? match.name : val === "Other" ? "Other" : r.customer.accountManager,
+        accountManager: match
+          ? match.name
+          : val === "Other"
+            ? "Other"
+            : r.customer.accountManager,
       },
     }));
   };
 
   const extraContacts = customer.extraContacts || [];
   const addExtraContact = () =>
-    updateCustomer("extraContacts", [...extraContacts, { label: "Alt Contact", phone: "", email: "" }]);
+    updateCustomer("extraContacts", [
+      ...extraContacts,
+      { label: "Alt Contact", phone: "", email: "" },
+    ]);
   const updateExtraContact = (idx, key, val) =>
     updateCustomer(
       "extraContacts",
-      extraContacts.map((item, i) => (i === idx ? { ...item, [key]: val } : item))
+      extraContacts.map((item, i) =>
+        i === idx ? { ...item, [key]: val } : item,
+      ),
     );
   const removeExtraContact = (idx) =>
     updateCustomer(
       "extraContacts",
-      extraContacts.filter((_, i) => i !== idx)
+      extraContacts.filter((_, i) => i !== idx),
     );
 
   // === VM Helpers ===
@@ -1306,7 +1761,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (key === "firewallPorts") return; // Fixed non-editable field
     setReport((r) => ({
       ...r,
-      vms: r.vms.map((item, i) => (i === vmIndex ? { ...item, [key]: val } : item)),
+      vms: r.vms.map((item, i) =>
+        i === vmIndex ? { ...item, [key]: val } : item,
+      ),
     }));
   };
 
@@ -1317,9 +1774,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         i === vmIndex
           ? {
               ...item,
-              drives: item.drives.map((d, di) => (di === driveIdx ? { ...d, [key]: val } : d)),
+              drives: item.drives.map((d, di) =>
+                di === driveIdx ? { ...d, [key]: val } : d,
+              ),
             }
-          : item
+          : item,
       ),
     }));
   };
@@ -1332,7 +1791,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       notify("All drive letters (A: to Z:) are already added.", "warn");
       return;
     }
-    updateVm(vmIndex, "drives", [...vm.drives, { letter: nextLetter, size: "", unit: "GB" }]);
+    updateVm(vmIndex, "drives", [
+      ...vm.drives,
+      { letter: nextLetter, size: "", unit: "GB" },
+    ]);
   };
 
   const removeVmDrive = (vmIndex, driveIdx) => {
@@ -1341,7 +1803,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     updateVm(
       vmIndex,
       "drives",
-      vm.drives.filter((_, di) => di !== driveIdx)
+      vm.drives.filter((_, di) => di !== driveIdx),
     );
   };
 
@@ -1406,7 +1868,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const startSigDraw = (e) => {
-    if (isSectionLocked("acceptance") || isFieldLocked("acceptance.signatureDataUrl")) return;
+    if (
+      isSectionLocked("acceptance") ||
+      isFieldLocked("acceptance.signatureDataUrl")
+    )
+      return;
     sigDrawingRef.current = true;
     const ctx = sigCanvasRef.current.getContext("2d");
     const { x, y } = getSigPos(e);
@@ -1415,7 +1881,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   const moveSigDraw = (e) => {
-    if (!sigDrawingRef.current || isSectionLocked("acceptance") || isFieldLocked("acceptance.signatureDataUrl")) return;
+    if (
+      !sigDrawingRef.current ||
+      isSectionLocked("acceptance") ||
+      isFieldLocked("acceptance.signatureDataUrl")
+    )
+      return;
     const ctx = sigCanvasRef.current.getContext("2d");
     const { x, y } = getSigPos(e);
     ctx.lineWidth = 2;
@@ -1428,12 +1899,20 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const endSigDraw = () => {
     if (!sigDrawingRef.current) return;
     sigDrawingRef.current = false;
-    updateAcceptance("signatureDataUrl", sigCanvasRef.current.toDataURL("image/png"));
+    updateAcceptance(
+      "signatureDataUrl",
+      sigCanvasRef.current.toDataURL("image/png"),
+    );
   };
 
   const clearSig = () => {
     const ctx = sigCanvasRef.current.getContext("2d");
-    ctx.clearRect(0, 0, sigCanvasRef.current.width, sigCanvasRef.current.height);
+    ctx.clearRect(
+      0,
+      0,
+      sigCanvasRef.current.width,
+      sigCanvasRef.current.height,
+    );
     updateAcceptance("signatureDataUrl", "");
   };
 
@@ -1441,14 +1920,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => updateAcceptance("signatureDataUrl", String(reader.result || ""));
+    reader.onload = () =>
+      updateAcceptance("signatureDataUrl", String(reader.result || ""));
     reader.readAsDataURL(file);
   };
 
   const buildMongoPayload = (rawReport, extraMeta = {}) => {
     const normalized = normalizeReport(rawReport);
     const c = normalized.customer || {};
-    const { signatureDataUrl: _omitSig, ...acceptanceWithoutSignature } = normalized.acceptance || {};
+    const { signatureDataUrl: _omitSig, ...acceptanceWithoutSignature } =
+      normalized.acceptance || {};
     const resolvedDhsRep =
       normalized.dhsRepresentative ||
       normalized.acceptance?.dhsRep ||
@@ -1459,8 +1940,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       ...normalized,
       ...extraMeta,
       dhsRepresentative: resolvedDhsRep,
-      salesSubmittedBy: rawReport?.salesSubmittedBy || normalized.salesSubmittedBy || "",
-      salesSubmittedAt: rawReport?.salesSubmittedAt || normalized.salesSubmittedAt || null,
+      salesSubmittedBy:
+        rawReport?.salesSubmittedBy || normalized.salesSubmittedBy || "",
+      salesSubmittedAt:
+        rawReport?.salesSubmittedAt || normalized.salesSubmittedAt || null,
       notificationRead:
         typeof rawReport?.notificationRead === "boolean"
           ? rawReport.notificationRead
@@ -1469,7 +1952,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         ...c,
         fullName: `${c.title || ""} ${c.name || ""}`.trim(),
         resolvedAccountManager:
-          c.accountManager === "Other" ? c.accountManagerOther : c.accountManager,
+          c.accountManager === "Other"
+            ? c.accountManagerOther
+            : c.accountManager,
         resolvedAccountManagerEmail:
           c.accountManagerEmail === "Other"
             ? c.accountManagerEmailOther
@@ -1550,8 +2035,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         existingRec?.status === "DELIVERED" && !isSuperUser
           ? "DELIVERED"
           : payloadToSave.status === "VM_REQUESTED"
-          ? "SAVED"
-          : payloadToSave.status || "SAVED";
+            ? "SAVED"
+            : payloadToSave.status || "SAVED";
       mutationSeqRef.current += 1;
       mutatingRef.current = true;
       const saved = await vmApi.saveVm(payloadToSave, effectiveSaveStatus);
@@ -1570,8 +2055,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               mergedVm.drives = serverDrivesHasSize
                 ? sv.drives
                 : localDrivesHasSize
-                ? localVm.drives
-                : sv?.drives || localVm.drives;
+                  ? localVm.drives
+                  : sv?.drives || localVm.drives;
               return mergedVm;
             })
           : payloadToSave.vms;
@@ -1624,7 +2109,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // === TEMPORARY TEST AUTO-FILL HELPERS (Remove after testing) ===
   const lastTestIdxRef = useRef(-1);
 
-  const buildUniqueRandomVm = (existingVms = [], savedRecords = [], preferredIdx = null) => {
+  const buildUniqueRandomVm = (
+    existingVms = [],
+    savedRecords = [],
+    preferredIdx = null,
+  ) => {
     const usedPubIps = new Set();
     const usedPrivIps = new Set();
     const usedHosts = new Set();
@@ -1632,9 +2121,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
     existingVms.forEach((v) => {
       if (v.publicIp) usedPubIps.add(String(v.publicIp).trim().toLowerCase());
-      if (v.privateIp) usedPrivIps.add(String(v.privateIp).trim().toLowerCase());
+      if (v.privateIp)
+        usedPrivIps.add(String(v.privateIp).trim().toLowerCase());
       if (v.hostName) usedHosts.add(String(v.hostName).trim().toLowerCase());
-      if (v.customerId) usedCustIds.add(String(v.customerId).trim().toLowerCase());
+      if (v.customerId)
+        usedCustIds.add(String(v.customerId).trim().toLowerCase());
     });
     savedRecords.forEach((rec) => {
       (rec.vms || []).forEach((v) => {
@@ -1643,7 +2134,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     });
 
     let poolIdx =
-      typeof preferredIdx === "number" && preferredIdx >= 0 && preferredIdx < TEST_DATA.length
+      typeof preferredIdx === "number" &&
+      preferredIdx >= 0 &&
+      preferredIdx < TEST_DATA.length
         ? preferredIdx
         : Math.floor(Math.random() * TEST_DATA.length);
     if (preferredIdx === null && TEST_DATA.length > 1) {
@@ -1678,16 +2171,19 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     // Guarantee unique Hostname (format: WIN-DHSCS6789 / LNX-DHSCS8902 / DHS-VM1234 — no hyphen before suffix)
     const prefix = tpl.hostPrefix || "WIN-DHSCS";
     let suffix = String(Math.floor(1000 + Math.random() * 9000));
-    let hostName = prefix === "Custom" ? `${tpl.hostName}${suffix}` : `${prefix}${suffix}`;
+    let hostName =
+      prefix === "Custom" ? `${tpl.hostName}${suffix}` : `${prefix}${suffix}`;
     guard = 0;
     while (usedHosts.has(hostName.toLowerCase()) && guard < 200) {
       suffix = String(Math.floor(1000 + Math.random() * 9000));
-      hostName = prefix === "Custom" ? `${tpl.hostName}${suffix}` : `${prefix}${suffix}`;
+      hostName =
+        prefix === "Custom" ? `${tpl.hostName}${suffix}` : `${prefix}${suffix}`;
       guard++;
     }
 
     // Guarantee unique Customer ID
-    let custId = tpl.customerId || `CUST-${1000 + Math.floor(Math.random() * 8999)}`;
+    let custId =
+      tpl.customerId || `CUST-${1000 + Math.floor(Math.random() * 8999)}`;
     guard = 0;
     while (usedCustIds.has(custId.toLowerCase()) && guard < 200) {
       custId = `CUST-${1000 + Math.floor(Math.random() * 8999)}`;
@@ -1743,9 +2239,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         : rawNextVm;
     setReport((prev) => ({ ...prev, vms: [...prev.vms, nextVm] }));
     setScrollToVmId(nextVm.id);
-    notify(
-      "Added new VM."
-    );
+    notify("Added new VM.");
   };
 
   const mergeFillEmptyOnly = (existing = {}, fillData = {}) => {
@@ -1792,7 +2286,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setReport((prev) => ({
       ...prev,
       vms: prev.vms.map((item, i) =>
-        i === vmIndex ? { ...mergeFillEmptyOnly(item, freshVm), id: item.id } : item
+        i === vmIndex
+          ? { ...mergeFillEmptyOnly(item, freshVm), id: item.id }
+          : item,
       ),
     }));
     notify(`VM ${vmIndex + 1} empty fields filled.`);
@@ -1820,7 +2316,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     closeAllModals(true);
     setConfirmModal({
       title: "Reset Delivery Sheet",
-      message: "Are you sure you want to clear all fields back to blank? Unsaved edits will be discarded.",
+      message:
+        "Are you sure you want to clear all fields back to blank? Unsaved edits will be discarded.",
       confirmLabel: "Yes, Reset Form",
       danger: true,
       onConfirm: executeReset,
@@ -1842,7 +2339,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     const targetVmCount = Math.max(1, report.vms.length);
     const builtVms = [];
     for (let i = 0; i < targetVmCount; i++) {
-      builtVms.push(buildUniqueRandomVm(builtVms, records, i === 0 ? idx : null));
+      builtVms.push(
+        buildUniqueRandomVm(builtVms, records, i === 0 ? idx : null),
+      );
     }
 
     const base = createCleanInitialReport();
@@ -1866,7 +2365,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
     const isExistingSalesOrSaved = Boolean(
       !isSalesCreateMode &&
-        (report.id || report.salesSubmittedAt || report.salesSubmittedBy)
+      (report.id || report.salesSubmittedAt || report.salesSubmittedBy),
     );
     if (isExistingSalesOrSaved) {
       setReport((prev) => ({
@@ -1885,7 +2384,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         customer: finalCustomer,
         vms: finalVms,
         security: { ...base.security, ...sample.security },
-        acceptance: isSalesCreateMode ? base.acceptance : { ...base.acceptance, ...sample.acceptance },
+        acceptance: isSalesCreateMode
+          ? base.acceptance
+          : { ...base.acceptance, ...sample.acceptance },
       });
     }
     setErrors({});
@@ -1893,7 +2394,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     setTestFillActive(true);
     closeAllModals();
     notify(
-      `Auto-filled Test Data #${idx + 1}/${TEST_DATA.length} (${sample.customer.name}) — ${builtVms.length} unique VM${builtVms.length > 1 ? "s" : ""}`
+      `Auto-filled Test Data #${idx + 1}/${TEST_DATA.length} (${sample.customer.name}) — ${builtVms.length} unique VM${builtVms.length > 1 ? "s" : ""}`,
     );
   };
 
@@ -1956,7 +2457,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     closeAllModals(true);
     setConfirmModal({
       title: "Sign Out of DHS Portal",
-      message: "Are you sure you want to sign out? You will need to sign in again to access Admin features.",
+      message:
+        "Are you sure you want to sign out? You will need to sign in again to access Admin features.",
       confirmLabel: "Yes, Logout",
       danger: true,
       onConfirm: () => onLogout(),
@@ -1981,7 +2483,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     try {
       if (typeof handle.queryPermission === "function") {
         let perm = await handle.queryPermission({ mode: "readwrite" });
-        if (perm !== "granted" && typeof handle.requestPermission === "function") {
+        if (
+          perm !== "granted" &&
+          typeof handle.requestPermission === "function"
+        ) {
           perm = await handle.requestPermission({ mode: "readwrite" });
         }
         return perm === "granted";
@@ -1999,7 +2504,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       let perm = "granted";
       if (typeof handle.queryPermission === "function") {
         perm = await handle.queryPermission({ mode: "readwrite" });
-        if (perm !== "granted" && requestPerm && typeof handle.requestPermission === "function") {
+        if (
+          perm !== "granted" &&
+          requestPerm &&
+          typeof handle.requestPermission === "function"
+        ) {
           perm = await handle.requestPermission({ mode: "readwrite" });
         }
       }
@@ -2014,7 +2523,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       await writable.close();
       return { ok: true, count, name: handle.name || excelFileName };
     } catch (err) {
-      return { ok: false, reason: "locked", error: err?.message || "File write failed" };
+      return {
+        ok: false,
+        reason: "locked",
+        error: err?.message || "File write failed",
+      };
     }
   };
 
@@ -2037,7 +2550,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // Link an existing local Excel (.xlsx) — strictly verifies that the workbook is completely BLANK before linking
   const handleLinkExistingExcel = async ({ resumePending = false } = {}) => {
     if (!window.showOpenFilePicker) {
-      notify("Direct local Excel linking requires Chrome or Edge on PC.", "warn");
+      notify(
+        "Direct local Excel linking requires Chrome or Edge on PC.",
+        "warn",
+      );
       return false;
     }
     try {
@@ -2057,7 +2573,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
       let granted = true;
       if (typeof handle.requestPermission === "function") {
-        granted = (await handle.requestPermission({ mode: "readwrite" })) === "granted";
+        granted =
+          (await handle.requestPermission({ mode: "readwrite" })) === "granted";
       }
       if (!granted) {
         notify(`Write permission was denied for ${handle.name}.`, "warn");
@@ -2082,7 +2599,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
 
       const savedDbList = await getSavedDbRecordsForExcel();
-      const syncRes = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
+      const syncRes = await writeExcelToLinkedFile(savedDbList, {
+        requestPerm: true,
+      });
       if (syncRes.ok) {
         notify(`Linked & synced ${handle.name} (${syncRes.count} rows).`);
       } else if (syncRes.reason === "locked") {
@@ -2107,15 +2626,23 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     const startedAt = Date.now();
     try {
       const savedDbList = await getSavedDbRecordsForExcel();
-      const res = await writeExcelToLinkedFile(savedDbList, { requestPerm: true });
+      const res = await writeExcelToLinkedFile(savedDbList, {
+        requestPerm: true,
+      });
       const elapsed = Date.now() - startedAt;
       if (elapsed < 550) await new Promise((r) => setTimeout(r, 550 - elapsed));
       if (res.ok) {
         notify(`Excel synced (${res.count} rows).`);
       } else if (res.reason === "locked") {
-        notify(`Close ${excelFileName || "Excel file"} first, then click Sync.`, "warn");
+        notify(
+          `Close ${excelFileName || "Excel file"} first, then click Sync.`,
+          "warn",
+        );
       } else {
-        notify("Write permission denied. Click Link Existing Excel (.xlsx) again.", "warn");
+        notify(
+          "Write permission denied. Click Link Existing Excel (.xlsx) again.",
+          "warn",
+        );
       }
     } catch (err) {
       notify(err?.message || "Failed to sync Excel file.", "err");
@@ -2197,7 +2724,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const postExportActions = async (
     downloadSummaryMsg = "",
     downloadMeta = {},
-    { skipExcel = false, reportSnapshot = null } = {}
+    { skipExcel = false, reportSnapshot = null } = {},
   ) => {
     const nowIso = new Date().toISOString();
     const baseSnapshot = reportSnapshot || report;
@@ -2233,13 +2760,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
       dbSavedRecord = saved;
       setDbStatus("online");
-      const localSig = (reportSnapshot || report)?.acceptance?.signatureDataUrl || "";
+      const localSig =
+        (reportSnapshot || report)?.acceptance?.signatureDataUrl || "";
       setReport({
         ...saved,
         acceptance: { ...(saved.acceptance || {}), signatureDataUrl: localSig },
       });
       const fresh = await refreshRecords();
-      updatedList = Array.isArray(fresh) && fresh.length ? fresh : mergeRecordIntoList(records, saved);
+      updatedList =
+        Array.isArray(fresh) && fresh.length
+          ? fresh
+          : mergeRecordIntoList(records, saved);
       setIsDirty(false);
       console.log("DHS SAVED IN MONGODB:", saved);
     } catch (err) {
@@ -2264,7 +2795,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     let excelStatusNote = "";
     if (options.autoExcelOnPdf && !skipExcel) {
       if (excelHandleRef.current) {
-        const res = await writeExcelToLinkedFile(updatedList, { requestPerm: false });
+        const res = await writeExcelToLinkedFile(updatedList, {
+          requestPerm: false,
+        });
         if (res.ok) {
           excelStatusNote = `Updated SAME Excel: ${res.name} (${res.count} VM rows)`;
         } else if (res.reason === "permission") {
@@ -2279,9 +2812,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
 
     const dbNote = "";
-    const combinedMsg = excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? `${downloadSummaryMsg} (${excelStatusNote})` : downloadSummaryMsg;
+    const combinedMsg =
+      excelStatusNote.includes("Close ") ||
+      excelStatusNote.includes("permission")
+        ? `${downloadSummaryMsg} (${excelStatusNote})`
+        : downloadSummaryMsg;
     const toastType =
-      excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? "warn" : "ok";
+      excelStatusNote.includes("Close ") ||
+      excelStatusNote.includes("permission")
+        ? "warn"
+        : "ok";
     if (combinedMsg) {
       notify(combinedMsg, toastType);
     }
@@ -2295,14 +2835,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
   };
 
-  const executeDownloadExport = async (format, passwordProtected, { skipExcel = false } = {}) => {
+  const executeDownloadExport = async (
+    format,
+    passwordProtected,
+    { skipExcel = false } = {},
+  ) => {
     const firstMobileClean = getFirstMobilePassword(report);
 
     if (options.autoExcelOnPdf && !skipExcel && excelHandleRef.current) {
       try {
-        const perm = await excelHandleRef.current.queryPermission?.({ mode: "readwrite" });
+        const perm = await excelHandleRef.current.queryPermission?.({
+          mode: "readwrite",
+        });
         if (perm !== "granted") {
-          await excelHandleRef.current.requestPermission?.({ mode: "readwrite" });
+          await excelHandleRef.current.requestPermission?.({
+            mode: "readwrite",
+          });
         }
       } catch {
         // handled cleanly in postExportActions
@@ -2310,15 +2858,20 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
 
     const startedAt = Date.now();
-    setExportLabel(format === "pdf" ? "Generating PDF..." : "Generating PNG...");
+    setExportLabel(
+      format === "pdf" ? "Generating PDF..." : "Generating PNG...",
+    );
     setExporting(true);
     try {
-      const splitPerVm = report.vms.length > 1 && multiVmDownloadMode === "separate";
+      const splitPerVm =
+        report.vms.length > 1 && multiVmDownloadMode === "separate";
       const normalized = normalizeReport(report);
       let exportContainer = undefined;
       if (focusedVmId && normalized.vms.length > 1) {
         setAdminExportReport(normalized);
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        );
         await new Promise((r) => setTimeout(r, 120));
         if (adminExportStageRef.current) {
           exportContainer = adminExportStageRef.current;
@@ -2350,7 +2903,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         ? `${format === "pdf" ? "PDF" : "PNG"} downloaded. Password: ${result.userPassword}`
         : `${format === "pdf" ? "PDF" : "PNG"} downloaded.`;
 
-      await postExportActions(msg, { format, files: result.files }, { skipExcel, reportSnapshot: normalized });
+      await postExportActions(
+        msg,
+        { format, files: result.files },
+        { skipExcel, reportSnapshot: normalized },
+      );
     } catch (err) {
       notify(`Export failed: ${err.message}`, "err");
     } finally {
@@ -2367,13 +2924,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
     // Check DB storage alert before delivering any new/non-delivered VM
     const currentRec = report.id
-      ? records.find((r) => String(r.id || r.recordId || "") === String(report.id))
+      ? records.find(
+          (r) => String(r.id || r.recordId || "") === String(report.id),
+        )
       : null;
     const alreadyFullyDelivered =
       Boolean(currentRec) &&
       String(currentRec.status || "").toUpperCase() === "DELIVERED" &&
       (Array.isArray(currentRec.vms) && currentRec.vms.length > 0
-        ? currentRec.vms.every((v) => String(v?.status || "").toUpperCase() === "DELIVERED")
+        ? currentRec.vms.every(
+            (v) => String(v?.status || "").toUpperCase() === "DELIVERED",
+          )
         : true);
 
     if (!alreadyFullyDelivered) {
@@ -2386,7 +2947,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
     const rawFirstMobile = String(report.customer?.contact || "").trim();
     if (passwordProtected && !rawFirstMobile) {
-      notify("Enter the Customer's first contact number — it is used as the open password.", "err");
+      notify(
+        "Enter the Customer's first contact number — it is used as the open password.",
+        "err",
+      );
       scrollToFirstError({ "customer.contact": "This field is required" });
       return;
     }
@@ -2398,11 +2962,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       return;
     }
 
-    await executeDownloadExport(format, passwordProtected, { skipExcel: false });
+    await executeDownloadExport(format, passwordProtected, {
+      skipExcel: false,
+    });
   };
 
   // Unified helper to resume either Sheet or Admin Panel download after Excel Setup modal
-  const resumePendingDownloadJob = async (nextJob, { skipExcel = false } = {}) => {
+  const resumePendingDownloadJob = async (
+    nextJob,
+    { skipExcel = false } = {},
+  ) => {
     if (!nextJob) return;
     if (nextJob.source === "admin") {
       await executeAdminRecordExport(nextJob.rec, {
@@ -2414,7 +2983,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         skipExcel,
       });
     } else {
-      await executeDownloadExport(nextJob.format, nextJob.passwordProtected, { skipExcel });
+      await executeDownloadExport(nextJob.format, nextJob.passwordProtected, {
+        skipExcel,
+      });
     }
   };
 
@@ -2428,7 +2999,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       sourceRecord = null,
       vmIdx = null,
       skipExcel = false,
-    } = {}
+    } = {},
   ) => {
     const normalizedExportRec = normalizeReport(rec);
     const fullSourceRec = normalizeReport(sourceRecord || rec);
@@ -2437,9 +3008,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     // Request linked Excel write permission immediately inside click gesture
     if (options.autoExcelOnPdf && !skipExcel && excelHandleRef.current) {
       try {
-        const perm = await excelHandleRef.current.queryPermission?.({ mode: "readwrite" });
+        const perm = await excelHandleRef.current.queryPermission?.({
+          mode: "readwrite",
+        });
         if (perm !== "granted") {
-          await excelHandleRef.current.requestPermission?.({ mode: "readwrite" });
+          await excelHandleRef.current.requestPermission?.({
+            mode: "readwrite",
+          });
         }
       } catch {
         // handled gracefully below
@@ -2447,11 +3022,15 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     }
 
     const startedAt = Date.now();
-    setExportLabel(format === "pdf" ? "Generating PDF..." : "Generating PNG...");
+    setExportLabel(
+      format === "pdf" ? "Generating PDF..." : "Generating PNG...",
+    );
     setExporting(true);
     setAdminExportReport(normalizedExportRec);
     try {
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
       await new Promise((r) => setTimeout(r, 120));
       const stageEl = adminExportStageRef.current;
       if (!stageEl) throw new Error("Export stage could not mount.");
@@ -2505,7 +3084,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           deliveredAt: nowIso,
           lastDownloadedFormat: format,
           lastDownloadedFiles: result.files || [],
-        }
+        },
       );
 
       let updatedList = [];
@@ -2518,13 +3097,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           setReport(normalizeReport(saved));
         }
         const fresh = await refreshRecords();
-        updatedList = Array.isArray(fresh) && fresh.length ? fresh : mergeRecordIntoList(records, saved);
+        updatedList =
+          Array.isArray(fresh) && fresh.length
+            ? fresh
+            : mergeRecordIntoList(records, saved);
       } catch (dbErr) {
         if (dbErr?.isNetworkError !== false) {
           setDbStatus("offline");
         }
-        console.error("MongoDB status update after Admin download failed:", dbErr);
-        notify(`${downloadSummaryMsg} | Status update failed: ${dbErr.message}`, "warn");
+        console.error(
+          "MongoDB status update after Admin download failed:",
+          dbErr,
+        );
+        notify(
+          `${downloadSummaryMsg} | Status update failed: ${dbErr.message}`,
+          "warn",
+        );
         return;
       }
 
@@ -2532,7 +3120,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       let excelStatusNote = "";
       if (options.autoExcelOnPdf && !skipExcel) {
         if (excelHandleRef.current) {
-          const res = await writeExcelToLinkedFile(updatedList, { requestPerm: false });
+          const res = await writeExcelToLinkedFile(updatedList, {
+            requestPerm: false,
+          });
           if (res.ok) {
             excelStatusNote = `Updated SAME Excel: ${res.name} (${res.count} VM rows)`;
           } else if (res.reason === "permission") {
@@ -2547,9 +3137,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       }
 
       const dbNote = "";
-      const combinedMsg = excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? `${downloadSummaryMsg} (${excelStatusNote})` : downloadSummaryMsg;
+      const combinedMsg =
+        excelStatusNote.includes("Close ") ||
+        excelStatusNote.includes("permission")
+          ? `${downloadSummaryMsg} (${excelStatusNote})`
+          : downloadSummaryMsg;
       const toastType =
-        excelStatusNote.includes("Close ") || excelStatusNote.includes("permission") ? "warn" : "ok";
+        excelStatusNote.includes("Close ") ||
+        excelStatusNote.includes("permission")
+          ? "warn"
+          : "ok";
       notify(combinedMsg, toastType);
     } catch (err) {
       notify(`Admin export failed: ${err.message}`, "err");
@@ -2562,16 +3159,23 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   // Entry point when user clicks Download inside Admin Panel
   const handleExportAdminRecord = async (
     rec,
-    { format = "pdf", passwordProtected = true, splitPerVm = false, sourceRecord = null, vmIdx = null } = {}
+    {
+      format = "pdf",
+      passwordProtected = true,
+      splitPerVm = false,
+      sourceRecord = null,
+      vmIdx = null,
+    } = {},
   ) => {
     const targetVmsList =
       typeof vmIdx === "number" && sourceRecord?.vms?.[vmIdx]
         ? [sourceRecord.vms[vmIdx]]
         : Array.isArray(rec?.vms) && rec.vms.length > 0
-        ? rec.vms
-        : [{}];
+          ? rec.vms
+          : [{}];
     const targetIsAlreadyDelivered = targetVmsList.every(
-      (v) => String(v?.status || rec?.status || "").toUpperCase() === "DELIVERED"
+      (v) =>
+        String(v?.status || rec?.status || "").toUpperCase() === "DELIVERED",
     );
 
     if (!targetIsAlreadyDelivered) {
@@ -2579,7 +3183,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       if (latestStorage?.isStorageFull || dbStorage?.isStorageFull) {
         notify(
           "New VM delivery is blocked because DB storage is full. Export & delete VMs or increase storage limit first.",
-          "err"
+          "err",
         );
         return;
       }
@@ -2588,7 +3192,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     if (passwordProtected && !String(rec?.customer?.contact || "").trim()) {
       notify(
         "Customer's 1st Contact Number is missing — Edit the record to add it, or use the No Password download option.",
-        "err"
+        "err",
       );
       return;
     }
@@ -2630,7 +3234,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   const statusChipCls = (st) => {
     if (st === "VM_REQUESTED") return "bg-purple-100 text-purple-900";
     if (st === "PENDING_SALES") return "bg-amber-100 text-amber-800";
-    if (st === "SUBMITTED" || st === "DELIVERED") return "bg-green-100 text-green-800";
+    if (st === "SUBMITTED" || st === "DELIVERED")
+      return "bg-green-100 text-green-800";
     return "bg-gray-700 text-gray-100";
   };
 
@@ -2644,10 +3249,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   // === Render Helper: Section Bar Controls ===
-  const renderSectionControls = ({
-    onResetSec,
-    extraBtn = null,
-  }) => {
+  const renderSectionControls = ({ onResetSec, extraBtn = null }) => {
     if (isSalesCreateMode) {
       return (
         <div className="nocap ml-auto flex shrink-0 items-center gap-1.5">
@@ -2686,7 +3288,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
   };
 
   // === Render Helper: A4 Page Frame ===
-  const renderPage = ({ key, vmId = null, vmIp = "", pageRole = "trailing", isFirstPage = false, pageNumber, pageTotal = totalPages, content }) => (
+  const renderPage = ({
+    key,
+    vmId = null,
+    vmIp = "",
+    pageRole = "trailing",
+    isFirstPage = false,
+    pageNumber,
+    pageTotal = totalPages,
+    content,
+  }) => (
     <div
       key={key}
       data-vm-id={vmId || undefined}
@@ -2705,7 +3316,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           >
             <polygon points="700,0 800,0 800,96" fill="#141414" />
             <polygon points="650,0 690,0 800,110 800,150" fill="#D2462A" />
-            <polygon points="610,0 628,0 800,172 800,194" fill="#141414" opacity="0.9" />
+            <polygon
+              points="610,0 628,0 800,172 800,194"
+              fill="#141414"
+              opacity="0.9"
+            />
           </svg>
           <div className="relative z-10 flex flex-col items-center gap-2 text-center md:flex-row md:gap-5 md:text-left">
             <img
@@ -2770,7 +3385,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               SERVER DELIVERY REPORT
             </div>
             <div className="mt-0.5 text-xs text-[#6b6b6b]">
-              Customer Delivery Sheet &middot; Virtual Machine (VM) Hosting Services
+              Customer Delivery Sheet &middot; Virtual Machine (VM) Hosting
+              Services
             </div>
           </div>
         </div>
@@ -2781,9 +3397,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       </div>
 
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-white px-4 py-3 text-[11px] text-[#6b6b6b] md:px-[30px]">
-        <span>DHS CLOUD SERVICES &nbsp;|&nbsp; CUSTOMER DELIVERY SHEET &nbsp;|&nbsp; CONFIDENTIAL</span>
+        <span>
+          DHS CLOUD SERVICES &nbsp;|&nbsp; CUSTOMER DELIVERY SHEET &nbsp;|&nbsp;
+          CONFIDENTIAL
+        </span>
         <span className="font-semibold">
-          Page <span className="pn">{pageNumber}</span> of <span className="pt">{pageTotal}</span>
+          Page <span className="pn">{pageNumber}</span> of{" "}
+          <span className="pt">{pageTotal}</span>
         </span>
       </div>
 
@@ -2792,7 +3412,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center overflow-hidden"
           style={{ opacity: options.watermarkOpacity / 100 }}
         >
-          <img src={watermarkImg} alt="" className="h-auto w-[420px] -rotate-[35deg] md:w-[640px]" />
+          <img
+            src={watermarkImg}
+            alt=""
+            className="h-auto w-[420px] -rotate-[35deg] md:w-[640px]"
+          />
         </div>
       )}
     </div>
@@ -2827,664 +3451,904 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
     // Page 1: Customer & Service Details (visible in Admin/Export, or in Sales View ONLY if Customer section is shared)
     if (!salesFilterActive || isSectionShared(activeEditable, "customer")) {
       visiblePages.push({
-            key: "page-customer",
-            pageRole: "customer",
-            content: (
-              <>
-                <div className="text-sm leading-relaxed text-[#2e2e2e]">
-                  <p className="mt-0 mb-2 text-lg font-bold text-dhs-dark">Dear Sir/Madam,</p>
-                  <p className="mb-2">
-                    Thank you for choosing <b>DHS Cloud Services</b> as your hosting partner. We
-                    are pleased to inform you that your server has been successfully provisioned
-                    and is ready for use as per your requirements.
-                  </p>
-                  <p className="mb-0">
-                    Please find below the service details and access credentials for your
-                    reference.
-                  </p>
-                </div>
+        key: "page-customer",
+        pageRole: "customer",
+        content: (
+          <>
+            <div className="text-sm leading-relaxed text-[#2e2e2e]">
+              <p className="mt-0 mb-2 text-lg font-bold text-dhs-dark">
+                Dear Sir/Madam,
+              </p>
+              <p className="mb-2">
+                Thank you for choosing <b>DHS Cloud Services</b> as your hosting
+                partner. We are pleased to inform you that your server has been
+                successfully provisioned and is ready for use as per your
+                requirements.
+              </p>
+              <p className="mb-0">
+                Please find below the service details and access credentials for
+                your reference.
+              </p>
+            </div>
 
-                <div
-                  className={sectionWrapCls("customer")}
-                  style={{ position: "relative", zIndex: openFieldMenu ? 80 : 10 }}
-                >
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
-                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
-                        <circle cx="12" cy="8" r="4" />
-                        <path d="M4 21a8 8 0 0 1 16 0" />
-                      </svg>
+            <div
+              className={sectionWrapCls("customer")}
+              style={{ position: "relative", zIndex: openFieldMenu ? 80 : 10 }}
+            >
+              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                  >
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 21a8 8 0 0 1 16 0" />
+                  </svg>
+                </span>
+                <h2 className="m-0 text-[15px] font-bold">
+                  1. Customer &amp; service details
+                </h2>
+                {renderSectionControls({
+                  secKey: "customer",
+                  onResetSec: () =>
+                    setReport((r) => ({
+                      ...r,
+                      customer: createCleanInitialReport().customer,
+                    })),
+                })}
+              </div>
+
+              <div className="divide-y divide-[#eee7e5]">
+                {/* Customer name */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Customer name{" "}
+                    <span className="nocap ml-1 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.name"
+                    className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                      errors["customer.name"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("customer.name") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <SmartPortalSelect
+                      className={CLS_SELECT}
+                      value={customer.title}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.title")
+                      }
+                      onChange={(e) => updateCustomer("title", e.target.value)}
+                    >
+                      <option>Mr.</option>
+                      <option>Ms.</option>
+                      <option>Mrs.</option>
+                    </SmartPortalSelect>
+                    <span className="ctl-print hidden font-semibold">
+                      {customer.title}
                     </span>
-                    <h2 className="m-0 text-[15px] font-bold">1. Customer &amp; service details</h2>
-                    {renderSectionControls({
-                      secKey: "customer",
-                      onResetSec: () =>
-                        setReport((r) => ({ ...r, customer: createCleanInitialReport().customer })),
-                    })}
-                  </div>
-
-                  <div className="divide-y divide-[#eee7e5]">
-                    {/* Customer name */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>
-                        Customer name <span className="nocap ml-1 text-red-600">*</span>
-                      </div>
-                      <div
-                        data-err-key="customer.name"
-                        className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.name"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${isFieldLocked("customer.name") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <select
-                          className={CLS_SELECT}
-                          value={customer.title}
-                          disabled={isSectionLocked("customer") || isFieldLocked("customer.title")}
-                          onChange={(e) => updateCustomer("title", e.target.value)}
-                        >
-                          <option>Mr.</option>
-                          <option>Ms.</option>
-                          <option>Mrs.</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">{customer.title}</span>
-                        <input
-                          className={`${CLS_INPUT} flex-1 font-bold`}
-                          placeholder="Customer Name"
-                          value={customer.name}
-                          disabled={isSectionLocked("customer") || isFieldLocked("customer.name")}
-                          onChange={(e) => updateCustomer("name", e.target.value)}
-                        />
-                        {errors["customer.name"] && (
-                          <FieldError msg={errors["customer.name"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Account manager */}
-                    <div
-                      className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]"
-                      style={{ position: "relative", zIndex: openFieldMenu === "am" ? 500 : 10 }}
-                    >
-                      <div className={CLS_LABEL}>Account manager<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.accountManager"
-                        className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
-                          errors["customer.accountManager"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${
-                          isFieldLocked("customer.accountManager") ? "bg-[#f3f0ef] opacity-75" : ""
-                        }`}
-                      >
-                        <div data-dhs-field-menu="am" style={{ position: "relative", width: "100%", boxSizing: "border-box" }}>
-                          <button
-                            type="button"
-                            disabled={
-                              isSectionLocked("customer") || isFieldLocked("customer.accountManager")
-                            }
-                            onClick={(e) => {
-                              if (openFieldMenu === "am") {
-                                fieldTriggerRef.current = null;
-                                setOpenFieldMenu(null);
-                                setFieldMenuPos(null);
-                              } else {
-                                fieldTriggerRef.current = e.currentTarget;
-                                setFieldMenuPos(
-                                  computeFieldMenuPos(e.currentTarget, allAccountManagers.length + 1)
-                                );
-                                setOpenFieldMenu("am");
-                              }
-                            }}
-                            className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
-                            style={{
-                              width: "100%",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: "8px",
-                              backgroundColor: "#ffffff",
-                              boxSizing: "border-box",
-                            }}
-                          >
-                            <span style={{ color: customer.accountManager ? "#141414" : "#94a3b8", fontWeight: customer.accountManager ? 600 : 500 }}>
-                              {customer.accountManager === "Other"
-                                ? "Other (type)"
-                                : customer.accountManager || "Select account manager"}
-                            </span>
-                            <svg
-                              width="14"
-                              height="14"
-                              style={{
-                                flexShrink: 0,
-                                opacity: 0.7,
-                                transform: openFieldMenu === "am" ? "rotate(180deg)" : "none",
-                                transition: "transform 150ms ease",
-                              }}
-                              viewBox="0 0 20 20"
-                              fill="currentColor"
-                            >
-                              <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-                            </svg>
-                          </button>
-                          {openFieldMenu === "am" &&
-                            fieldMenuPos &&
-                            createPortal(
-                              <div
-                                data-dhs-dropdown-panel="true"
-                                style={{
-                                  position: "fixed",
-                                  ...(fieldMenuPos.openUp
-                                    ? { bottom: fieldMenuPos.bottom }
-                                    : { top: fieldMenuPos.top }),
-                                  left: fieldMenuPos.left,
-                                  width: fieldMenuPos.width,
-                                  boxSizing: "border-box",
-                                  zIndex: 10095,
-                                  backgroundColor: "#ffffff",
-                                  opacity: 1,
-                                  border: "1px solid #cbd5e1",
-                                  borderRadius: "10px",
-                                  padding: "5px",
-                                  maxHeight: `${fieldMenuPos.maxHeight || 240}px`,
-                                  overflowY: "auto",
-                                  boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
-                                  ...(fieldMenuPos.hidden
-                                    ? { visibility: "hidden", pointerEvents: "none" }
-                                    : {}),
-                                }}
-                              >
-                                {[
-                                  ...allAccountManagers.map((m) => ({ value: m.name, label: m.name })),
-                                  { value: "Other", label: "Other (type)" },
-                                ].map((opt) => {
-                                  const active = Boolean(customer.accountManager) && customer.accountManager === opt.value;
-                                  const isHov = hoveredFieldOpt === `am_${opt.value}`;
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      onMouseEnter={() => setHoveredFieldOpt(`am_${opt.value}`)}
-                                      onMouseLeave={() => setHoveredFieldOpt(null)}
-                                      onClick={() => {
-                                        fieldTriggerRef.current = null;
-                                        setOpenFieldMenu(null);
-                                        setFieldMenuPos(null);
-                                        setHoveredFieldOpt(null);
-                                        handleAmChange(opt.value);
-                                      }}
-                                      style={{
-                                        display: "flex",
-                                        width: "100%",
-                                        alignItems: "center",
-                                        justifyContent: "space-between",
-                                        borderRadius: "7px",
-                                        padding: "7px 10px",
-                                        textAlign: "left",
-                                        fontSize: "12.5px",
-                                        fontWeight: 600,
-                                        border: "none",
-                                        cursor: "pointer",
-                                        backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
-                                        color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
-                                      }}
-                                    >
-                                      <span>{opt.label}</span>
-                                      {active && <span style={{ fontSize: "11px" }}>✓</span>}
-                                    </button>
-                                  );
-                                })}
-                              </div>,
-                              document.body
-                            )}
-                        </div>
-                        <span className="ctl-print hidden font-semibold">
-                          {customer.accountManager === "Other"
-                            ? customer.accountManagerOther
-                            : customer.accountManager}
-                        </span>
-                        {customer.accountManager === "Other" && (
-                          <input
-                            className={`ctl-input ${CLS_INPUT}`}
-                            placeholder="Type account manager name"
-                            value={customer.accountManagerOther}
-                            disabled={isSectionLocked("customer") || isFieldLocked("customer.accountManagerOther")}
-                            onChange={(e) => updateCustomer("accountManagerOther", e.target.value)}
-                          />
-                        )}
-                        {errors["customer.accountManager"] && (
-                          <FieldError msg={errors["customer.accountManager"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Account manager email */}
-                    <div
-                      className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]"
-                      style={{ position: "relative", zIndex: openFieldMenu === "amEmail" ? 500 : 10 }}
-                    >
-                      <div className={CLS_LABEL}>Account manager email<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.accountManagerEmail"
-                        className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
-                          errors["customer.accountManagerEmail"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${
-                          isFieldLocked("customer.accountManagerEmail")
-                            ? "bg-[#f3f0ef] opacity-75"
-                            : ""
-                        }`}
-                      >
-                        <div data-dhs-field-menu="amEmail" style={{ position: "relative", width: "100%", boxSizing: "border-box" }}>
-                          <button
-                            type="button"
-                            disabled={
-                              isSectionLocked("customer") ||
-                              isFieldLocked("customer.accountManagerEmail")
-                            }
-                            onClick={(e) => {
-                              if (openFieldMenu === "amEmail") {
-                                fieldTriggerRef.current = null;
-                                setOpenFieldMenu(null);
-                                setFieldMenuPos(null);
-                              } else {
-                                fieldTriggerRef.current = e.currentTarget;
-                                const emailCount =
-                                  allAccountManagers.filter((m) => m.email).length + 1;
-                                setFieldMenuPos(computeFieldMenuPos(e.currentTarget, emailCount));
-                                setOpenFieldMenu("amEmail");
-                              }
-                            }}
-                            className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
-                            style={{
-                              width: "100%",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: "8px",
-                              backgroundColor: "#ffffff",
-                              boxSizing: "border-box",
-                            }}
-                          >
-                            <span style={{ color: customer.accountManagerEmail ? "#141414" : "#94a3b8", fontWeight: customer.accountManagerEmail ? 600 : 500 }}>
-                              {customer.accountManagerEmail === "Other"
-                                ? "Other (type)"
-                                : customer.accountManagerEmail || "Select account manager email"}
-                            </span>
-                            <svg
-                              width="14"
-                              height="14"
-                              style={{
-                                flexShrink: 0,
-                                opacity: 0.7,
-                                transform: openFieldMenu === "amEmail" ? "rotate(180deg)" : "none",
-                                transition: "transform 150ms ease",
-                              }}
-                              viewBox="0 0 20 20"
-                              fill="currentColor"
-                            >
-                              <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-                            </svg>
-                          </button>
-                          {openFieldMenu === "amEmail" &&
-                            fieldMenuPos &&
-                            createPortal(
-                              <div
-                                data-dhs-dropdown-panel="true"
-                                style={{
-                                  position: "fixed",
-                                  ...(fieldMenuPos.openUp
-                                    ? { bottom: fieldMenuPos.bottom }
-                                    : { top: fieldMenuPos.top }),
-                                  left: fieldMenuPos.left,
-                                  width: fieldMenuPos.width,
-                                  boxSizing: "border-box",
-                                  zIndex: 10095,
-                                  backgroundColor: "#ffffff",
-                                  opacity: 1,
-                                  border: "1px solid #cbd5e1",
-                                  borderRadius: "10px",
-                                  padding: "5px",
-                                  maxHeight: `${fieldMenuPos.maxHeight || 240}px`,
-                                  overflowY: "auto",
-                                  boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
-                                  ...(fieldMenuPos.hidden
-                                    ? { visibility: "hidden", pointerEvents: "none" }
-                                    : {}),
-                                }}
-                              >
-                                {[
-                                  ...allAccountManagers
-                                    .filter((m) => m.email)
-                                    .map((m) => ({ value: m.email, label: m.email })),
-                                  { value: "Other", label: "Other (type)" },
-                                ].map((opt) => {
-                                  const active = Boolean(customer.accountManagerEmail) && customer.accountManagerEmail === opt.value;
-                                  const isHov = hoveredFieldOpt === `em_${opt.value}`;
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      onMouseEnter={() => setHoveredFieldOpt(`em_${opt.value}`)}
-                                      onMouseLeave={() => setHoveredFieldOpt(null)}
-                                      onClick={() => {
-                                        fieldTriggerRef.current = null;
-                                        setOpenFieldMenu(null);
-                                        setFieldMenuPos(null);
-                                        setHoveredFieldOpt(null);
-                                        handleAmEmailChange(opt.value);
-                                      }}
-                                      style={{
-                                        display: "flex",
-                                        width: "100%",
-                                        alignItems: "center",
-                                        justifyContent: "space-between",
-                                        borderRadius: "7px",
-                                        padding: "7px 10px",
-                                        textAlign: "left",
-                                        fontSize: "12.5px",
-                                        fontWeight: 600,
-                                        border: "none",
-                                        cursor: "pointer",
-                                        backgroundColor: active ? "#151822" : isHov ? "#fdecec" : "#ffffff",
-                                        color: active ? "#ffffff" : isHov ? "#c82315" : "#1f2937",
-                                      }}
-                                    >
-                                      <span>{opt.label}</span>
-                                      {active && <span style={{ fontSize: "11px" }}>✓</span>}
-                                    </button>
-                                  );
-                                })}
-                              </div>,
-                              document.body
-                            )}
-                        </div>
-                        <span className="ctl-print hidden font-semibold">
-                          {customer.accountManagerEmail === "Other"
-                            ? customer.accountManagerEmailOther
-                            : customer.accountManagerEmail}
-                        </span>
-                        {customer.accountManagerEmail === "Other" && (
-                          <input
-                            className={`ctl-input ${CLS_INPUT}`}
-                            placeholder="Type email address"
-                            value={customer.accountManagerEmailOther}
-                            disabled={isSectionLocked("customer") || isFieldLocked("customer.accountManagerEmailOther")}
-                            onChange={(e) =>
-                              updateCustomer("accountManagerEmailOther", e.target.value)
-                            }
-                          />
-                        )}
-                        {errors["customer.accountManagerEmail"] && (
-                          <FieldError msg={errors["customer.accountManagerEmail"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Customer contact (side-by-side extra contacts) */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Customer contact<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.contact"
-                        className={`${CLS_VAL} flex-wrap items-center gap-2 md:col-span-3 ${
-                          errors["customer.contact"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${
-                          isFieldLocked("customer.contact") ? "bg-[#f3f0ef] opacity-75" : ""
-                        }`}
-                      >
-                        <input
-                          className={`ctl-input ${CLS_INPUT} min-w-[160px] flex-1`}
-                          placeholder="Primary Contact Number"
-                          value={customer.contact}
-                          disabled={isSectionLocked("customer") || isFieldLocked("customer.contact")}
-                          onChange={(e) => updateCustomer("contact", e.target.value)}
-                        />
-                        {extraContacts.map((ec, idx) => {
-                          const ecLocked = isSectionLocked("customer") || isFieldLocked(`customer.extraContacts.${idx}`);
-                          return (
-                          <div
-                            key={idx}
-                            className={`ctl-input flex min-w-[165px] flex-1 items-center gap-1 rounded-md border border-dhs-border px-2 py-0.5 ${
-                              ecLocked ? "bg-[#f3f0ef] opacity-75" : "bg-[#faf8f7]"
-                            }`}
-                          >
-                            <input
-                              className="w-full bg-transparent py-0.5 text-[13px] text-dhs-dark outline-none disabled:cursor-not-allowed"
-                              placeholder={`Contact ${idx + 2}`}
-                              value={ec.phone}
-                              disabled={ecLocked}
-                              onChange={(e) => updateExtraContact(idx, "phone", e.target.value)}
-                            />
-                            {!ecLocked && (
-                              <button
-                                type="button"
-                                aria-label="Remove contact"
-                                className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-100"
-                                onClick={() => removeExtraContact(idx)}
-                                title="Remove contact"
-                              >
-                                <CloseIcon className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
-                          );
-                        })}
-                        <span className="ctl-print hidden text-[13.5px] font-medium text-dhs-dark">
-                          {[customer.contact, ...extraContacts.map((ec) => ec.phone)]
-                            .map((s) => String(s || "").trim())
-                            .filter(Boolean)
-                            .join(", ")}
-                        </span>
-                        {!isSectionLocked("customer") && !isFieldLocked("customer.contact") && (
-                          <button
-                            type="button"
-                            className="nocap shrink-0 rounded-md border border-dhs-red/40 bg-dhs-red/10 px-2.5 py-1 text-xs font-bold text-dhs-red transition hover:bg-dhs-red hover:text-white"
-                            onClick={addExtraContact}
-                          >
-                            + Add More Contact
-                          </button>
-                        )}
-                        {errors["customer.contact"] && (
-                          <FieldError msg={errors["customer.contact"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Customer email */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Customer email<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.email"
-                        className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.email"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${isFieldLocked("customer.email") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <input
-                          type="email"
-                          className={CLS_INPUT}
-                          placeholder="Customer Email"
-                          value={customer.email}
-                          disabled={isSectionLocked("customer") || isFieldLocked("customer.email")}
-                          onChange={(e) => updateCustomer("email", e.target.value)}
-                        />
-                        {errors["customer.email"] && (
-                          <FieldError msg={errors["customer.email"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Order Ref + Ticket ID */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Order / Ref No.<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.orderRef"
-                        className={`${CLS_VAL} flex-wrap ${
-                          errors["customer.orderRef"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${
-                          isFieldLocked("customer.orderRef") ? "bg-[#f3f0ef] opacity-75" : ""
-                        }`}
-                      >
-                        <input
-                          className={CLS_INPUT}
-                          placeholder="Order / Reference No."
-                          value={customer.orderRef}
-                          disabled={
-                            isSectionLocked("customer") || isFieldLocked("customer.orderRef")
-                          }
-                          onChange={(e) => updateCustomer("orderRef", e.target.value)}
-                        />
-                        {errors["customer.orderRef"] && (
-                          <FieldError msg={errors["customer.orderRef"]} />
-                        )}
-                      </div>
-                      <div className={CLS_LABEL}>Ticket ID<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.ticketId"
-                        className={`${CLS_VAL} flex-wrap ${
-                          errors["customer.ticketId"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${
-                          isFieldLocked("customer.ticketId") ? "bg-[#f3f0ef] opacity-75" : ""
-                        }`}
-                      >
-                        <input
-                          className={CLS_INPUT}
-                          placeholder="Ticket No."
-                          value={customer.ticketId}
-                          disabled={
-                            isSectionLocked("customer") || isFieldLocked("customer.ticketId")
-                          }
-                          onChange={(e) => updateCustomer("ticketId", e.target.value)}
-                        />
-                        {errors["customer.ticketId"] && (
-                          <FieldError msg={errors["customer.ticketId"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Service type */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Service type<span className="nocap ml-0.5 text-red-600">*</span></div>
-                      <div
-                        data-err-key="customer.serviceType"
-                        className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          errors["customer.serviceType"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${
-                          isFieldLocked("customer.serviceType") ? "bg-[#f3f0ef] opacity-75" : ""
-                        }`}
-                      >
-                        <input
-                          className={CLS_INPUT}
-                          placeholder="Service Type"
-                          value={customer.serviceType}
-                          disabled={
-                            isSectionLocked("customer") || isFieldLocked("customer.serviceType")
-                          }
-                          onChange={(e) => updateCustomer("serviceType", e.target.value)}
-                        />
-                        {errors["customer.serviceType"] && (
-                          <FieldError msg={errors["customer.serviceType"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Date of delivery: optional/non-required in Sales view; filled by Support / Admin team */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>
-                        Date of delivery
-                        {!salesCreateView && (
-                          <span className="nocap ml-0.5 text-red-600">*</span>
-                        )}
-                      </div>
-                      <div
-                        data-err-key={salesCreateView ? undefined : "customer.deliveryDate"}
-                        className={`${CLS_VAL} flex-wrap md:col-span-3 ${
-                          !salesCreateView && errors["customer.deliveryDate"]
-                            ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
-                            : ""
-                        } ${
-                          salesCreateView || isFieldLocked("customer.deliveryDate")
-                            ? "bg-[#f3f0ef] opacity-80"
-                            : ""
-                        }`}
-                      >
-                        <DatePicker
-                          value={salesCreateView ? "" : customer.deliveryDate}
-                          placeholder={salesCreateView ? "Support Team" : "Select delivery date"}
-                          disabled={
-                            salesCreateView ||
-                            isSectionLocked("customer") ||
-                            isFieldLocked("customer.deliveryDate")
-                          }
-                          onChange={(val) => updateCustomer("deliveryDate", val)}
-                        />
-                        {salesCreateView && (
-                          <span className="nocap rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
-                            Filled by Support Team
-                          </span>
-                        )}
-                        <span className="ctl-print hidden font-semibold">
-                          {formatIsoToDisplay(customer.deliveryDate)}
-                        </span>
-                        {!salesCreateView && errors["customer.deliveryDate"] && (
-                          <FieldError msg={errors["customer.deliveryDate"]} />
-                        )}
-                      </div>
-                    </div>
+                    <input
+                      className={`${CLS_INPUT} flex-1 font-bold`}
+                      placeholder="Customer Name"
+                      value={customer.name}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.name")
+                      }
+                      onChange={(e) => updateCustomer("name", e.target.value)}
+                    />
+                    {errors["customer.name"] && (
+                      <FieldError msg={errors["customer.name"]} />
+                    )}
                   </div>
                 </div>
 
-                {/* Important Notes + Service Handover */}
-                {!salesFilterActive && !salesCreateView && (
-                <div className="flex flex-col gap-4 md:flex-row">
-                  <div className="flex-[1.2] rounded-xl border border-dhs-border bg-[#f6f1f0] p-4">
-                    <div className="flex items-center gap-2.5 border-b border-dhs-border pb-2.5">
-                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D2462A" strokeWidth="2">
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="M12 16v-4M12 8h.01" />
-                      </svg>
-                      <h2 className="m-0 text-[15px] font-bold text-dhs-dark">Important notes</h2>
-                    </div>
-                    {[
-                      "Keep your login credentials secure and do not share them with unauthorized users.",
-                      "For any issue, please raise a support ticket with our 24×7 Support Team.",
-                      "Ensure proper backup of your data for added security.",
-                    ].map((txt) => (
-                      <div key={txt} className="mt-3 flex items-start gap-2.5">
-                        <svg
-                          width="18"
-                          height="18"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="#141414"
-                          strokeWidth="2"
-                          className="mt-0.5 shrink-0"
-                        >
-                          <circle cx="12" cy="12" r="10" />
-                          <path d="m9 12 2 2 4-4" />
-                        </svg>
-                        <span className="text-[13px] leading-relaxed">{txt}</span>
-                      </div>
-                    ))}
+                {/* Account manager */}
+                <div
+                  className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]"
+                  style={{
+                    position: "relative",
+                    zIndex: openFieldMenu === "am" ? 500 : 10,
+                  }}
+                >
+                  <div className={CLS_LABEL}>
+                    Account manager
+                    <span className="nocap ml-0.5 text-red-600">*</span>
                   </div>
+                  <div
+                    data-err-key="customer.accountManager"
+                    className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
+                      errors["customer.accountManager"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      isFieldLocked("customer.accountManager")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <div
+                      data-dhs-field-menu="am"
+                      style={{
+                        position: "relative",
+                        width: "100%",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={
+                          isSectionLocked("customer") ||
+                          isFieldLocked("customer.accountManager")
+                        }
+                        onClick={(e) => {
+                          if (openFieldMenu === "am") {
+                            fieldTriggerRef.current = null;
+                            setOpenFieldMenu(null);
+                            setFieldMenuPos(null);
+                          } else {
+                            fieldTriggerRef.current = e.currentTarget;
+                            setFieldMenuPos(
+                              computeFieldMenuPos(
+                                e.currentTarget,
+                                allAccountManagers.length + 1,
+                              ),
+                            );
+                            setOpenFieldMenu("am");
+                          }
+                        }}
+                        className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "8px",
+                          backgroundColor: "#ffffff",
+                          boxSizing: "border-box",
+                        }}
+                      >
+                        <span
+                          style={{
+                            color: customer.accountManager
+                              ? "#141414"
+                              : "#94a3b8",
+                            fontWeight: customer.accountManager ? 600 : 500,
+                          }}
+                        >
+                          {customer.accountManager === "Other"
+                            ? "Other (type)"
+                            : customer.accountManager ||
+                              "Select account manager"}
+                        </span>
+                        <svg
+                          width="14"
+                          height="14"
+                          style={{
+                            flexShrink: 0,
+                            opacity: 0.7,
+                            transform:
+                              openFieldMenu === "am"
+                                ? "rotate(180deg)"
+                                : "none",
+                            transition: "transform 150ms ease",
+                          }}
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                        >
+                          <path
+                            fillRule="evenodd"
+                            d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                      </button>
+                      {openFieldMenu === "am" &&
+                        fieldMenuPos &&
+                        createPortal(
+                          <div
+                            data-dhs-dropdown-panel="true"
+                            style={{
+                              position: "fixed",
+                              ...(fieldMenuPos.openUp
+                                ? { bottom: fieldMenuPos.bottom }
+                                : { top: fieldMenuPos.top }),
+                              left: fieldMenuPos.left,
+                              width: fieldMenuPos.width,
+                              boxSizing: "border-box",
+                              zIndex: 10095,
+                              backgroundColor: "#ffffff",
+                              opacity: 1,
+                              border: "1px solid #cbd5e1",
+                              borderRadius: "10px",
+                              padding: "5px",
+                              maxHeight: `${fieldMenuPos.maxHeight || 240}px`,
+                              overflowY: "auto",
+                              boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
+                              ...(fieldMenuPos.hidden
+                                ? {
+                                    visibility: "hidden",
+                                    pointerEvents: "none",
+                                  }
+                                : {}),
+                            }}
+                          >
+                            {[
+                              ...allAccountManagers.map((m) => ({
+                                value: m.name,
+                                label: m.name,
+                              })),
+                              { value: "Other", label: "Other (type)" },
+                            ].map((opt) => {
+                              const active =
+                                Boolean(customer.accountManager) &&
+                                customer.accountManager === opt.value;
+                              const isHov =
+                                hoveredFieldOpt === `am_${opt.value}`;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onMouseEnter={() =>
+                                    setHoveredFieldOpt(`am_${opt.value}`)
+                                  }
+                                  onMouseLeave={() => setHoveredFieldOpt(null)}
+                                  onClick={() => {
+                                    fieldTriggerRef.current = null;
+                                    setOpenFieldMenu(null);
+                                    setFieldMenuPos(null);
+                                    setHoveredFieldOpt(null);
+                                    handleAmChange(opt.value);
+                                  }}
+                                  style={{
+                                    display: "flex",
+                                    width: "100%",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    borderRadius: "7px",
+                                    padding: "7px 10px",
+                                    textAlign: "left",
+                                    fontSize: "12.5px",
+                                    fontWeight: 600,
+                                    border: "none",
+                                    cursor: "pointer",
+                                    backgroundColor: active
+                                      ? "#151822"
+                                      : isHov
+                                        ? "#fdecec"
+                                        : "#ffffff",
+                                    color: active
+                                      ? "#ffffff"
+                                      : isHov
+                                        ? "#c82315"
+                                        : "#1f2937",
+                                  }}
+                                >
+                                  <span>{opt.label}</span>
+                                  {active && (
+                                    <span style={{ fontSize: "11px" }}>✓</span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>,
+                          document.body,
+                        )}
+                    </div>
+                    <span className="ctl-print hidden font-semibold">
+                      {customer.accountManager === "Other"
+                        ? customer.accountManagerOther
+                        : customer.accountManager}
+                    </span>
+                    {customer.accountManager === "Other" && (
+                      <input
+                        className={`ctl-input ${CLS_INPUT}`}
+                        placeholder="Type account manager name"
+                        value={customer.accountManagerOther}
+                        disabled={
+                          isSectionLocked("customer") ||
+                          isFieldLocked("customer.accountManagerOther")
+                        }
+                        onChange={(e) =>
+                          updateCustomer("accountManagerOther", e.target.value)
+                        }
+                      />
+                    )}
+                    {errors["customer.accountManager"] && (
+                      <FieldError msg={errors["customer.accountManager"]} />
+                    )}
+                  </div>
+                </div>
 
-                  <div className="flex-1 rounded-xl border border-[#dddddd] bg-[#f3f3f3] p-4">
-                    <div className="flex items-center gap-2.5 border-b border-dhs-border pb-2.5">
-                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#D2462A" strokeWidth="2">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                {/* Account manager email */}
+                <div
+                  className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]"
+                  style={{
+                    position: "relative",
+                    zIndex: openFieldMenu === "amEmail" ? 500 : 10,
+                  }}
+                >
+                  <div className={CLS_LABEL}>
+                    Account manager email
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.accountManagerEmail"
+                    className={`${CLS_VAL} flex-col items-stretch justify-center md:col-span-3 ${
+                      errors["customer.accountManagerEmail"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      isFieldLocked("customer.accountManagerEmail")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <div
+                      data-dhs-field-menu="amEmail"
+                      style={{
+                        position: "relative",
+                        width: "100%",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={
+                          isSectionLocked("customer") ||
+                          isFieldLocked("customer.accountManagerEmail")
+                        }
+                        onClick={(e) => {
+                          if (openFieldMenu === "amEmail") {
+                            fieldTriggerRef.current = null;
+                            setOpenFieldMenu(null);
+                            setFieldMenuPos(null);
+                          } else {
+                            fieldTriggerRef.current = e.currentTarget;
+                            const emailCount =
+                              allAccountManagers.filter((m) => m.email).length +
+                              1;
+                            setFieldMenuPos(
+                              computeFieldMenuPos(e.currentTarget, emailCount),
+                            );
+                            setOpenFieldMenu("amEmail");
+                          }
+                        }}
+                        className={`${CLS_SELECT} text-left disabled:cursor-not-allowed disabled:opacity-60`}
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "8px",
+                          backgroundColor: "#ffffff",
+                          boxSizing: "border-box",
+                        }}
+                      >
+                        <span
+                          style={{
+                            color: customer.accountManagerEmail
+                              ? "#141414"
+                              : "#94a3b8",
+                            fontWeight: customer.accountManagerEmail
+                              ? 600
+                              : 500,
+                          }}
+                        >
+                          {customer.accountManagerEmail === "Other"
+                            ? "Other (type)"
+                            : customer.accountManagerEmail ||
+                              "Select account manager email"}
+                        </span>
+                        <svg
+                          width="14"
+                          height="14"
+                          style={{
+                            flexShrink: 0,
+                            opacity: 0.7,
+                            transform:
+                              openFieldMenu === "amEmail"
+                                ? "rotate(180deg)"
+                                : "none",
+                            transition: "transform 150ms ease",
+                          }}
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                        >
+                          <path
+                            fillRule="evenodd"
+                            d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                      </button>
+                      {openFieldMenu === "amEmail" &&
+                        fieldMenuPos &&
+                        createPortal(
+                          <div
+                            data-dhs-dropdown-panel="true"
+                            style={{
+                              position: "fixed",
+                              ...(fieldMenuPos.openUp
+                                ? { bottom: fieldMenuPos.bottom }
+                                : { top: fieldMenuPos.top }),
+                              left: fieldMenuPos.left,
+                              width: fieldMenuPos.width,
+                              boxSizing: "border-box",
+                              zIndex: 10095,
+                              backgroundColor: "#ffffff",
+                              opacity: 1,
+                              border: "1px solid #cbd5e1",
+                              borderRadius: "10px",
+                              padding: "5px",
+                              maxHeight: `${fieldMenuPos.maxHeight || 240}px`,
+                              overflowY: "auto",
+                              boxShadow: "0 16px 36px rgba(15, 23, 42, 0.24)",
+                              ...(fieldMenuPos.hidden
+                                ? {
+                                    visibility: "hidden",
+                                    pointerEvents: "none",
+                                  }
+                                : {}),
+                            }}
+                          >
+                            {[
+                              ...allAccountManagers
+                                .filter((m) => m.email)
+                                .map((m) => ({
+                                  value: m.email,
+                                  label: m.email,
+                                })),
+                              { value: "Other", label: "Other (type)" },
+                            ].map((opt) => {
+                              const active =
+                                Boolean(customer.accountManagerEmail) &&
+                                customer.accountManagerEmail === opt.value;
+                              const isHov =
+                                hoveredFieldOpt === `em_${opt.value}`;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onMouseEnter={() =>
+                                    setHoveredFieldOpt(`em_${opt.value}`)
+                                  }
+                                  onMouseLeave={() => setHoveredFieldOpt(null)}
+                                  onClick={() => {
+                                    fieldTriggerRef.current = null;
+                                    setOpenFieldMenu(null);
+                                    setFieldMenuPos(null);
+                                    setHoveredFieldOpt(null);
+                                    handleAmEmailChange(opt.value);
+                                  }}
+                                  style={{
+                                    display: "flex",
+                                    width: "100%",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    borderRadius: "7px",
+                                    padding: "7px 10px",
+                                    textAlign: "left",
+                                    fontSize: "12.5px",
+                                    fontWeight: 600,
+                                    border: "none",
+                                    cursor: "pointer",
+                                    backgroundColor: active
+                                      ? "#151822"
+                                      : isHov
+                                        ? "#fdecec"
+                                        : "#ffffff",
+                                    color: active
+                                      ? "#ffffff"
+                                      : isHov
+                                        ? "#c82315"
+                                        : "#1f2937",
+                                  }}
+                                >
+                                  <span>{opt.label}</span>
+                                  {active && (
+                                    <span style={{ fontSize: "11px" }}>✓</span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>,
+                          document.body,
+                        )}
+                    </div>
+                    <span className="ctl-print hidden font-semibold">
+                      {customer.accountManagerEmail === "Other"
+                        ? customer.accountManagerEmailOther
+                        : customer.accountManagerEmail}
+                    </span>
+                    {customer.accountManagerEmail === "Other" && (
+                      <input
+                        className={`ctl-input ${CLS_INPUT}`}
+                        placeholder="Type email address"
+                        value={customer.accountManagerEmailOther}
+                        disabled={
+                          isSectionLocked("customer") ||
+                          isFieldLocked("customer.accountManagerEmailOther")
+                        }
+                        onChange={(e) =>
+                          updateCustomer(
+                            "accountManagerEmailOther",
+                            e.target.value,
+                          )
+                        }
+                      />
+                    )}
+                    {errors["customer.accountManagerEmail"] && (
+                      <FieldError
+                        msg={errors["customer.accountManagerEmail"]}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Customer contact (side-by-side extra contacts) */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Customer contact
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.contact"
+                    className={`${CLS_VAL} flex-wrap items-center gap-2 md:col-span-3 ${
+                      errors["customer.contact"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      isFieldLocked("customer.contact")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <input
+                      className={`ctl-input ${CLS_INPUT} min-w-[160px] flex-1`}
+                      placeholder="Primary Contact Number"
+                      value={customer.contact}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.contact")
+                      }
+                      onChange={(e) =>
+                        updateCustomer("contact", e.target.value)
+                      }
+                    />
+                    {extraContacts.map((ec, idx) => {
+                      const ecLocked =
+                        isSectionLocked("customer") ||
+                        isFieldLocked(`customer.extraContacts.${idx}`);
+                      return (
+                        <div
+                          key={idx}
+                          className={`ctl-input flex min-w-[165px] flex-1 items-center gap-1 rounded-md border border-dhs-border px-2 py-0.5 ${
+                            ecLocked
+                              ? "bg-[#f3f0ef] opacity-75"
+                              : "bg-[#faf8f7]"
+                          }`}
+                        >
+                          <input
+                            className="w-full bg-transparent py-0.5 text-[13px] text-dhs-dark outline-none disabled:cursor-not-allowed"
+                            placeholder={`Contact ${idx + 2}`}
+                            value={ec.phone}
+                            disabled={ecLocked}
+                            onChange={(e) =>
+                              updateExtraContact(idx, "phone", e.target.value)
+                            }
+                          />
+                          {!ecLocked && (
+                            <button
+                              type="button"
+                              aria-label="Remove contact"
+                              className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-100"
+                              onClick={() => removeExtraContact(idx)}
+                              title="Remove contact"
+                            >
+                              <CloseIcon className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <span className="ctl-print hidden text-[13.5px] font-medium text-dhs-dark">
+                      {[
+                        customer.contact,
+                        ...extraContacts.map((ec) => ec.phone),
+                      ]
+                        .map((s) => String(s || "").trim())
+                        .filter(Boolean)
+                        .join(", ")}
+                    </span>
+                    {!isSectionLocked("customer") &&
+                      !isFieldLocked("customer.contact") && (
+                        <button
+                          type="button"
+                          className="nocap shrink-0 rounded-md border border-dhs-red/40 bg-dhs-red/10 px-2.5 py-1 text-xs font-bold text-dhs-red transition hover:bg-dhs-red hover:text-white"
+                          onClick={addExtraContact}
+                        >
+                          + Add More Contact
+                        </button>
+                      )}
+                    {errors["customer.contact"] && (
+                      <FieldError msg={errors["customer.contact"]} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Customer email */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Customer email
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.email"
+                    className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                      errors["customer.email"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("customer.email") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <input
+                      type="email"
+                      className={CLS_INPUT}
+                      placeholder="Customer Email"
+                      value={customer.email}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.email")
+                      }
+                      onChange={(e) => updateCustomer("email", e.target.value)}
+                    />
+                    {errors["customer.email"] && (
+                      <FieldError msg={errors["customer.email"]} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Order Ref + Ticket ID */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Order / Ref No.
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.orderRef"
+                    className={`${CLS_VAL} flex-wrap ${
+                      errors["customer.orderRef"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      isFieldLocked("customer.orderRef")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <input
+                      className={CLS_INPUT}
+                      placeholder="Order / Reference No."
+                      value={customer.orderRef}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.orderRef")
+                      }
+                      onChange={(e) =>
+                        updateCustomer("orderRef", e.target.value)
+                      }
+                    />
+                    {errors["customer.orderRef"] && (
+                      <FieldError msg={errors["customer.orderRef"]} />
+                    )}
+                  </div>
+                  <div className={CLS_LABEL}>
+                    Ticket ID
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.ticketId"
+                    className={`${CLS_VAL} flex-wrap ${
+                      errors["customer.ticketId"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      isFieldLocked("customer.ticketId")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <input
+                      className={CLS_INPUT}
+                      placeholder="Ticket No."
+                      value={customer.ticketId}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.ticketId")
+                      }
+                      onChange={(e) =>
+                        updateCustomer("ticketId", e.target.value)
+                      }
+                    />
+                    {errors["customer.ticketId"] && (
+                      <FieldError msg={errors["customer.ticketId"]} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Service type */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Service type
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="customer.serviceType"
+                    className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                      errors["customer.serviceType"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      isFieldLocked("customer.serviceType")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <input
+                      className={CLS_INPUT}
+                      placeholder="Service Type"
+                      value={customer.serviceType}
+                      disabled={
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.serviceType")
+                      }
+                      onChange={(e) =>
+                        updateCustomer("serviceType", e.target.value)
+                      }
+                    />
+                    {errors["customer.serviceType"] && (
+                      <FieldError msg={errors["customer.serviceType"]} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Date of delivery: optional/non-required in Sales view; filled by Support / Admin team */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Date of delivery
+                    {!salesCreateView && (
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    )}
+                  </div>
+                  <div
+                    data-err-key={
+                      salesCreateView ? undefined : "customer.deliveryDate"
+                    }
+                    className={`${CLS_VAL} flex-wrap md:col-span-3 ${
+                      !salesCreateView && errors["customer.deliveryDate"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${
+                      salesCreateView || isFieldLocked("customer.deliveryDate")
+                        ? "bg-[#f3f0ef] opacity-80"
+                        : ""
+                    }`}
+                  >
+                    <DatePicker
+                      value={salesCreateView ? "" : customer.deliveryDate}
+                      placeholder={
+                        salesCreateView
+                          ? "Support Team"
+                          : "Select delivery date"
+                      }
+                      disabled={
+                        salesCreateView ||
+                        isSectionLocked("customer") ||
+                        isFieldLocked("customer.deliveryDate")
+                      }
+                      onChange={(val) => updateCustomer("deliveryDate", val)}
+                    />
+                    {salesCreateView && (
+                      <span className="nocap rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
+                        Filled by Support Team
+                      </span>
+                    )}
+                    <span className="ctl-print hidden font-semibold">
+                      {formatIsoToDisplay(customer.deliveryDate)}
+                    </span>
+                    {!salesCreateView && errors["customer.deliveryDate"] && (
+                      <FieldError msg={errors["customer.deliveryDate"]} />
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Important Notes + Service Handover */}
+            {!salesFilterActive && !salesCreateView && (
+              <div className="flex flex-col gap-4 md:flex-row">
+                <div className="flex-[1.2] rounded-xl border border-dhs-border bg-[#f6f1f0] p-4">
+                  <div className="flex items-center gap-2.5 border-b border-dhs-border pb-2.5">
+                    <svg
+                      width="22"
+                      height="22"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#D2462A"
+                      strokeWidth="2"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 16v-4M12 8h.01" />
+                    </svg>
+                    <h2 className="m-0 text-[15px] font-bold text-dhs-dark">
+                      Important notes
+                    </h2>
+                  </div>
+                  {[
+                    "Keep your login credentials secure and do not share them with unauthorized users.",
+                    "For any issue, please raise a support ticket with our 24×7 Support Team.",
+                    "Ensure proper backup of your data for added security.",
+                  ].map((txt) => (
+                    <div key={txt} className="mt-3 flex items-start gap-2.5">
+                      <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="#141414"
+                        strokeWidth="2"
+                        className="mt-0.5 shrink-0"
+                      >
+                        <circle cx="12" cy="12" r="10" />
                         <path d="m9 12 2 2 4-4" />
                       </svg>
-                      <h2 className="m-0 text-[15px] font-bold text-dhs-dark">Service handover</h2>
+                      <span className="text-[13px] leading-relaxed">{txt}</span>
                     </div>
-                    <p className="mt-3 mb-0 text-[13px] leading-relaxed">
-                      Your service has now been handed over to our Technical Support Team. We are
-                      available 24×7 to assist you with any technical queries.
-                    </p>
-                  </div>
+                  ))}
                 </div>
-                )}
-              </>
-            ),
+
+                <div className="flex-1 rounded-xl border border-[#dddddd] bg-[#f3f3f3] p-4">
+                  <div className="flex items-center gap-2.5 border-b border-dhs-border pb-2.5">
+                    <svg
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#D2462A"
+                      strokeWidth="2"
+                    >
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                      <path d="m9 12 2 2 4-4" />
+                    </svg>
+                    <h2 className="m-0 text-[15px] font-bold text-dhs-dark">
+                      Service handover
+                    </h2>
+                  </div>
+                  <p className="mt-3 mb-0 text-[13px] leading-relaxed">
+                    Your service has now been handed over to our Technical
+                    Support Team. We are available 24×7 to assist you with any
+                    technical queries.
+                  </p>
+                </div>
+              </div>
+            )}
+          </>
+        ),
       });
     }
 
     // Page 2+: VM Configuration & Credentials (per-VM granular sharing & single-VM Edit Focus Mode)
     const activeFocusVmId =
-      !isOffscreen && !salesCreateView && focusedVmId && (activeRep.vms || []).some((v) => v.id === focusedVmId)
+      !isOffscreen &&
+      !salesCreateView &&
+      focusedVmId &&
+      (activeRep.vms || []).some((v) => v.id === focusedVmId)
         ? focusedVmId
         : null;
     (activeRep.vms || []).forEach((vm, index) => {
@@ -3492,13 +4356,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       const vmConfigShared = isSectionShared(activeEditable, "vmConfig", vm.id);
       const vmCredsShared = isSectionShared(activeEditable, "vmCreds", vm.id);
       const showVmConfigCard = !salesFilterActive || vmConfigShared;
-      const showVmCredsCard = !salesCreateView && (!salesFilterActive || vmCredsShared);
+      const showVmCredsCard =
+        !salesCreateView && (!salesFilterActive || vmCredsShared);
       if (!showVmConfigCard && !showVmCredsCard) return;
 
       const vmConfigLocked = isSectionLocked("vmConfig", vm.id);
       const vmCredsLocked = isSectionLocked("vmCreds", vm.id);
-      const isVmCfgFieldLocked = (field) => vmConfigLocked || isFieldLocked(`vm.${vm.id}.${field}`);
-      const isVmCredFieldLocked = (field) => vmCredsLocked || isFieldLocked(`vm.${vm.id}.${field}`);
+      const isVmCfgFieldLocked = (field) =>
+        vmConfigLocked || isFieldLocked(`vm.${vm.id}.${field}`);
+      const isVmCredFieldLocked = (field) =>
+        vmCredsLocked || isFieldLocked(`vm.${vm.id}.${field}`);
       const totalStorage = calcTotalStorage(vm.drives);
       const hostErr = errors[`vm.${index}.hostName`];
       const osErr = errors[`vm.${index}.os`];
@@ -3510,113 +4377,137 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       const countriesErr = errors[`vm.${index}.countriesAllowed`];
 
       visiblePages.push({
-              key: vm.id,
-              vmId: vm.id,
-              vmIp: vm.publicIp || "",
-              pageRole: "vm",
-              content: (
-                <>
-                  {showVmConfigCard && (
-                  <div className={sectionWrapCls("vmConfig", vm.id)}>
-                    <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
-                      <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
-                          <rect x="3" y="4" width="18" height="6" rx="1.5" />
-                          <rect x="3" y="14" width="18" height="6" rx="1.5" />
-                          <path d="M7 7h.01M7 17h.01" />
-                        </svg>
-                      </span>
-                      <h2 className="m-0 text-[14px] font-bold sm:text-[15px]">
-                        2. VM configuration &amp; network details
-                      </h2>
-                      <span className="dhs-badge-vm inline-flex items-center justify-center rounded-full bg-dhs-red px-2.5 py-1 text-[11px] font-bold leading-none text-white">
-                        VM {index + 1}
-                      </span>
-                      {renderSectionControls({
-                        secKey: "vmConfig",
-                        vmId: vm.id,
-                        showShareToggle: true,
-                        onResetSec: () =>
-                          setReport((r) => ({
-                            ...r,
-                            vms: r.vms.map((item, i) => (i === index ? createEmptyVm() : item)),
-                          })),
-                        extraBtn: (
-                          <>
-                            {testButtonsEnabled && !vmConfigLocked && (
-                              <button
-                                type="button"
-                                title="Fill only this VM with unique random test data (keeps same customer)"
-                                className="h-6 rounded border border-amber-400/60 bg-amber-500/20 px-2 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-black"
-                                onClick={() => handleFillSingleVmTest(index)}
-                              >
-                                ⚡ Fill VM
-                              </button>
-                            )}
-                            {!vmConfigLocked && (
-                              <button
-                                type="button"
-                                className="h-6 rounded border border-dhs-red bg-dhs-red px-2 text-[11px] font-bold text-white hover:bg-dhs-redHover"
-                                onClick={handleAddVm}
-                              >
-                                + Add VM
-                              </button>
-                            )}
-                            {activeRep.vms.length > 1 && !vmConfigLocked && (
-                              <button
-                                type="button"
-                                className="h-6 rounded border border-red-500 bg-red-600 px-2 text-[11px] font-bold text-white hover:bg-red-700"
-                                onClick={() => handleRemoveVm(index)}
-                              >
-                                Delete
-                              </button>
-                            )}
-                          </>
+        key: vm.id,
+        vmId: vm.id,
+        vmIp: vm.publicIp || "",
+        pageRole: "vm",
+        content: (
+          <>
+            {showVmConfigCard && (
+              <div className={sectionWrapCls("vmConfig", vm.id)}>
+                <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
+                  <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="2"
+                    >
+                      <rect x="3" y="4" width="18" height="6" rx="1.5" />
+                      <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                      <path d="M7 7h.01M7 17h.01" />
+                    </svg>
+                  </span>
+                  <h2 className="m-0 text-[14px] font-bold sm:text-[15px]">
+                    2. VM configuration &amp; network details
+                  </h2>
+                  <span className="dhs-badge-vm inline-flex items-center justify-center rounded-full bg-dhs-red px-2.5 py-1 text-[11px] font-bold leading-none text-white">
+                    VM {index + 1}
+                  </span>
+                  {renderSectionControls({
+                    secKey: "vmConfig",
+                    vmId: vm.id,
+                    showShareToggle: true,
+                    onResetSec: () =>
+                      setReport((r) => ({
+                        ...r,
+                        vms: r.vms.map((item, i) =>
+                          i === index ? createEmptyVm() : item,
                         ),
-                      })}
+                      })),
+                    extraBtn: (
+                      <>
+                        {testButtonsEnabled && !vmConfigLocked && (
+                          <button
+                            type="button"
+                            title="Fill only this VM with unique random test data (keeps same customer)"
+                            className="h-6 rounded border border-amber-400/60 bg-amber-500/20 px-2 text-[11px] font-bold text-amber-300 hover:bg-amber-500 hover:text-black"
+                            onClick={() => handleFillSingleVmTest(index)}
+                          >
+                            ⚡ Fill VM
+                          </button>
+                        )}
+                        {!vmConfigLocked && (
+                          <button
+                            type="button"
+                            className="h-6 rounded border border-dhs-red bg-dhs-red px-2 text-[11px] font-bold text-white hover:bg-dhs-redHover"
+                            onClick={handleAddVm}
+                          >
+                            + Add VM
+                          </button>
+                        )}
+                        {activeRep.vms.length > 1 && !vmConfigLocked && (
+                          <button
+                            type="button"
+                            className="h-6 rounded border border-red-500 bg-red-600 px-2 text-[11px] font-bold text-white hover:bg-red-700"
+                            onClick={() => handleRemoveVm(index)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </>
+                    ),
+                  })}
+                </div>
+
+                <div className="divide-y divide-[#eee7e5]">
+                  {salesCreateView && (
+                    <div className="bg-purple-50/70 px-3.5 py-2 text-[11.5px] font-medium text-purple-900">
+                      Fill requested <b>OS, CPU, RAM, Drives &amp; Countries</b>{" "}
+                      below. Hostname, Public/Private IPs &amp; Access
+                      Credentials will be filled by the Technical Team after VM
+                      creation.
                     </div>
+                  )}
 
-                    <div className="divide-y divide-[#eee7e5]">
-                      {salesCreateView && (
-                        <div className="bg-purple-50/70 px-3.5 py-2 text-[11.5px] font-medium text-purple-900">
-                          Fill requested <b>OS, CPU, RAM, Drives &amp; Countries</b> below. Hostname, Public/Private IPs &amp; Access Credentials will be filled by the Technical Team after VM creation.
-                        </div>
-                      )}
-
-                      {/* Hostname + OS */}
-                      <div className={`grid min-h-[44px] grid-cols-1 ${salesCreateView ? "md:grid-cols-[150px_1fr]" : "md:grid-cols-[150px_1fr_150px_1fr]"}`}>
-                        {!salesCreateView && (
-                        <>
+                  {/* Hostname + OS */}
+                  <div
+                    className={`grid min-h-[44px] grid-cols-1 ${salesCreateView ? "md:grid-cols-[150px_1fr]" : "md:grid-cols-[150px_1fr_150px_1fr]"}`}
+                  >
+                    {!salesCreateView && (
+                      <>
                         <div className={CLS_LABEL}>
-                          VM / Host name<span className="nocap ml-0.5 text-red-600">*</span>
+                          VM / Host name
+                          <span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
                         <div
                           data-err-key={`vm.${index}.hostName`}
                           className={`${CLS_VAL} flex-col items-stretch justify-center gap-1 ${
-                            hostErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
+                            hostErr
+                              ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                              : ""
                           } ${isFieldLocked(`vm.${vm.id}.hostName`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <div className="ctl-input flex w-full items-center gap-1.5">
-                            <select
+                            <SmartPortalSelect
                               className={`${CLS_SELECT} shrink-0`}
                               value={vm.hostPrefix || "WIN-DHSCS"}
                               disabled={isVmCfgFieldLocked("hostName")}
                               onChange={(e) => {
                                 const prefix = e.target.value;
                                 const suffix = vm.hostSuffix || "";
-                                const cleanSuffix = String(suffix).replace(/^-+/, "");
+                                const cleanSuffix = String(suffix).replace(
+                                  /^-+/,
+                                  "",
+                                );
                                 const combined =
                                   prefix === "Custom"
                                     ? cleanSuffix
                                     : cleanSuffix
-                                    ? `${prefix}${cleanSuffix}`
-                                    : prefix;
+                                      ? `${prefix}${cleanSuffix}`
+                                      : prefix;
                                 setReport((r) => ({
                                   ...r,
                                   vms: r.vms.map((item, i) =>
                                     i === index
-                                      ? { ...item, hostPrefix: prefix, hostName: combined }
-                                      : item
+                                      ? {
+                                          ...item,
+                                          hostPrefix: prefix,
+                                          hostName: combined,
+                                        }
+                                      : item,
                                   ),
                                 }));
                               }}
@@ -3626,7 +4517,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                   {p}
                                 </option>
                               ))}
-                            </select>
+                            </SmartPortalSelect>
 
                             {(vm.hostPrefix || "WIN-DHSCS") !== "Custom" && (
                               <input
@@ -3635,15 +4526,24 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                 value={vm.hostSuffix ?? ""}
                                 disabled={isVmCfgFieldLocked("hostName")}
                                 onChange={(e) => {
-                                  const suffix = e.target.value.replace(/^-+/, "");
+                                  const suffix = e.target.value.replace(
+                                    /^-+/,
+                                    "",
+                                  );
                                   const prefix = vm.hostPrefix || "WIN-DHSCS";
-                                  const combined = suffix ? `${prefix}${suffix}` : prefix;
+                                  const combined = suffix
+                                    ? `${prefix}${suffix}`
+                                    : prefix;
                                   setReport((r) => ({
                                     ...r,
                                     vms: r.vms.map((item, i) =>
                                       i === index
-                                        ? { ...item, hostSuffix: suffix, hostName: combined }
-                                        : item
+                                        ? {
+                                            ...item,
+                                            hostSuffix: suffix,
+                                            hostName: combined,
+                                          }
+                                        : item,
                                     ),
                                   }));
                                 }}
@@ -3663,216 +4563,246 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                   ...r,
                                   vms: r.vms.map((item, i) =>
                                     i === index
-                                      ? { ...item, hostSuffix: val, hostName: val }
-                                      : item
+                                      ? {
+                                          ...item,
+                                          hostSuffix: val,
+                                          hostName: val,
+                                        }
+                                      : item,
                                   ),
                                 }));
                               }}
                             />
                           )}
 
-                          <span className="ctl-print hidden font-semibold">{vm.hostName}</span>
-                          {hostErr && (
-                            <FieldError msg={hostErr} />
-                          )}
-                        </div>
-
-                        </>
-                        )}
-
-                        <div className={CLS_LABEL}>
-                          Operating system<span className="nocap ml-0.5 text-red-600">*</span>
-                        </div>
-                        <div
-                          data-err-key={`vm.${index}.os`}
-                          className={`${CLS_VAL} flex-col items-stretch justify-center ${
-                            osErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.os`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <select
-                            className={CLS_SELECT}
-                            value={vm.os}
-                            disabled={isVmCfgFieldLocked("os")}
-                            onChange={(e) => updateVm(index, "os", e.target.value)}
-                          >
-                            <option value="">Select OS</option>
-                            {OS_GROUPS.map((g) => (
-                              <optgroup key={g.label} label={g.label}>
-                                {g.options.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            ))}
-                            <option value="Other">Other (type name)</option>
-                          </select>
                           <span className="ctl-print hidden font-semibold">
-                            {vm.os === "Other" ? vm.osOther : vm.os}
+                            {vm.hostName}
                           </span>
-                          {vm.os === "Other" && (
-                            <input
-                              className={`ctl-input ${CLS_INPUT}`}
-                              placeholder="OS name and version"
-                              value={vm.osOther}
-                              disabled={isVmCfgFieldLocked("osOther")}
-                              onChange={(e) => updateVm(index, "osOther", e.target.value)}
-                            />
-                          )}
-                          {osErr && (
-                            <FieldError msg={osErr} />
-                          )}
+                          {hostErr && <FieldError msg={hostErr} />}
                         </div>
-                      </div>
+                      </>
+                    )}
 
-                      {/* Public IP + Private IP */}
-                      {!salesCreateView && (
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>
-                          Public IP address<span className="nocap ml-0.5 text-red-600">*</span>
-                        </div>
-                        <div data-err-key={`vm.${index}.publicIp`} className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""} ${isFieldLocked(`vm.${vm.id}.publicIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Public IP Address"
-                            value={vm.publicIp}
-                            disabled={isVmCfgFieldLocked("publicIp")}
-                            onChange={(e) => updateVm(index, "publicIp", e.target.value)}
-                          />
-                          {pubIpErr && (
-                            <FieldError msg={pubIpErr} />
-                          )}
-                        </div>
-
-                        <div className={CLS_LABEL}>Private IP address<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div data-err-key={`vm.${index}.privateIp`} className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""} ${isFieldLocked(`vm.${vm.id}.privateIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}>
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Private IP Address"
-                            value={vm.privateIp}
-                            disabled={isVmCfgFieldLocked("privateIp")}
-                            onChange={(e) => updateVm(index, "privateIp", e.target.value)}
-                          />
-                          {privIpErr && (
-                            <FieldError msg={privIpErr} />
-                          )}
-                        </div>
-                      </div>
-
+                    <div className={CLS_LABEL}>
+                      Operating system
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.os`}
+                      className={`${CLS_VAL} flex-col items-stretch justify-center ${
+                        osErr
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.os`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <SmartPortalSelect
+                        className={CLS_SELECT}
+                        value={vm.os}
+                        disabled={isVmCfgFieldLocked("os")}
+                        onChange={(e) => updateVm(index, "os", e.target.value)}
+                      >
+                        <option value="">Select OS</option>
+                        {OS_GROUPS.map((g) => (
+                          <optgroup key={g.label} label={g.label}>
+                            {g.options.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                        <option value="Other">Other (type name)</option>
+                      </SmartPortalSelect>
+                      <span className="ctl-print hidden font-semibold">
+                        {vm.os === "Other" ? vm.osOther : vm.os}
+                      </span>
+                      {vm.os === "Other" && (
+                        <input
+                          className={`ctl-input ${CLS_INPUT}`}
+                          placeholder="OS name and version"
+                          value={vm.osOther}
+                          disabled={isVmCfgFieldLocked("osOther")}
+                          onChange={(e) =>
+                            updateVm(index, "osOther", e.target.value)
+                          }
+                        />
                       )}
+                      {osErr && <FieldError msg={osErr} />}
+                    </div>
+                  </div>
 
-                      {/* CPU + RAM */}
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>
-                          CPU / vCPU<span className="nocap ml-0.5 text-red-600">*</span>
-                        </div>
-                        <div
-                          data-err-key={`vm.${index}.cpu`}
-                          className={`${CLS_VAL} flex-col items-stretch justify-center ${
-                            cpuErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.cpu`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <select
-                            className={CLS_SELECT}
-                            value={vm.cpu}
-                            disabled={isVmCfgFieldLocked("cpu")}
-                            onChange={(e) => updateVm(index, "cpu", e.target.value)}
-                          >
-                            <option value="">Select CPU</option>
-                            {CPU_OPTIONS.map((c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            ))}
-                            <option value="Other">Other (type)</option>
-                          </select>
-                          <span className="ctl-print hidden font-semibold">
-                            {vm.cpu === "Other" ? vm.cpuOther : vm.cpu}
-                          </span>
-                          {vm.cpu === "Other" && (
-                            <input
-                              className={`ctl-input ${CLS_INPUT}`}
-                              placeholder="e.g. 3 vCPU"
-                              value={vm.cpuOther}
-                              disabled={isVmCfgFieldLocked("cpuOther")}
-                              onChange={(e) => updateVm(index, "cpuOther", e.target.value)}
-                            />
-                          )}
-                          {cpuErr && (
-                            <FieldError msg={cpuErr} />
-                          )}
-                        </div>
-
-                        <div className={CLS_LABEL}>
-                          RAM<span className="nocap ml-0.5 text-red-600">*</span>
-                        </div>
-                        <div
-                          data-err-key={`vm.${index}.ram`}
-                          className={`${CLS_VAL} flex-col items-stretch justify-center ${
-                            ramErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.ram`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <select
-                            className={CLS_SELECT}
-                            value={vm.ram}
-                            disabled={isVmCfgFieldLocked("ram")}
-                            onChange={(e) => updateVm(index, "ram", e.target.value)}
-                          >
-                            <option value="">Select RAM</option>
-                            {RAM_OPTIONS.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                            <option value="Other">Other (type)</option>
-                          </select>
-                          <span className="ctl-print hidden font-semibold">
-                            {vm.ram === "Other" ? vm.ramOther : vm.ram}
-                          </span>
-                          {vm.ram === "Other" && (
-                            <input
-                              className={`ctl-input ${CLS_INPUT}`}
-                              placeholder="e.g. 6 GB"
-                              value={vm.ramOther}
-                              disabled={isVmCfgFieldLocked("ramOther")}
-                              onChange={(e) => updateVm(index, "ramOther", e.target.value)}
-                            />
-                          )}
-                          {ramErr && (
-                            <FieldError msg={ramErr} />
-                          )}
-                        </div>
+                  {/* Public IP + Private IP */}
+                  {!salesCreateView && (
+                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                      <div className={CLS_LABEL}>
+                        Public IP address
+                        <span className="nocap ml-0.5 text-red-600">*</span>
+                      </div>
+                      <div
+                        data-err-key={`vm.${index}.publicIp`}
+                        className={`${CLS_VAL} flex-wrap ${pubIpErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""} ${isFieldLocked(`vm.${vm.id}.publicIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                      >
+                        <input
+                          className={CLS_INPUT}
+                          placeholder="Public IP Address"
+                          value={vm.publicIp}
+                          disabled={isVmCfgFieldLocked("publicIp")}
+                          onChange={(e) =>
+                            updateVm(index, "publicIp", e.target.value)
+                          }
+                        />
+                        {pubIpErr && <FieldError msg={pubIpErr} />}
                       </div>
 
-                      {/* Storage + Customer ID (Storage ABOVE Drives like v56) */}
-                      <div className={`grid min-h-[44px] grid-cols-1 ${salesCreateView ? "md:grid-cols-[150px_1fr]" : "md:grid-cols-[150px_1fr_150px_1fr]"}`}>
+                      <div className={CLS_LABEL}>
+                        Private IP address
+                        <span className="nocap ml-0.5 text-red-600">*</span>
+                      </div>
+                      <div
+                        data-err-key={`vm.${index}.privateIp`}
+                        className={`${CLS_VAL} flex-wrap ${privIpErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""} ${isFieldLocked(`vm.${vm.id}.privateIp`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                      >
+                        <input
+                          className={CLS_INPUT}
+                          placeholder="Private IP Address"
+                          value={vm.privateIp}
+                          disabled={isVmCfgFieldLocked("privateIp")}
+                          onChange={(e) =>
+                            updateVm(index, "privateIp", e.target.value)
+                          }
+                        />
+                        {privIpErr && <FieldError msg={privIpErr} />}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* CPU + RAM */}
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>
+                      CPU / vCPU
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.cpu`}
+                      className={`${CLS_VAL} flex-col items-stretch justify-center ${
+                        cpuErr
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.cpu`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <SmartPortalSelect
+                        className={CLS_SELECT}
+                        value={vm.cpu}
+                        disabled={isVmCfgFieldLocked("cpu")}
+                        onChange={(e) => updateVm(index, "cpu", e.target.value)}
+                      >
+                        <option value="">Select CPU</option>
+                        {CPU_OPTIONS.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        <option value="Other">Other (type)</option>
+                      </SmartPortalSelect>
+                      <span className="ctl-print hidden font-semibold">
+                        {vm.cpu === "Other" ? vm.cpuOther : vm.cpu}
+                      </span>
+                      {vm.cpu === "Other" && (
+                        <input
+                          className={`ctl-input ${CLS_INPUT}`}
+                          placeholder="e.g. 3 vCPU"
+                          value={vm.cpuOther}
+                          disabled={isVmCfgFieldLocked("cpuOther")}
+                          onChange={(e) =>
+                            updateVm(index, "cpuOther", e.target.value)
+                          }
+                        />
+                      )}
+                      {cpuErr && <FieldError msg={cpuErr} />}
+                    </div>
+
+                    <div className={CLS_LABEL}>
+                      RAM<span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.ram`}
+                      className={`${CLS_VAL} flex-col items-stretch justify-center ${
+                        ramErr
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.ram`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <SmartPortalSelect
+                        className={CLS_SELECT}
+                        value={vm.ram}
+                        disabled={isVmCfgFieldLocked("ram")}
+                        onChange={(e) => updateVm(index, "ram", e.target.value)}
+                      >
+                        <option value="">Select RAM</option>
+                        {RAM_OPTIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                        <option value="Other">Other (type)</option>
+                      </SmartPortalSelect>
+                      <span className="ctl-print hidden font-semibold">
+                        {vm.ram === "Other" ? vm.ramOther : vm.ram}
+                      </span>
+                      {vm.ram === "Other" && (
+                        <input
+                          className={`ctl-input ${CLS_INPUT}`}
+                          placeholder="e.g. 6 GB"
+                          value={vm.ramOther}
+                          disabled={isVmCfgFieldLocked("ramOther")}
+                          onChange={(e) =>
+                            updateVm(index, "ramOther", e.target.value)
+                          }
+                        />
+                      )}
+                      {ramErr && <FieldError msg={ramErr} />}
+                    </div>
+                  </div>
+
+                  {/* Storage + Customer ID (Storage ABOVE Drives like v56) */}
+                  <div
+                    className={`grid min-h-[44px] grid-cols-1 ${salesCreateView ? "md:grid-cols-[150px_1fr]" : "md:grid-cols-[150px_1fr_150px_1fr]"}`}
+                  >
+                    <div className={CLS_LABEL}>
+                      Storage
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.storage`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        storageErr
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      }`}
+                    >
+                      <span
+                        className={`text-[13px] ${
+                          totalStorage
+                            ? "font-bold text-dhs-dark"
+                            : "text-gray-400"
+                        }`}
+                      >
+                        {totalStorage || "Auto-calculated from Drives"}
+                      </span>
+                      {storageErr && <FieldError msg={storageErr} />}
+                    </div>
+                    {!salesCreateView && (
+                      <>
                         <div className={CLS_LABEL}>
-                          Storage<span className="nocap ml-0.5 text-red-600">*</span>
+                          Customer ID
+                          <span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div
-                          data-err-key={`vm.${index}.storage`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            storageErr ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          }`}
-                        >
-                          <span
-                            className={`text-[13px] ${
-                              totalStorage ? "font-bold text-dhs-dark" : "text-gray-400"
-                            }`}
-                          >
-                            {totalStorage || "Auto-calculated from Drives"}
-                          </span>
-                          {storageErr && (
-                            <FieldError msg={storageErr} />
-                          )}
-                        </div>
-                        {!salesCreateView && (
-                        <>
-                        <div className={CLS_LABEL}>Customer ID<span className="nocap ml-0.5 text-red-600">*</span></div>
                         <div
                           data-err-key={`vm.${index}.customerId`}
                           className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.customerId`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
+                            errors[`vm.${index}.customerId`]
+                              ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                              : ""
                           } ${isFieldLocked(`vm.${vm.id}.customerId`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
                         >
                           <input
@@ -3880,732 +4810,956 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             placeholder="Customer Code"
                             value={vm.customerId}
                             disabled={isVmCfgFieldLocked("customerId")}
-                            onChange={(e) => updateVm(index, "customerId", e.target.value)}
+                            onChange={(e) =>
+                              updateVm(index, "customerId", e.target.value)
+                            }
                           />
                           {errors[`vm.${index}.customerId`] && (
-                            <FieldError msg={errors[`vm.${index}.customerId`]} />
+                            <FieldError
+                              msg={errors[`vm.${index}.customerId`]}
+                            />
                           )}
                         </div>
-                        </>
-                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Drives (Compact v56 Card Row, A–Z Letters, Left-Aligned Red "+ Add" Button) */}
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>Drives</div>
+                    <div className="flex min-w-0 flex-col items-start justify-center gap-2.5 bg-white px-3 py-2 text-[13.5px] md:col-span-3">
+                      <div className="ctl-print-block hidden w-full text-[13.5px] font-medium leading-relaxed text-dhs-dark">
+                        {vm.drives
+                          .filter((d) => String(d.size || "").trim())
+                          .map((d) => `${d.letter} ${d.size} ${d.unit}`)
+                          .join("   |   ") || "—"}
                       </div>
-
-                      {/* Drives (Compact v56 Card Row, A–Z Letters, Left-Aligned Red "+ Add" Button) */}
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Drives</div>
-                        <div className="flex min-w-0 flex-col items-start justify-center gap-2.5 bg-white px-3 py-2 text-[13.5px] md:col-span-3">
-                          <div className="ctl-print-block hidden w-full text-[13.5px] font-medium leading-relaxed text-dhs-dark">
-                            {vm.drives
-                              .filter((d) => String(d.size || "").trim())
-                              .map((d) => `${d.letter} ${d.size} ${d.unit}`)
-                              .join("   |   ") || "—"}
-                          </div>
-                          <div className="ctl-input grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
-                            {vm.drives.map((d, dIdx) => {
-                              const driveLocked = isVmCfgFieldLocked(`drives.${dIdx}`);
-                              return (
-                              <div
-                                key={dIdx}
-                                className={`flex min-w-0 items-center gap-1 rounded-lg border border-dhs-border px-1.5 py-1 shadow-xs ${
-                                  driveLocked ? "bg-[#f3f0ef] opacity-75" : "bg-white"
-                                }`}
-                              >
-                                <select
-                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]"
-                                  value={d.letter}
-                                  disabled={driveLocked}
-                                  onChange={(e) =>
-                                    updateVmDrive(index, dIdx, "letter", e.target.value)
-                                  }
-                                >
-                                  {DRIVE_LETTERS.map((l) => (
-                                    <option key={l} value={l}>
-                                      {l}
-                                    </option>
-                                  ))}
-                                </select>
-                                <input
-                                  className="ctl-input min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-1 text-xs font-semibold text-dhs-dark outline-none hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent"
-                                  type="text"
-                                  inputMode="numeric"
-                                  placeholder="Size"
-                                  value={d.size}
-                                  disabled={driveLocked}
-                                  onChange={(e) =>
-                                    updateVmDrive(
-                                      index,
-                                      dIdx,
-                                      "size",
-                                      e.target.value.replace(/[^0-9]/g, "")
-                                    )
-                                  }
-                                />
-                                <select
-                                  className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]"
-                                  value={d.unit}
-                                  disabled={driveLocked}
-                                  onChange={(e) =>
-                                    updateVmDrive(index, dIdx, "unit", e.target.value)
-                                  }
-                                >
-                                  <option>GB</option>
-                                  <option>TB</option>
-                                </select>
-                                <span className="ctl-print hidden text-xs font-semibold">
-                                  {d.size ? `${d.letter} ${d.size} ${d.unit}` : ""}
-                                </span>
-                                {vm.drives.length > 1 && !driveLocked && (
-                                  <button
-                                    type="button"
-                                    aria-label="Remove drive"
-                                    className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-100"
-                                    onClick={() => removeVmDrive(index, dIdx)}
-                                    title="Remove drive"
-                                  >
-                                    <CloseIcon className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </div>
-                              );
-                            })}
-                          </div>
-
-                          {!isVmCfgFieldLocked("drivesAdd") && (
-                            <button
-                              type="button"
-                              disabled={vm.drives.length >= DRIVE_LETTERS.length}
-                              className="nocap rounded-lg bg-dhs-red px-5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover disabled:cursor-not-allowed disabled:opacity-40"
-                              onClick={() => addVmDrive(index)}
+                      <div className="ctl-input grid w-full grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+                        {vm.drives.map((d, dIdx) => {
+                          const driveLocked = isVmCfgFieldLocked(
+                            `drives.${dIdx}`,
+                          );
+                          return (
+                            <div
+                              key={dIdx}
+                              className={`flex min-w-0 items-center gap-1 rounded-lg border border-dhs-border px-1.5 py-1 shadow-xs ${
+                                driveLocked
+                                  ? "bg-[#f3f0ef] opacity-75"
+                                  : "bg-white"
+                              }`}
                             >
-                              + Add
-                            </button>
-                          )}
-                        </div>
+                              <SmartPortalSelect
+                                className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]"
+                                value={d.letter}
+                                disabled={driveLocked}
+                                onChange={(e) =>
+                                  updateVmDrive(
+                                    index,
+                                    dIdx,
+                                    "letter",
+                                    e.target.value,
+                                  )
+                                }
+                              >
+                                {DRIVE_LETTERS.map((l) => (
+                                  <option key={l} value={l}>
+                                    {l}
+                                  </option>
+                                ))}
+                              </SmartPortalSelect>
+                              <input
+                                className="ctl-input min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-1 text-xs font-semibold text-dhs-dark outline-none hover:bg-[#fff8cc] focus:border-dhs-border focus:bg-[#fff3a6] disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="Size"
+                                value={d.size}
+                                disabled={driveLocked}
+                                onChange={(e) =>
+                                  updateVmDrive(
+                                    index,
+                                    dIdx,
+                                    "size",
+                                    e.target.value.replace(/[^0-9]/g, ""),
+                                  )
+                                }
+                              />
+                              <SmartPortalSelect
+                                className="ctl-input w-[50px] shrink-0 rounded border border-[#d9d2d0] bg-white px-0.5 py-1 text-xs font-bold text-dhs-dark outline-none focus:border-dhs-red disabled:cursor-not-allowed disabled:bg-[#f3f0ef]"
+                                value={d.unit}
+                                disabled={driveLocked}
+                                onChange={(e) =>
+                                  updateVmDrive(
+                                    index,
+                                    dIdx,
+                                    "unit",
+                                    e.target.value,
+                                  )
+                                }
+                              >
+                                <option>GB</option>
+                                <option>TB</option>
+                              </SmartPortalSelect>
+                              <span className="ctl-print hidden text-xs font-semibold">
+                                {d.size
+                                  ? `${d.letter} ${d.size} ${d.unit}`
+                                  : ""}
+                              </span>
+                              {vm.drives.length > 1 && !driveLocked && (
+                                <button
+                                  type="button"
+                                  aria-label="Remove drive"
+                                  className="nocap flex h-5 w-5 shrink-0 items-center justify-center rounded text-red-600 transition hover:bg-red-100"
+                                  onClick={() => removeVmDrive(index, dIdx)}
+                                  title="Remove drive"
+                                >
+                                  <CloseIcon className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
 
-                      {/* Firewall Ports (Fixed / Non-Editable) */}
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Firewall ports / access</div>
-                        <div className="flex min-w-0 items-start justify-between gap-2 bg-[#faf8f7] px-3 py-2 text-[13.5px] md:col-span-3">
-                          <div className="whitespace-pre-line font-medium leading-relaxed text-dhs-dark">
-                            {DEFAULT_FIREWALL_PORTS}
-                          </div>
-                          <span className="nocap shrink-0 rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
-                            Fixed
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Countries Allowed (All World Countries Multi-Select) */}
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>
-                          Countries allowed<span className="nocap ml-0.5 text-red-600">*</span>
-                        </div>
-                        <div
-                          data-err-key={`vm.${index}.countriesAllowed`}
-                          className={`relative flex min-w-0 flex-col items-start justify-center gap-1.5 px-3 py-2 text-[13.5px] md:col-span-3 ${
-                            countriesErr
-                              ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
-                              : isFieldLocked(`vm.${vm.id}.countriesAllowed`)
-                              ? "bg-[#f3f0ef] opacity-75"
-                              : "bg-white"
-                          }`}
+                      {!isVmCfgFieldLocked("drivesAdd") && (
+                        <button
+                          type="button"
+                          disabled={vm.drives.length >= DRIVE_LETTERS.length}
+                          className="nocap rounded-lg bg-dhs-red px-5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-dhs-redHover disabled:cursor-not-allowed disabled:opacity-40"
+                          onClick={() => addVmDrive(index)}
                         >
-                          {(() => {
-                            const selectedCountries = String(vm.countriesAllowed || "")
-                              .split(",")
-                              .map((s) => s.trim())
-                              .filter(Boolean);
-
-                            return (
-                              <>
-                                {!isVmCfgFieldLocked("countriesAllowed") && (
-                                  <button
-                                    type="button"
-                                    className="nocap inline-flex items-center gap-2 rounded-md border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-semibold text-dhs-dark transition hover:border-dhs-red hover:bg-[#faf8f7]"
-                                    onClick={() => {
-                                      closeAllModals(true);
-                                      setCountrySearch("");
-                                      setCountryModalVmIdx(index);
-                                      setActiveModal("countries");
-                                    }}
-                                  >
-                                    <span>
-                                      {selectedCountries.length === 0
-                                        ? "Select countries"
-                                        : `${selectedCountries.length} selected — Edit`}
-                                    </span>
-                                    <span className="text-[10px]">▾</span>
-                                  </button>
-                                )}
-
-                                <div className="text-[13.5px] font-medium text-dhs-dark">
-                                  {vm.countriesAllowed || "—"}
-                                </div>
-                                {countriesErr && (
-                                  <FieldError msg={countriesErr} />
-                                )}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      </div>
+                          + Add
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  )}
-
-                  {/* Access Credentials */}
-                  {showVmCredsCard && (
-                  <div className={sectionWrapCls("vmCreds", vm.id)}>
-                    <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
-                      <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
-                          <circle cx="7.5" cy="15.5" r="4.5" />
-                          <path d="m10.7 12.3 9.8-9.8M16 7l3 3" />
-                        </svg>
+                  {/* Firewall Ports (Fixed / Non-Editable) */}
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>Firewall ports / access</div>
+                    <div className="flex min-w-0 items-start justify-between gap-2 bg-[#faf8f7] px-3 py-2 text-[13.5px] md:col-span-3">
+                      <div className="whitespace-pre-line font-medium leading-relaxed text-dhs-dark">
+                        {DEFAULT_FIREWALL_PORTS}
+                      </div>
+                      <span className="nocap shrink-0 rounded bg-gray-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-600">
+                        Fixed
                       </span>
-                      <h2 className="m-0 text-[15px] font-bold">Access credentials</h2>
-                      <span className="dhs-badge-vm inline-flex items-center justify-center rounded-full bg-dhs-red px-2.5 py-1 text-[11px] font-bold leading-none text-white">
-                        VM {index + 1}
-                      </span>
-                      {renderSectionControls({
-                        secKey: "vmCreds",
-                        vmId: vm.id,
-                        showShareToggle: true,
-                        onResetSec: () =>
-                          setReport((r) => ({
-                            ...r,
-                            vms: r.vms.map((item, i) =>
-                              i === index
-                                ? {
-                                    ...item,
-                                    username: "",
-                                    password: "",
-                                    remoteAccess: "RDP",
-                                    rdpPort: "18526",
-                                    controlPanel: "N/A",
-                                    sqlUser: "N/A",
-                                    sqlPassword: "N/A",
-                                  }
-                                : item
-                            ),
-                          })),
-                      })}
-                    </div>
-
-                    <div className="divide-y divide-[#eee7e5]">
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Username<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.username`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.username`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.username`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Username"
-                            value={vm.username}
-                            disabled={isVmCredFieldLocked("username")}
-                            onChange={(e) => updateVm(index, "username", e.target.value)}
-                          />
-                          {errors[`vm.${index}.username`] && (
-                            <FieldError msg={errors[`vm.${index}.username`]} />
-                          )}
-                        </div>
-                        <div className={CLS_LABEL}>Password<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.password`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.password`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.password`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Password"
-                            value={options.hidePasswords ? "••••••••••••" : vm.password}
-                            disabled={isVmCredFieldLocked("password") || options.hidePasswords}
-                            onChange={(e) => updateVm(index, "password", e.target.value)}
-                          />
-                          {errors[`vm.${index}.password`] && (
-                            <FieldError msg={errors[`vm.${index}.password`]} />
-                          )}
-
-                        </div>
-                      </div>
-
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Remote access<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.remoteAccess`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.remoteAccess`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.remoteAccess`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <select
-                            className={CLS_SELECT}
-                            value={vm.remoteAccess}
-                            disabled={isVmCredFieldLocked("remoteAccess")}
-                            onChange={(e) => updateVm(index, "remoteAccess", e.target.value)}
-                          >
-                            <option value="">Select</option>
-                            <option>RDP</option>
-                            <option>SSH</option>
-                            <option>RDP and SSH</option>
-                          </select>
-                          <span className="ctl-print hidden font-semibold">{vm.remoteAccess}</span>
-                          {errors[`vm.${index}.remoteAccess`] && (
-                            <FieldError msg={errors[`vm.${index}.remoteAccess`]} />
-                          )}
-                        </div>
-                        <div className={CLS_LABEL}>RDP port<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.rdpPort`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.rdpPort`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.rdpPort`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="18526"
-                            value={vm.rdpPort}
-                            disabled={isVmCredFieldLocked("rdpPort")}
-                            onChange={(e) => updateVm(index, "rdpPort", e.target.value)}
-                          />
-                          {errors[`vm.${index}.rdpPort`] && (
-                            <FieldError msg={errors[`vm.${index}.rdpPort`]} />
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>Control panel<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.controlPanel`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.controlPanel`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.controlPanel`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="Panel name / N/A"
-                            value={vm.controlPanel}
-                            disabled={isVmCredFieldLocked("controlPanel")}
-                            onChange={(e) => updateVm(index, "controlPanel", e.target.value)}
-                          />
-                          {errors[`vm.${index}.controlPanel`] && (
-                            <FieldError msg={errors[`vm.${index}.controlPanel`]} />
-                          )}
-                        </div>
-                        <div className={CLS_LABEL}>SQL user<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.sqlUser`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.sqlUser`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.sqlUser`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="SQL User / N/A"
-                            value={vm.sqlUser}
-                            disabled={isVmCredFieldLocked("sqlUser")}
-                            onChange={(e) => updateVm(index, "sqlUser", e.target.value)}
-                          />
-                          {errors[`vm.${index}.sqlUser`] && (
-                            <FieldError msg={errors[`vm.${index}.sqlUser`]} />
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                        <div className={CLS_LABEL}>SQL password<span className="nocap ml-0.5 text-red-600">*</span></div>
-                        <div
-                          data-err-key={`vm.${index}.sqlPassword`}
-                          className={`${CLS_VAL} flex-wrap ${
-                            errors[`vm.${index}.sqlPassword`] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                          } ${isFieldLocked(`vm.${vm.id}.sqlPassword`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                        >
-                          <input
-                            className={CLS_INPUT}
-                            placeholder="SQL Password / N/A"
-                            value={
-                              options.hidePasswords && vm.sqlPassword !== "N/A"
-                                ? "••••••••"
-                                : vm.sqlPassword
-                            }
-                            disabled={isVmCredFieldLocked("sqlPassword") || options.hidePasswords}
-                            onChange={(e) => updateVm(index, "sqlPassword", e.target.value)}
-                          />
-                          {errors[`vm.${index}.sqlPassword`] && (
-                            <FieldError msg={errors[`vm.${index}.sqlPassword`]} />
-                          )}
-                        </div>
-                        <div className={CLS_LABEL}>Server status</div>
-                        <div className={CLS_VAL}>
-                          <span className="dhs-badge-ready inline-flex items-center justify-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-bold leading-none text-green-800">
-                            &#10003; Ready
-                          </span>
-                        </div>
-                      </div>
                     </div>
                   </div>
-                  )}
-                </>
-              ),
+
+                  {/* Countries Allowed (All World Countries Multi-Select) */}
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>
+                      Countries allowed
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.countriesAllowed`}
+                      className={`relative flex min-w-0 flex-col items-start justify-center gap-1.5 px-3 py-2 text-[13.5px] md:col-span-3 ${
+                        countriesErr
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : isFieldLocked(`vm.${vm.id}.countriesAllowed`)
+                            ? "bg-[#f3f0ef] opacity-75"
+                            : "bg-white"
+                      }`}
+                    >
+                      {(() => {
+                        const selectedCountries = String(
+                          vm.countriesAllowed || "",
+                        )
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+
+                        return (
+                          <>
+                            {!isVmCfgFieldLocked("countriesAllowed") && (
+                              <button
+                                type="button"
+                                className="nocap inline-flex items-center gap-2 rounded-md border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-semibold text-dhs-dark transition hover:border-dhs-red hover:bg-[#faf8f7]"
+                                onClick={() => {
+                                  closeAllModals(true);
+                                  setCountrySearch("");
+                                  setCountryModalVmIdx(index);
+                                  setActiveModal("countries");
+                                }}
+                              >
+                                <span>
+                                  {selectedCountries.length === 0
+                                    ? "Select countries"
+                                    : `${selectedCountries.length} selected — Edit`}
+                                </span>
+                                <span className="text-[10px]">▾</span>
+                              </button>
+                            )}
+
+                            <div className="text-[13.5px] font-medium text-dhs-dark">
+                              {vm.countriesAllowed || "—"}
+                            </div>
+                            {countriesErr && <FieldError msg={countriesErr} />}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Access Credentials */}
+            {showVmCredsCard && (
+              <div className={sectionWrapCls("vmCreds", vm.id)}>
+                <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3.5 py-2 text-white">
+                  <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="2"
+                    >
+                      <circle cx="7.5" cy="15.5" r="4.5" />
+                      <path d="m10.7 12.3 9.8-9.8M16 7l3 3" />
+                    </svg>
+                  </span>
+                  <h2 className="m-0 text-[15px] font-bold">
+                    Access credentials
+                  </h2>
+                  <span className="dhs-badge-vm inline-flex items-center justify-center rounded-full bg-dhs-red px-2.5 py-1 text-[11px] font-bold leading-none text-white">
+                    VM {index + 1}
+                  </span>
+                  {renderSectionControls({
+                    secKey: "vmCreds",
+                    vmId: vm.id,
+                    showShareToggle: true,
+                    onResetSec: () =>
+                      setReport((r) => ({
+                        ...r,
+                        vms: r.vms.map((item, i) =>
+                          i === index
+                            ? {
+                                ...item,
+                                username: "",
+                                password: "",
+                                remoteAccess: "RDP",
+                                rdpPort: "18526",
+                                controlPanel: "N/A",
+                                sqlUser: "N/A",
+                                sqlPassword: "N/A",
+                              }
+                            : item,
+                        ),
+                      })),
+                  })}
+                </div>
+
+                <div className="divide-y divide-[#eee7e5]">
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>
+                      Username
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.username`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.username`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.username`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <input
+                        className={CLS_INPUT}
+                        placeholder="Username"
+                        value={vm.username}
+                        disabled={isVmCredFieldLocked("username")}
+                        onChange={(e) =>
+                          updateVm(index, "username", e.target.value)
+                        }
+                      />
+                      {errors[`vm.${index}.username`] && (
+                        <FieldError msg={errors[`vm.${index}.username`]} />
+                      )}
+                    </div>
+                    <div className={CLS_LABEL}>
+                      Password
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.password`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.password`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.password`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <input
+                        className={CLS_INPUT}
+                        placeholder="Password"
+                        value={
+                          options.hidePasswords ? "••••••••••••" : vm.password
+                        }
+                        disabled={
+                          isVmCredFieldLocked("password") ||
+                          options.hidePasswords
+                        }
+                        onChange={(e) =>
+                          updateVm(index, "password", e.target.value)
+                        }
+                      />
+                      {errors[`vm.${index}.password`] && (
+                        <FieldError msg={errors[`vm.${index}.password`]} />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>
+                      Remote access
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.remoteAccess`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.remoteAccess`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.remoteAccess`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <SmartPortalSelect
+                        className={CLS_SELECT}
+                        value={vm.remoteAccess}
+                        disabled={isVmCredFieldLocked("remoteAccess")}
+                        onChange={(e) =>
+                          updateVm(index, "remoteAccess", e.target.value)
+                        }
+                      >
+                        <option value="">Select</option>
+                        <option>RDP</option>
+                        <option>SSH</option>
+                        <option>RDP and SSH</option>
+                      </SmartPortalSelect>
+                      <span className="ctl-print hidden font-semibold">
+                        {vm.remoteAccess}
+                      </span>
+                      {errors[`vm.${index}.remoteAccess`] && (
+                        <FieldError msg={errors[`vm.${index}.remoteAccess`]} />
+                      )}
+                    </div>
+                    <div className={CLS_LABEL}>
+                      RDP port
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.rdpPort`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.rdpPort`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.rdpPort`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <input
+                        className={CLS_INPUT}
+                        placeholder="18526"
+                        value={vm.rdpPort}
+                        disabled={isVmCredFieldLocked("rdpPort")}
+                        onChange={(e) =>
+                          updateVm(index, "rdpPort", e.target.value)
+                        }
+                      />
+                      {errors[`vm.${index}.rdpPort`] && (
+                        <FieldError msg={errors[`vm.${index}.rdpPort`]} />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>
+                      Control panel
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.controlPanel`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.controlPanel`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.controlPanel`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <input
+                        className={CLS_INPUT}
+                        placeholder="Panel name / N/A"
+                        value={vm.controlPanel}
+                        disabled={isVmCredFieldLocked("controlPanel")}
+                        onChange={(e) =>
+                          updateVm(index, "controlPanel", e.target.value)
+                        }
+                      />
+                      {errors[`vm.${index}.controlPanel`] && (
+                        <FieldError msg={errors[`vm.${index}.controlPanel`]} />
+                      )}
+                    </div>
+                    <div className={CLS_LABEL}>
+                      SQL user
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.sqlUser`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.sqlUser`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.sqlUser`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <input
+                        className={CLS_INPUT}
+                        placeholder="SQL User / N/A"
+                        value={vm.sqlUser}
+                        disabled={isVmCredFieldLocked("sqlUser")}
+                        onChange={(e) =>
+                          updateVm(index, "sqlUser", e.target.value)
+                        }
+                      />
+                      {errors[`vm.${index}.sqlUser`] && (
+                        <FieldError msg={errors[`vm.${index}.sqlUser`]} />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                    <div className={CLS_LABEL}>
+                      SQL password
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    </div>
+                    <div
+                      data-err-key={`vm.${index}.sqlPassword`}
+                      className={`${CLS_VAL} flex-wrap ${
+                        errors[`vm.${index}.sqlPassword`]
+                          ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                          : ""
+                      } ${isFieldLocked(`vm.${vm.id}.sqlPassword`) ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                    >
+                      <input
+                        className={CLS_INPUT}
+                        placeholder="SQL Password / N/A"
+                        value={
+                          options.hidePasswords && vm.sqlPassword !== "N/A"
+                            ? "••••••••"
+                            : vm.sqlPassword
+                        }
+                        disabled={
+                          isVmCredFieldLocked("sqlPassword") ||
+                          options.hidePasswords
+                        }
+                        onChange={(e) =>
+                          updateVm(index, "sqlPassword", e.target.value)
+                        }
+                      />
+                      {errors[`vm.${index}.sqlPassword`] && (
+                        <FieldError msg={errors[`vm.${index}.sqlPassword`]} />
+                      )}
+                    </div>
+                    <div className={CLS_LABEL}>Server status</div>
+                    <div className={CLS_VAL}>
+                      <span className="dhs-badge-ready inline-flex items-center justify-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-bold leading-none text-green-800">
+                        &#10003; Ready
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        ),
       });
     });
 
     // Page 3: Security, Backup & Support
     if (!salesFilterActive || isSectionShared(activeEditable, "security")) {
       visiblePages.push({
-            key: "page-security",
-            content: (
-              <>
-                <div className={sectionWrapCls("security")}>
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
-                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                        <path d="m9 12 2 2 4-4" />
-                      </svg>
-                    </span>
-                    <h2 className="m-0 text-[15px] font-bold">3. Security, backup &amp; support</h2>
-                    {renderSectionControls({
-                      secKey: "security",
-                      onResetSec: () =>
-                        setReport((r) => ({ ...r, security: createInitialReport().security })),
-                    })}
+        key: "page-security",
+        content: (
+          <>
+            <div className={sectionWrapCls("security")}>
+              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                  >
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <h2 className="m-0 text-[15px] font-bold">
+                  3. Security, backup &amp; support
+                </h2>
+                {renderSectionControls({
+                  secKey: "security",
+                  onResetSec: () =>
+                    setReport((r) => ({
+                      ...r,
+                      security: createInitialReport().security,
+                    })),
+                })}
+              </div>
+
+              <div className="divide-y divide-[#eee7e5]">
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Antivirus / Security
+                    <span className="nocap ml-1 text-red-600">*</span>
                   </div>
-
-                  <div className="divide-y divide-[#eee7e5]">
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>
-                        Antivirus / Security<span className="nocap ml-1 text-red-600">*</span>
-                      </div>
-                      <div
-                        data-err-key="security.antivirus"
-                        className={`${CLS_VAL} flex-wrap ${
-                          errors["security.antivirus"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${isFieldLocked("security.antivirus") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <select
-                          className={CLS_SELECT}
-                          value={security.antivirus}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.antivirus")}
-                          onChange={(e) => updateSecurity("antivirus", e.target.value)}
-                        >
-                          <option value="">Select</option>
-                          <option>Yes</option>
-                          <option>No</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">{security.antivirus}</span>
-                        {errors["security.antivirus"] && (
-                          <FieldError msg={errors["security.antivirus"]} />
-                        )}
-                      </div>
-                      <div className={CLS_LABEL}>
-                        Monitoring<span className="nocap ml-0.5 text-red-600">*</span>
-                      </div>
-                      <div
-                        data-err-key="security.monitoring"
-                        className={`${CLS_VAL} flex-wrap ${
-                          errors["security.monitoring"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${isFieldLocked("security.monitoring") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <select
-                          className={CLS_SELECT}
-                          value={security.monitoring}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.monitoring")}
-                          onChange={(e) => updateSecurity("monitoring", e.target.value)}
-                        >
-                          <option value="">Select</option>
-                          <option>Enabled</option>
-                          <option>Disabled</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">{security.monitoring}</span>
-                        {errors["security.monitoring"] && (
-                          <FieldError msg={errors["security.monitoring"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Row 2: Firewall protection | RDP / SSH access */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>
-                        Firewall protection<span className="nocap ml-1 text-red-600">*</span>
-                      </div>
-                      <div
-                        data-err-key="security.firewallProtection"
-                        className={`${CLS_VAL} flex-wrap ${
-                          errors["security.firewallProtection"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${isFieldLocked("security.firewallProtection") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <select
-                          className={CLS_SELECT}
-                          value={security.firewallProtection}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.firewallProtection")}
-                          onChange={(e) => updateSecurity("firewallProtection", e.target.value)}
-                        >
-                          <option value="">Select</option>
-                          <option>Shared Firewall</option>
-                          <option>Dedicated Firewall</option>
-                          <option>None</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">
-                          {security.firewallProtection}
-                        </span>
-                        {errors["security.firewallProtection"] && (
-                          <FieldError msg={errors["security.firewallProtection"]} />
-                        )}
-                      </div>
-                      <div className={CLS_LABEL}>
-                        RDP / SSH access<span className="nocap ml-0.5 text-red-600">*</span>
-                      </div>
-                      <div
-                        data-err-key="security.rdpSshAccess"
-                        className={`${CLS_VAL} flex-wrap ${
-                          errors["security.rdpSshAccess"] ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]" : ""
-                        } ${isFieldLocked("security.rdpSshAccess") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <select
-                          className={CLS_SELECT}
-                          value={security.rdpSshAccess}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.rdpSshAccess")}
-                          onChange={(e) => updateSecurity("rdpSshAccess", e.target.value)}
-                        >
-                          <option value="">Select</option>
-                          <option>Enabled</option>
-                          <option>Disabled</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">
-                          {security.rdpSshAccess}
-                        </span>
-                        {errors["security.rdpSshAccess"] && (
-                          <FieldError msg={errors["security.rdpSshAccess"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Row 3: Backup schedule (ABOVE Backup policy) */}
-                    <div className="nocap grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Backup schedule</div>
-                      <div className={`${CLS_VAL} flex-col items-stretch gap-2.5 py-2.5 md:col-span-3 ${
-                        isFieldLocked("security.backupPolicy") ? "bg-[#f3f0ef] opacity-75" : ""
-                      }`}>
-                        <div className="flex flex-wrap items-end gap-x-3.5 gap-y-2.5">
-                          <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            <span>Retention (days kept)</span>
-                            <select
-                              className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
-                              value={backupSchedule.retentionDays}
-                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
-                              onChange={(e) =>
-                                updateBackupSchedule({ retentionDays: Number(e.target.value) })
-                              }
-                            >
-                              {BACKUP_RETENTION_DAYS.map((d) => (
-                                <option key={d} value={d}>
-                                  {d} {d === 1 ? "day" : "days"}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            <span>Copies per day</span>
-                            <select
-                              className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
-                              value={backupSchedule.copiesPerDay}
-                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
-                              onChange={(e) =>
-                                updateBackupSchedule({ copiesPerDay: Number(e.target.value) })
-                              }
-                            >
-                              {BACKUP_COPIES_PER_DAY.map((c) => (
-                                <option key={c} value={c}>
-                                  {c} {c === 1 ? "copy" : "copies"}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            <span>First backup starts between</span>
-                            <select
-                              className={`${CLS_SELECT} h-[34px] min-w-[140px]`}
-                              value={backupSchedule.startHour}
-                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
-                              onChange={(e) =>
-                                updateBackupSchedule({ startHour: Number(e.target.value) })
-                              }
-                            >
-                              {BACKUP_START_HOURS.map((h) => (
-                                <option key={h} value={h}>
-                                  {formatHourWindow(h)}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
-                            <span>Interval between copies</span>
-                            <select
-                              className={`${CLS_SELECT} h-[34px] min-w-[130px]`}
-                              value={backupSchedule.copiesPerDay <= 1 ? 0 : backupSchedule.intervalHours}
-                              disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy") || backupSchedule.copiesPerDay <= 1}
-                              onChange={(e) =>
-                                updateBackupSchedule({ intervalHours: Number(e.target.value) })
-                              }
-                            >
-                              {backupSchedule.copiesPerDay <= 1 ? (
-                                <option value={0}>Not needed</option>
-                              ) : (
-                                getValidBackupIntervals(backupSchedule.copiesPerDay).map((h) => (
-                                  <option key={h} value={h}>
-                                    Every {h} {h === 1 ? "hour" : "hours"}
-                                  </option>
-                                ))
-                              )}
-                            </select>
-                          </label>
-                        </div>
-
-                        <span className="text-[11.5px] leading-snug text-[#6b6b6b]">
-                          {backupSchedule.copiesPerDay > 1
-                            ? `Suggestion: ${backupSchedule.copiesPerDay} copies a day fit best every ${getBestBackupInterval(
-                                backupSchedule.copiesPerDay
-                              )} hours. ${backupSchedule.copiesPerDay} copies × ${
-                                backupSchedule.retentionDays
-                              } days = ${
-                                backupSchedule.copiesPerDay * backupSchedule.retentionDays
-                              } restore points.`
-                            : `${
-                                backupSchedule.copiesPerDay * backupSchedule.retentionDays
-                              } restore points are kept (${backupSchedule.retentionDays} days, 1 copy per day).`}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Row 4: Backup policy (Full Width, Clean Auto-Height) */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Backup policy</div>
-                      <div className={`${CLS_VAL} items-start py-2 md:col-span-3 ${
-                        isFieldLocked("security.backupPolicy") ? "bg-[#f3f0ef] opacity-75" : ""
-                      }`}>
-                        <textarea
-                          className={`${CLS_TEXTAREA} whitespace-pre-wrap`}
-                          rows={Math.max(3, String(security.backupPolicy || "").split("\n").length)}
-                          placeholder="e.g. Daily Backup, Retention: 7 days"
-                          value={security.backupPolicy}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.backupPolicy")}
-                          onChange={(e) => updateSecurity("backupPolicy", e.target.value)}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Row 5: SSL / other add-ons | Service tenure + Required checkbox */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>SSL / other add-ons</div>
-                      <div className={`${CLS_VAL} ${isFieldLocked("security.sslAddons") ? "bg-[#f3f0ef] opacity-75" : ""}`}>
-                        <input
-                          className={CLS_INPUT}
-                          value={security.sslAddons}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.sslAddons")}
-                          onChange={(e) => updateSecurity("sslAddons", e.target.value)}
-                        />
-                      </div>
-                      <div className={CLS_LABEL}>
-                        Service tenure
-                        {security.serviceTenureRequired !== false && (
-                          <span className="nocap ml-0.5 text-red-600">*</span>
-                        )}
-                      </div>
-                      <div
-                        data-err-key="security.serviceTenure"
-                        className={`${CLS_VAL} flex-wrap gap-2 ${
-                          errors["security.serviceTenure"]
-                            ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
-                            : ""
-                        } ${isFieldLocked("security.serviceTenure") ? "bg-[#f3f0ef] opacity-75" : ""}`}
-                      >
-                        <select
-                          className={CLS_SELECT}
-                          value={security.serviceTenure}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.serviceTenure")}
-                          onChange={(e) => updateSecurity("serviceTenure", e.target.value)}
-                        >
-                          <option value="">Select</option>
-                          <option>Demo</option>
-                          <option>Monthly</option>
-                          <option>Quarterly</option>
-                          <option>Half-yearly</option>
-                          <option>Yearly</option>
-                        </select>
-                        <span className="ctl-print hidden font-semibold">
-                          {security.serviceTenure}
-                        </span>
-                        {!isSalesMode && !salesCreateView && !isSectionLocked("security") && (
-                          <label className="nocap inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#4a4a4a]">
-                            <input
-                              type="checkbox"
-                              className="h-3.5 w-3.5 accent-dhs-red"
-                              checked={security.serviceTenureRequired !== false}
-                              onChange={(e) =>
-                                updateSecurity("serviceTenureRequired", e.target.checked)
-                              }
-                            />
-                            <span>Required</span>
-                          </label>
-                        )}
-                        {errors["security.serviceTenure"] && (
-                          <FieldError msg={errors["security.serviceTenure"]} />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Row 6: Special notes */}
-                    <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
-                      <div className={CLS_LABEL}>Special notes</div>
-                      <div className={`${CLS_VAL} md:col-span-3 ${isFieldLocked("security.specialNotes") ? "bg-[#f3f0ef] opacity-75" : ""}`}>
-                        <textarea
-                          className={CLS_TEXTAREA}
-                          rows={Math.max(1, String(security.specialNotes || "").split("\n").length)}
-                          value={security.specialNotes}
-                          disabled={isSectionLocked("security") || isFieldLocked("security.specialNotes")}
-                          onChange={(e) => updateSecurity("specialNotes", e.target.value)}
-                        />
-                      </div>
-                    </div>
+                  <div
+                    data-err-key="security.antivirus"
+                    className={`${CLS_VAL} flex-wrap ${
+                      errors["security.antivirus"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("security.antivirus") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <SmartPortalSelect
+                      className={CLS_SELECT}
+                      value={security.antivirus}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.antivirus")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("antivirus", e.target.value)
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option>Yes</option>
+                      <option>No</option>
+                    </SmartPortalSelect>
+                    <span className="ctl-print hidden font-semibold">
+                      {security.antivirus}
+                    </span>
+                    {errors["security.antivirus"] && (
+                      <FieldError msg={errors["security.antivirus"]} />
+                    )}
+                  </div>
+                  <div className={CLS_LABEL}>
+                    Monitoring
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="security.monitoring"
+                    className={`${CLS_VAL} flex-wrap ${
+                      errors["security.monitoring"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("security.monitoring") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <SmartPortalSelect
+                      className={CLS_SELECT}
+                      value={security.monitoring}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.monitoring")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("monitoring", e.target.value)
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option>Enabled</option>
+                      <option>Disabled</option>
+                    </SmartPortalSelect>
+                    <span className="ctl-print hidden font-semibold">
+                      {security.monitoring}
+                    </span>
+                    {errors["security.monitoring"] && (
+                      <FieldError msg={errors["security.monitoring"]} />
+                    )}
                   </div>
                 </div>
 
-                {/* Support Information */}
-                {!salesFilterActive && !salesCreateView && (
-                <>
+                {/* Row 2: Firewall protection | RDP / SSH access */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>
+                    Firewall protection
+                    <span className="nocap ml-1 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="security.firewallProtection"
+                    className={`${CLS_VAL} flex-wrap ${
+                      errors["security.firewallProtection"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("security.firewallProtection") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <SmartPortalSelect
+                      className={CLS_SELECT}
+                      value={security.firewallProtection}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.firewallProtection")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("firewallProtection", e.target.value)
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option>Shared Firewall</option>
+                      <option>Dedicated Firewall</option>
+                      <option>None</option>
+                    </SmartPortalSelect>
+                    <span className="ctl-print hidden font-semibold">
+                      {security.firewallProtection}
+                    </span>
+                    {errors["security.firewallProtection"] && (
+                      <FieldError msg={errors["security.firewallProtection"]} />
+                    )}
+                  </div>
+                  <div className={CLS_LABEL}>
+                    RDP / SSH access
+                    <span className="nocap ml-0.5 text-red-600">*</span>
+                  </div>
+                  <div
+                    data-err-key="security.rdpSshAccess"
+                    className={`${CLS_VAL} flex-wrap ${
+                      errors["security.rdpSshAccess"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("security.rdpSshAccess") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <SmartPortalSelect
+                      className={CLS_SELECT}
+                      value={security.rdpSshAccess}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.rdpSshAccess")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("rdpSshAccess", e.target.value)
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option>Enabled</option>
+                      <option>Disabled</option>
+                    </SmartPortalSelect>
+                    <span className="ctl-print hidden font-semibold">
+                      {security.rdpSshAccess}
+                    </span>
+                    {errors["security.rdpSshAccess"] && (
+                      <FieldError msg={errors["security.rdpSshAccess"]} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Row 3: Backup schedule (ABOVE Backup policy) */}
+                <div className="nocap grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>Backup schedule</div>
+                  <div
+                    className={`${CLS_VAL} flex-col items-stretch gap-2.5 py-2.5 md:col-span-3 ${
+                      isFieldLocked("security.backupPolicy")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-end gap-x-3.5 gap-y-2.5">
+                      <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
+                        <span>Retention (days kept)</span>
+                        <SmartPortalSelect
+                          className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
+                          value={backupSchedule.retentionDays}
+                          disabled={
+                            isSectionLocked("security") ||
+                            isFieldLocked("security.backupPolicy")
+                          }
+                          onChange={(e) =>
+                            updateBackupSchedule({
+                              retentionDays: Number(e.target.value),
+                            })
+                          }
+                        >
+                          {BACKUP_RETENTION_DAYS.map((d) => (
+                            <option key={d} value={d}>
+                              {d} {d === 1 ? "day" : "days"}
+                            </option>
+                          ))}
+                        </SmartPortalSelect>
+                      </label>
+
+                      <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
+                        <span>Copies per day</span>
+                        <SmartPortalSelect
+                          className={`${CLS_SELECT} h-[34px] min-w-[115px]`}
+                          value={backupSchedule.copiesPerDay}
+                          disabled={
+                            isSectionLocked("security") ||
+                            isFieldLocked("security.backupPolicy")
+                          }
+                          onChange={(e) =>
+                            updateBackupSchedule({
+                              copiesPerDay: Number(e.target.value),
+                            })
+                          }
+                        >
+                          {BACKUP_COPIES_PER_DAY.map((c) => (
+                            <option key={c} value={c}>
+                              {c} {c === 1 ? "copy" : "copies"}
+                            </option>
+                          ))}
+                        </SmartPortalSelect>
+                      </label>
+
+                      <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
+                        <span>First backup starts between</span>
+                        <SmartPortalSelect
+                          className={`${CLS_SELECT} h-[34px] min-w-[140px]`}
+                          value={backupSchedule.startHour}
+                          disabled={
+                            isSectionLocked("security") ||
+                            isFieldLocked("security.backupPolicy")
+                          }
+                          onChange={(e) =>
+                            updateBackupSchedule({
+                              startHour: Number(e.target.value),
+                            })
+                          }
+                        >
+                          {BACKUP_START_HOURS.map((h) => (
+                            <option key={h} value={h}>
+                              {formatHourWindow(h)}
+                            </option>
+                          ))}
+                        </SmartPortalSelect>
+                      </label>
+
+                      <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
+                        <span>Interval between copies</span>
+                        <SmartPortalSelect
+                          className={`${CLS_SELECT} h-[34px] min-w-[130px]`}
+                          value={
+                            backupSchedule.copiesPerDay <= 1
+                              ? 0
+                              : backupSchedule.intervalHours
+                          }
+                          disabled={
+                            isSectionLocked("security") ||
+                            isFieldLocked("security.backupPolicy") ||
+                            backupSchedule.copiesPerDay <= 1
+                          }
+                          onChange={(e) =>
+                            updateBackupSchedule({
+                              intervalHours: Number(e.target.value),
+                            })
+                          }
+                        >
+                          {backupSchedule.copiesPerDay <= 1 ? (
+                            <option value={0}>Not needed</option>
+                          ) : (
+                            getValidBackupIntervals(
+                              backupSchedule.copiesPerDay,
+                            ).map((h) => (
+                              <option key={h} value={h}>
+                                Every {h} {h === 1 ? "hour" : "hours"}
+                              </option>
+                            ))
+                          )}
+                        </SmartPortalSelect>
+                      </label>
+                    </div>
+
+                    <span className="text-[11.5px] leading-snug text-[#6b6b6b]">
+                      {backupSchedule.copiesPerDay > 1
+                        ? `Suggestion: ${backupSchedule.copiesPerDay} copies a day fit best every ${getBestBackupInterval(
+                            backupSchedule.copiesPerDay,
+                          )} hours. ${backupSchedule.copiesPerDay} copies × ${
+                            backupSchedule.retentionDays
+                          } days = ${
+                            backupSchedule.copiesPerDay *
+                            backupSchedule.retentionDays
+                          } restore points.`
+                        : `${
+                            backupSchedule.copiesPerDay *
+                            backupSchedule.retentionDays
+                          } restore points are kept (${backupSchedule.retentionDays} days, 1 copy per day).`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Row 4: Backup policy (Full Width, Clean Auto-Height) */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>Backup policy</div>
+                  <div
+                    className={`${CLS_VAL} items-start py-2 md:col-span-3 ${
+                      isFieldLocked("security.backupPolicy")
+                        ? "bg-[#f3f0ef] opacity-75"
+                        : ""
+                    }`}
+                  >
+                    <textarea
+                      className={`${CLS_TEXTAREA} whitespace-pre-wrap`}
+                      rows={Math.max(
+                        3,
+                        String(security.backupPolicy || "").split("\n").length,
+                      )}
+                      placeholder="e.g. Daily Backup, Retention: 7 days"
+                      value={security.backupPolicy}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.backupPolicy")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("backupPolicy", e.target.value)
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* Row 5: SSL / other add-ons | Service tenure + Required checkbox */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>SSL / other add-ons</div>
+                  <div
+                    className={`${CLS_VAL} ${isFieldLocked("security.sslAddons") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <input
+                      className={CLS_INPUT}
+                      value={security.sslAddons}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.sslAddons")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("sslAddons", e.target.value)
+                      }
+                    />
+                  </div>
+                  <div className={CLS_LABEL}>
+                    Service tenure
+                    {security.serviceTenureRequired !== false && (
+                      <span className="nocap ml-0.5 text-red-600">*</span>
+                    )}
+                  </div>
+                  <div
+                    data-err-key="security.serviceTenure"
+                    className={`${CLS_VAL} flex-wrap gap-2 ${
+                      errors["security.serviceTenure"]
+                        ? "bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                        : ""
+                    } ${isFieldLocked("security.serviceTenure") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <SmartPortalSelect
+                      className={CLS_SELECT}
+                      value={security.serviceTenure}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.serviceTenure")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("serviceTenure", e.target.value)
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option>Demo</option>
+                      <option>Monthly</option>
+                      <option>Quarterly</option>
+                      <option>Half-yearly</option>
+                      <option>Yearly</option>
+                    </SmartPortalSelect>
+                    <span className="ctl-print hidden font-semibold">
+                      {security.serviceTenure}
+                    </span>
+                    {!isSalesMode &&
+                      !salesCreateView &&
+                      !isSectionLocked("security") && (
+                        <label className="nocap inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#4a4a4a]">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 accent-dhs-red"
+                            checked={security.serviceTenureRequired !== false}
+                            onChange={(e) =>
+                              updateSecurity(
+                                "serviceTenureRequired",
+                                e.target.checked,
+                              )
+                            }
+                          />
+                          <span>Required</span>
+                        </label>
+                      )}
+                    {errors["security.serviceTenure"] && (
+                      <FieldError msg={errors["security.serviceTenure"]} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Row 6: Special notes */}
+                <div className="grid min-h-[44px] grid-cols-1 md:grid-cols-[150px_1fr_150px_1fr]">
+                  <div className={CLS_LABEL}>Special notes</div>
+                  <div
+                    className={`${CLS_VAL} md:col-span-3 ${isFieldLocked("security.specialNotes") ? "bg-[#f3f0ef] opacity-75" : ""}`}
+                  >
+                    <textarea
+                      className={CLS_TEXTAREA}
+                      rows={Math.max(
+                        1,
+                        String(security.specialNotes || "").split("\n").length,
+                      )}
+                      value={security.specialNotes}
+                      disabled={
+                        isSectionLocked("security") ||
+                        isFieldLocked("security.specialNotes")
+                      }
+                      onChange={(e) =>
+                        updateSecurity("specialNotes", e.target.value)
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Support Information */}
+            {!salesFilterActive && !salesCreateView && (
+              <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
                   <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      >
                         <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
                         <path d="M21 19a2 2 0 0 1-2 2h-1v-7h3zM3 19a2 2 0 0 0 2 2h1v-7H3z" />
                       </svg>
                     </span>
-                    <h2 className="m-0 text-[15px] font-bold">Support information</h2>
+                    <h2 className="m-0 text-[15px] font-bold">
+                      Support information
+                    </h2>
                   </div>
                   <div className="grid grid-cols-1 divide-y divide-dhs-border py-2 md:grid-cols-3 md:divide-x md:divide-y-0">
                     <div className="px-4 py-2">
-                      <div className="text-xs font-bold text-[#6b6b6b]">24×7 Support helpline</div>
-                      <div className="mt-0.5 text-sm font-bold text-dhs-dark">+91 8069880300</div>
+                      <div className="text-xs font-bold text-[#6b6b6b]">
+                        24×7 Support helpline
+                      </div>
+                      <div className="mt-0.5 text-sm font-bold text-dhs-dark">
+                        +91 8069880300
+                      </div>
                     </div>
                     <div className="px-4 py-2">
-                      <div className="text-xs font-bold text-[#6b6b6b]">Support email</div>
+                      <div className="text-xs font-bold text-[#6b6b6b]">
+                        Support email
+                      </div>
                       <div className="mt-0.5 text-sm font-bold text-dhs-dark">
                         helpdesk@dhscloudservices.com
                       </div>
                     </div>
                     <div className="px-4 py-2">
-                      <div className="text-xs font-bold text-[#6b6b6b]">Support process</div>
+                      <div className="text-xs font-bold text-[#6b6b6b]">
+                        Support process
+                      </div>
                       <div className="mt-0.5 text-sm font-bold text-dhs-dark">
                         Raise a support ticket
                       </div>
@@ -4617,17 +5771,34 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
                   <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      >
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                         <path d="M14 2v6h6M8 13h8M8 17h8" />
                       </svg>
                     </span>
-                    <h2 className="m-0 text-[15px] font-bold">4. Steps to raise a support ticket</h2>
+                    <h2 className="m-0 text-[15px] font-bold">
+                      4. Steps to raise a support ticket
+                    </h2>
                   </div>
                   <div className="grid grid-cols-1 divide-y divide-dhs-border p-2 md:grid-cols-4 md:divide-x md:divide-y-0">
                     {[
-                      ["1", "Contact us", "Call or email our 24×7 Support Team."],
-                      ["2", "Share details", "Note the ticket number we send you for reference."],
+                      [
+                        "1",
+                        "Contact us",
+                        "Call or email our 24×7 Support Team.",
+                      ],
+                      [
+                        "2",
+                        "Share details",
+                        "Note the ticket number we send you for reference.",
+                      ],
                       [
                         "3",
                         "Get ticket number",
@@ -4646,7 +5817,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           </span>
                           <b className="text-[13px] text-dhs-dark">{title}</b>
                         </div>
-                        <div className="text-xs leading-relaxed text-[#4a4a4a]">{desc}</div>
+                        <div className="text-xs leading-relaxed text-[#4a4a4a]">
+                          {desc}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -4656,12 +5829,21 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
                   <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      >
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                         <path d="m9 12 2 2 4-4" />
                       </svg>
                     </span>
-                    <h2 className="m-0 text-[15px] font-bold">5. Escalation matrix</h2>
+                    <h2 className="m-0 text-[15px] font-bold">
+                      5. Escalation matrix
+                    </h2>
                   </div>
                   <div className="overflow-x-auto">
                     <div className="min-w-[600px]">
@@ -4678,9 +5860,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                             i % 2 === 0 ? "bg-dhs-label" : "bg-white"
                           }`}
                         >
-                          <div className="font-extrabold text-dhs-red">{row.level}</div>
+                          <div className="font-extrabold text-dhs-red">
+                            {row.level}
+                          </div>
                           <div>
-                            <div className="font-medium text-dhs-dark">{row.name}</div>
+                            <div className="font-medium text-dhs-dark">
+                              {row.name}
+                            </div>
                             {row.telegram && (
                               <a
                                 href={row.telegram}
@@ -4700,81 +5886,128 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     </div>
                   </div>
                 </div>
-                </>
-                )}
               </>
-            ),
+            )}
+          </>
+        ),
       });
     }
 
     // Page 4: Customer Acceptance & Password Policy
-    if (!salesCreateView && (!salesFilterActive || isSectionShared(activeEditable, "acceptance"))) {
+    if (
+      !salesCreateView &&
+      (!salesFilterActive || isSectionShared(activeEditable, "acceptance"))
+    ) {
       visiblePages.push({
-            key: "page-acceptance",
-            content: (
-              <>
-                <div className={sectionWrapCls("acceptance")}>
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
-                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="m9 12 2 2 4-4" />
-                      </svg>
-                    </span>
-                    <h2 className="m-0 text-[15px] font-bold">6. Customer acceptance</h2>
-                    {renderSectionControls({
-                      secKey: "acceptance",
-                      onResetSec: () =>
-                        setReport((r) => ({
-                          ...r,
-                          acceptance: createInitialReport().acceptance,
-                        })),
-                    })}
-                  </div>
+        key: "page-acceptance",
+        content: (
+          <>
+            <div className={sectionWrapCls("acceptance")}>
+              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <h2 className="m-0 text-[15px] font-bold">
+                  6. Customer acceptance
+                </h2>
+                {renderSectionControls({
+                  secKey: "acceptance",
+                  onResetSec: () =>
+                    setReport((r) => ({
+                      ...r,
+                      acceptance: createInitialReport().acceptance,
+                    })),
+                })}
+              </div>
 
-                  <div className="flex flex-col gap-3.5 p-3.5">
-                    <div className="rounded-xl border border-dhs-border bg-[#f6f1f0] px-4 py-3.5 text-[13px] italic leading-relaxed text-[#4a4a4a]">
-                      The above Virtual Machine and associated services have been delivered as per
-                      the agreed configuration. The customer confirms that the delivered service
-                      has been received and the access/connectivity has been checked to the extent
-                      applicable at the time of delivery.
+              <div className="flex flex-col gap-3.5 p-3.5">
+                <div className="rounded-xl border border-dhs-border bg-[#f6f1f0] px-4 py-3.5 text-[13px] italic leading-relaxed text-[#4a4a4a]">
+                  The above Virtual Machine and associated services have been
+                  delivered as per the agreed configuration. The customer
+                  confirms that the delivered service has been received and the
+                  access/connectivity has been checked to the extent applicable
+                  at the time of delivery.
+                </div>
+
+                <div className="flex flex-col items-start gap-4 md:flex-row">
+                  <div
+                    className={`w-full flex-none md:w-[380px] ${
+                      options.hideRepIfEmpty && isRepEmpty ? "dhs-rep-hide" : ""
+                    }`}
+                  >
+                    <div className="flex h-[38px] items-center justify-center gap-1.5 rounded-t-[10px] bg-dhs-dark text-white">
+                      <h2 className="m-0 text-[13px] font-bold tracking-wide">
+                        DHS REPRESENTATIVE
+                      </h2>
+                      <span className="nocap rounded bg-rose-500/25 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-200 ring-1 ring-rose-400/40">
+                        REQUIRED *
+                      </span>
                     </div>
-
-                    <div className="flex flex-col items-start gap-4 md:flex-row">
-                      <div
-                        className={`w-full flex-none md:w-[380px] ${
-                          options.hideRepIfEmpty && isRepEmpty ? "dhs-rep-hide" : ""
-                        }`}
-                      >
-                        <div className="flex h-[38px] items-center justify-center rounded-t-[10px] bg-dhs-dark text-white">
-                          <h2 className="m-0 text-[13px] font-bold tracking-wide">
-                            DHS REPRESENTATIVE
-                          </h2>
+                    <div className="rounded-b-[10px] border border-t-0 border-dhs-border p-3">
+                      <div data-err-key="acceptance.representativeName">
+                        <div className="text-xs font-bold text-[#6b6b6b]">
+                          DHS Representative:
+                          <span className="nocap ml-0.5 text-red-600">*</span>
                         </div>
-                        <div className="rounded-b-[10px] border border-t-0 border-dhs-border p-3">
-                          <div className="text-xs font-bold text-[#6b6b6b]">
-                            DHS Representative:
-                          </div>
-                          <div className={isFieldLocked("acceptance.representativeName") ? "rounded bg-[#f3f0ef] opacity-75" : ""}>
-                            <input
-                              className={CLS_INPUT}
-                              placeholder="Representative Name"
-                              value={acceptance.representativeName}
-                              disabled={isSectionLocked("acceptance") || isFieldLocked("acceptance.representativeName")}
-                              onChange={(e) => updateAcceptance("representativeName", e.target.value)}
-                            />
-                          </div>
+                        <div
+                          className={`${
+                            errors["acceptance.representativeName"]
+                              ? "rounded bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                              : isFieldLocked("acceptance.representativeName")
+                                ? "rounded bg-[#f3f0ef] opacity-75"
+                                : ""
+                          }`}
+                        >
+                          <input
+                            className={CLS_INPUT}
+                            placeholder="Representative Name"
+                            value={acceptance.representativeName}
+                            disabled={
+                              isSectionLocked("acceptance") ||
+                              isFieldLocked("acceptance.representativeName")
+                            }
+                            onChange={(e) =>
+                              updateAcceptance(
+                                "representativeName",
+                                e.target.value,
+                              )
+                            }
+                          />
+                        </div>
+                        {errors["acceptance.representativeName"] && (
+                          <FieldError
+                            msg={errors["acceptance.representativeName"]}
+                          />
+                        )}
+                      </div>
 
-                          <div className="mt-2.5 mb-1.5 flex items-center justify-between">
-                            <span className="text-xs font-bold text-[#6b6b6b]">
-                              Signature:
-                              <span className="nocap ml-1.5 font-normal text-[10.5px] text-gray-400">
-                                (Export only &middot; not saved in DB)
-                              </span>
+                      <div data-err-key="acceptance.signatureDataUrl">
+                        <div className="mt-2.5 mb-1.5 flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#6b6b6b]">
+                            Signature:
+                            <span className="nocap ml-0.5 text-red-600">*</span>
+                            <span className="nocap ml-1.5 font-normal text-[10.5px] text-gray-400">
+                              (Export only &middot; not saved in DB)
                             </span>
-                            {!isSectionLocked("acceptance") && !isFieldLocked("acceptance.signatureDataUrl") && (
+                          </span>
+                          {!isSectionLocked("acceptance") &&
+                            !isFieldLocked("acceptance.signatureDataUrl") && (
                               <span className="nocap flex gap-1.5">
-                                <button type="button" className={CLS_SMALL_BTN} onClick={clearSig}>
+                                <button
+                                  type="button"
+                                  className={CLS_SMALL_BTN}
+                                  onClick={clearSig}
+                                >
                                   Clear
                                 </button>
                                 <button
@@ -4793,84 +6026,127 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                                 />
                               </span>
                             )}
-                          </div>
+                        </div>
 
-                          <div className={`h-[130px] w-full overflow-hidden rounded-lg border border-[#d9d2d0] ${
-                            isFieldLocked("acceptance.signatureDataUrl") ? "bg-[#f3f0ef] opacity-75" : "bg-white"
-                          }`}>
-                            {isOffscreen ? (
-                              acceptance.signatureDataUrl ? (
-                                <img
-                                  src={acceptance.signatureDataUrl}
-                                  alt="DHS Representative Signature"
-                                  className="block h-[130px] w-full object-contain"
-                                />
-                              ) : null
-                            ) : (
-                              <canvas
-                                ref={sigCanvasRef}
-                                width={360}
-                                height={130}
-                                className={`block h-[130px] w-full touch-none ${
-                                  isSectionLocked("acceptance") || isFieldLocked("acceptance.signatureDataUrl")
-                                    ? "cursor-not-allowed"
-                                    : "cursor-crosshair"
-                                }`}
-                                onMouseDown={startSigDraw}
-                                onMouseMove={moveSigDraw}
-                                onMouseUp={endSigDraw}
-                                onMouseLeave={endSigDraw}
-                                onTouchStart={startSigDraw}
-                                onTouchMove={moveSigDraw}
-                                onTouchEnd={endSigDraw}
+                        <div
+                          className={`h-[130px] w-full overflow-hidden rounded-lg border ${
+                            errors["acceptance.signatureDataUrl"]
+                              ? "border-rose-500 bg-rose-50/30"
+                              : isFieldLocked("acceptance.signatureDataUrl")
+                                ? "border-[#d9d2d0] bg-[#f3f0ef] opacity-75"
+                                : "border-[#d9d2d0] bg-white"
+                          }`}
+                        >
+                          {isOffscreen ? (
+                            acceptance.signatureDataUrl ? (
+                              <img
+                                src={acceptance.signatureDataUrl}
+                                alt="DHS Representative Signature"
+                                className="block h-[130px] w-full object-contain"
                               />
-                            )}
-                          </div>
+                            ) : null
+                          ) : (
+                            <canvas
+                              ref={sigCanvasRef}
+                              width={360}
+                              height={130}
+                              className={`block h-[130px] w-full touch-none ${
+                                isSectionLocked("acceptance") ||
+                                isFieldLocked("acceptance.signatureDataUrl")
+                                  ? "cursor-not-allowed"
+                                  : "cursor-crosshair"
+                              }`}
+                              onMouseDown={startSigDraw}
+                              onMouseMove={moveSigDraw}
+                              onMouseUp={endSigDraw}
+                              onMouseLeave={endSigDraw}
+                              onTouchStart={startSigDraw}
+                              onTouchMove={moveSigDraw}
+                              onTouchEnd={endSigDraw}
+                            />
+                          )}
+                        </div>
+                        {errors["acceptance.signatureDataUrl"] && (
+                          <FieldError
+                            msg={errors["acceptance.signatureDataUrl"]}
+                          />
+                        )}
+                      </div>
 
-                          <div className="mt-2.5 mb-1 text-xs font-bold text-[#6b6b6b]">Date:</div>
+                      <div data-err-key="acceptance.date">
+                        <div className="mt-2.5 mb-1 text-xs font-bold text-[#6b6b6b]">
+                          Date:
+                          <span className="nocap ml-0.5 text-red-600">*</span>
+                        </div>
+                        <div
+                          className={
+                            errors["acceptance.date"]
+                              ? "rounded bg-rose-50/45 shadow-[inset_3px_0_0_#e11d48]"
+                              : ""
+                          }
+                        >
                           <DatePicker
                             value={acceptance.date}
                             placeholder="Select acceptance date"
-                            disabled={isSectionLocked("acceptance") || isFieldLocked("acceptance.date")}
+                            disabled={
+                              isSectionLocked("acceptance") ||
+                              isFieldLocked("acceptance.date")
+                            }
                             onChange={(val) => updateAcceptance("date", val)}
                           />
-                          <span className="ctl-print hidden font-semibold">{formatIsoToDisplay(acceptance.date)}</span>
                         </div>
-                      </div>
-
-                      <div className="flex flex-1 items-center gap-3.5 rounded-xl border border-[#f3b9b2] bg-[#fdecea] p-4 text-[13px] leading-relaxed text-[#4a1d18]">
-                        <svg
-                          width="32"
-                          height="32"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="#B42318"
-                          strokeWidth="1.8"
-                          className="shrink-0"
-                        >
-                          <circle cx="12" cy="12" r="10" />
-                          <path d="M12 6v6l4 2" />
-                        </svg>
-                        <div className="w-px self-stretch bg-[#eba79f]" />
-                        <div>
-                          <b className="text-sm text-[#b42318]">Important note</b>
-                          <br />
-                          If we do not receive any concerns or discrepancies from your end within{" "}
-                          <b className="text-[15px] text-[#b42318]">24 hours</b> of this email, the
-                          service delivery will be considered accepted and completed.
-                        </div>
+                        <span className="ctl-print hidden font-semibold">
+                          {formatIsoToDisplay(acceptance.date)}
+                        </span>
+                        {errors["acceptance.date"] && (
+                          <FieldError msg={errors["acceptance.date"]} />
+                        )}
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Password Policy Recommendation */}
-                {!salesFilterActive && (
-                <>
+                  <div className="flex flex-1 items-center gap-3.5 rounded-xl border border-[#f3b9b2] bg-[#fdecea] p-4 text-[13px] leading-relaxed text-[#4a1d18]">
+                    <svg
+                      width="32"
+                      height="32"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#B42318"
+                      strokeWidth="1.8"
+                      className="shrink-0"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 6v6l4 2" />
+                    </svg>
+                    <div className="w-px self-stretch bg-[#eba79f]" />
+                    <div>
+                      <b className="text-sm text-[#b42318]">Important note</b>
+                      <br />
+                      If we do not receive any concerns or discrepancies from
+                      your end within{" "}
+                      <b className="text-[15px] text-[#b42318]">24 hours</b> of
+                      this email, the service delivery will be considered
+                      accepted and completed.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Password Policy Recommendation */}
+            {!salesFilterActive && (
+              <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
                   <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      >
                         <rect x="4" y="11" width="16" height="10" rx="2" />
                         <path d="M8 11V7a4 4 0 0 1 8 0v4" />
                       </svg>
@@ -4881,13 +6157,18 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   </div>
                   <div className="bg-[#fff8e8] px-4 py-3.5 text-[13px]">
                     <b className="text-dhs-dark">
-                      To maintain strong security on your server, we recommend the following
-                      password policy:
+                      To maintain strong security on your server, we recommend
+                      the following password policy:
                     </b>
                     <div className="mt-2 space-y-2">
                       {PASSWORD_POLICY_ITEMS.map(([k, v]) => (
-                        <div key={k} className="flex flex-col gap-0.5 leading-snug sm:flex-row sm:gap-2.5">
-                          <b className="shrink-0 text-dhs-dark sm:w-[175px]">&bull; {k}</b>
+                        <div
+                          key={k}
+                          className="flex flex-col gap-0.5 leading-snug sm:flex-row sm:gap-2.5"
+                        >
+                          <b className="shrink-0 text-dhs-dark sm:w-[175px]">
+                            &bull; {k}
+                          </b>
                           <span>{v}</span>
                         </div>
                       ))}
@@ -4896,113 +6177,129 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 </div>
 
                 <div className="-mt-2 text-xs italic text-[#6b6b6b]">
-                  DHS Cloud is not responsible for any security breach resulting from weak or
-                  improperly managed passwords.
+                  DHS Cloud is not responsible for any security breach resulting
+                  from weak or improperly managed passwords.
                 </div>
-                </>
-                )}
               </>
-            ),
+            )}
+          </>
+        ),
       });
     }
 
     // Page 5: Do's & Don'ts + Closing Footer (Hidden in Sales View — only shared editable sections appear)
     if (!salesFilterActive && !salesCreateView) {
       visiblePages.push({
-            key: "page-dosdonts",
-            content: (
-              <>
-                <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
-                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                        <path d="m9 12 2 2 4-4" />
-                      </svg>
-                    </span>
-                    <h2 className="m-0 text-[15px] font-bold">
-                      8. Do&apos;s &amp; Don&apos;ts for improved server security health
-                    </h2>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3.5 p-3.5 md:grid-cols-2">
-                    <div className="rounded-[10px] border border-[#a8dfc0] bg-[#f0faf4] p-4 text-[13px] leading-snug text-[#14532d]">
-                      <b className="text-sm tracking-[2px]">&#10003; DO&apos;S</b>
-                      <div className="mt-2.5 space-y-2">
-                        {DOS_LIST.map((item) => (
-                          <div key={item} className="flex gap-2">
-                            <span>&bull;</span>
-                            <span>{item}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="rounded-[10px] border border-[#f3b9b2] bg-[#fff1f0] p-4 text-[13px] leading-snug text-[#7f1d1d]">
-                      <b className="text-sm tracking-[2px]">&#10007; DON&apos;TS</b>
-                      <div className="mt-2.5 space-y-2">
-                        {DONTS_LIST.map((item) => (
-                          <div key={item} className="flex gap-2">
-                            <span>&bull;</span>
-                            <span>{item}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="-mt-2 text-xs italic text-[#6b6b6b]">
-                  Following these practices significantly reduces the risk of security incidents.
-                  DHS Cloud recommends periodic security audits for all hosted VMs.
-                </div>
-
-                <div className="px-1 text-sm italic text-dhs-dark">
-                  Thank you once again for trusting DHS Cloud Services. We look forward to
-                  providing you with a reliable and seamless hosting experience.
-                </div>
-
-                <div className="relative flex min-h-[140px] flex-col items-start gap-4 overflow-hidden rounded-xl bg-dhs-dark px-6 py-5 text-white md:flex-row md:items-center md:gap-6">
+        key: "page-dosdonts",
+        content: (
+          <>
+            <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
+              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                   <svg
-                    width="752"
-                    height="140"
-                    viewBox="0 0 752 140"
-                    className="pointer-events-none absolute left-0 top-0 hidden md:block"
-                    aria-hidden="true"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
                   >
-                    <polygon points="640,140 700,0 752,0 752,140" fill="#D2462A" />
-                    <polygon points="626,140 640,140 700,0 686,0" fill="#fff" opacity="0.18" />
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <path d="m9 12 2 2 4-4" />
                   </svg>
+                </span>
+                <h2 className="m-0 text-[15px] font-bold">
+                  8. Do&apos;s &amp; Don&apos;ts for improved server security
+                  health
+                </h2>
+              </div>
 
-                  <div className="relative z-10">
-                    <span className="text-xs text-[#bdbdbd]">Best Regards,</span>
-                    <br />
-                    <b className="text-xl">DHS Cloud Services</b>
-                  </div>
-
-                  <div className="relative z-10 hidden h-[84px] w-px bg-[#555555] md:block" />
-
-                  <div className="relative z-10 flex flex-col gap-1.5 text-[13px]">
-                    <span>helpdesk@dhscloudservices.com</span>
-                    <span>+91 8069880300</span>
-                    <a
-                      href="https://web.telegram.org/k/#@dhscloudsupportbot"
-                      data-link="https://web.telegram.org/k/#@dhscloudsupportbot"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-white hover:underline"
-                    >
-                      Telegram: @dhscloudsupportbot
-                    </a>
-                  </div>
-
-                  <div className="relative z-10 md:ml-auto md:text-right">
-                    <div className="text-xl font-bold italic">Happy Hosting!</div>
-                    <div className="mt-1.5 text-[11px] tracking-[2px]">— DHS CLOUD SERVICES —</div>
+              <div className="grid grid-cols-1 gap-3.5 p-3.5 md:grid-cols-2">
+                <div className="rounded-[10px] border border-[#a8dfc0] bg-[#f0faf4] p-4 text-[13px] leading-snug text-[#14532d]">
+                  <b className="text-sm tracking-[2px]">&#10003; DO&apos;S</b>
+                  <div className="mt-2.5 space-y-2">
+                    {DOS_LIST.map((item) => (
+                      <div key={item} className="flex gap-2">
+                        <span>&bull;</span>
+                        <span>{item}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              </>
-            ),
+
+                <div className="rounded-[10px] border border-[#f3b9b2] bg-[#fff1f0] p-4 text-[13px] leading-snug text-[#7f1d1d]">
+                  <b className="text-sm tracking-[2px]">&#10007; DON&apos;TS</b>
+                  <div className="mt-2.5 space-y-2">
+                    {DONTS_LIST.map((item) => (
+                      <div key={item} className="flex gap-2">
+                        <span>&bull;</span>
+                        <span>{item}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="-mt-2 text-xs italic text-[#6b6b6b]">
+              Following these practices significantly reduces the risk of
+              security incidents. DHS Cloud recommends periodic security audits
+              for all hosted VMs.
+            </div>
+
+            <div className="px-1 text-sm italic text-dhs-dark">
+              Thank you once again for trusting DHS Cloud Services. We look
+              forward to providing you with a reliable and seamless hosting
+              experience.
+            </div>
+
+            <div className="relative flex min-h-[140px] flex-col items-start gap-4 overflow-hidden rounded-xl bg-dhs-dark px-6 py-5 text-white md:flex-row md:items-center md:gap-6">
+              <svg
+                width="752"
+                height="140"
+                viewBox="0 0 752 140"
+                className="pointer-events-none absolute left-0 top-0 hidden md:block"
+                aria-hidden="true"
+              >
+                <polygon points="640,140 700,0 752,0 752,140" fill="#D2462A" />
+                <polygon
+                  points="626,140 640,140 700,0 686,0"
+                  fill="#fff"
+                  opacity="0.18"
+                />
+              </svg>
+
+              <div className="relative z-10">
+                <span className="text-xs text-[#bdbdbd]">Best Regards,</span>
+                <br />
+                <b className="text-xl">DHS Cloud Services</b>
+              </div>
+
+              <div className="relative z-10 hidden h-[84px] w-px bg-[#555555] md:block" />
+
+              <div className="relative z-10 flex flex-col gap-1.5 text-[13px]">
+                <span>helpdesk@dhscloudservices.com</span>
+                <span>+91 8069880300</span>
+                <a
+                  href="https://web.telegram.org/k/#@dhscloudsupportbot"
+                  data-link="https://web.telegram.org/k/#@dhscloudsupportbot"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-white hover:underline"
+                >
+                  Telegram: @dhscloudsupportbot
+                </a>
+              </div>
+
+              <div className="relative z-10 md:ml-auto md:text-right">
+                <div className="text-xl font-bold italic">Happy Hosting!</div>
+                <div className="mt-1.5 text-[11px] tracking-[2px]">
+                  — DHS CLOUD SERVICES —
+                </div>
+              </div>
+            </div>
+          </>
+        ),
       });
     }
 
@@ -5013,8 +6310,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             No Sections Shared on This Link
           </h3>
           <p className="mt-2 mb-0 text-xs leading-relaxed text-amber-800">
-            Admin has not enabled any section or VM for editing on this Sales link. Please contact
-            the Admin to share the required section(s).
+            Admin has not enabled any section or VM for editing on this Sales
+            link. Please contact the Admin to share the required section(s).
           </p>
         </div>
       );
@@ -5029,7 +6326,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             isFirstPage: idx === 0,
             pageNumber: idx + 1,
             pageTotal: dynamicTotal,
-          })
+          }),
         )}
       </>
     );
@@ -5185,23 +6482,23 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     {isSalesCreateMode
                       ? "DHS Sales"
                       : isSalesMode
-                      ? "DHS Sales View"
-                      : "DHS Portal"}
+                        ? "DHS Sales View"
+                        : "DHS Portal"}
                   </span>
                   <span
                     className={`hidden rounded-md px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-wider sm:inline-flex ${
                       isSalesCreateMode || isSalesMode
                         ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/25"
                         : isSuperUser
-                        ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/25"
-                        : "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/25"
+                          ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/25"
+                          : "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/25"
                     }`}
                   >
                     {isSalesCreateMode || isSalesMode
                       ? "VM Request"
                       : isSuperUser
-                      ? "Super Admin"
-                      : "Admin"}
+                        ? "Super Admin"
+                        : "Admin"}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -5218,7 +6515,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           setDbStatus(h?.ok ? "online" : "offline");
                           notify(
                             h?.ok ? "System online." : "System offline.",
-                            h?.ok ? "ok" : "err"
+                            h?.ok ? "ok" : "err",
                           );
                         } else {
                           await refreshRecords();
@@ -5242,8 +6539,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                           dbStatus === "online"
                             ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
                             : dbStatus === "offline"
-                            ? "bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]"
-                            : "bg-amber-400 animate-pulse"
+                              ? "bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]"
+                              : "bg-amber-400 animate-pulse"
                         }`}
                       />
                     )}
@@ -5251,10 +6548,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       {dbChecking
                         ? "Checking DB..."
                         : dbStatus === "online"
-                        ? "DB Connected"
-                        : dbStatus === "offline"
-                        ? "DB Offline"
-                        : "Connecting..."}
+                          ? "DB Connected"
+                          : dbStatus === "offline"
+                            ? "DB Offline"
+                            : "Connecting..."}
                     </span>
                   </button>
                 </div>
@@ -5273,7 +6570,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 {report.id && report.status && (
                   <span
                     className={`rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide ${statusChipCls(
-                      report.status
+                      report.status,
                     )}`}
                   >
                     {report.status.replace("_", " ")}
@@ -5295,7 +6592,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <div className="hidden items-center gap-1.5 border-r border-white/10 pr-2.5 md:flex">
                 <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                 <span className="text-[11px] font-bold tracking-wide text-emerald-200">
-                  {report.vms.length} {report.vms.length === 1 ? "VM" : "VMs"} Ready
+                  {report.vms.length} {report.vms.length === 1 ? "VM" : "VMs"}{" "}
+                  Ready
                 </span>
               </div>
               <button
@@ -5362,7 +6660,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                       : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
                   onClick={(e) => {
-                    const opening = !(showAdminModal && adminInitialTab !== "users");
+                    const opening = !(
+                      showAdminModal && adminInitialTab !== "users"
+                    );
                     if (opening) {
                       captureModalOrigin(e);
                       closeAllModals(true);
@@ -5418,8 +6718,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     activeModal === "notifications"
                       ? "bg-purple-600 text-white shadow-xs"
                       : unreadNotificationCount > 0
-                      ? "bg-purple-500/20 text-purple-200 hover:bg-purple-600 hover:text-white"
-                      : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
+                        ? "bg-purple-500/20 text-purple-200 hover:bg-purple-600 hover:text-white"
+                        : "text-gray-400 hover:bg-white/[0.07] hover:text-white"
                   }`}
                   onClick={(e) => {
                     const opening = activeModal !== "notifications";
@@ -5438,10 +6738,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   {totalAlertCount > 0 && (
                     <span
                       className={`inline-flex min-w-[16px] items-center justify-center rounded-full px-1 py-0.5 text-[9.5px] font-extrabold leading-none text-white ${
-                        unreadNotificationCount > 0 ? "bg-dhs-red animate-pulse" : "bg-purple-600"
+                        unreadNotificationCount > 0
+                          ? "bg-dhs-red animate-pulse"
+                          : "bg-purple-600"
                       }`}
                     >
-                      {unreadNotificationCount > 0 ? unreadNotificationCount : totalAlertCount}
+                      {unreadNotificationCount > 0
+                        ? unreadNotificationCount
+                        : totalAlertCount}
                     </span>
                   )}
                 </button>
@@ -5522,7 +6826,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 <span>🔔</span>
                 {totalAlertCount > 0 && (
                   <span className="ml-1 inline-flex min-w-[16px] items-center justify-center rounded-full bg-dhs-red px-1 text-[10px] font-extrabold text-white">
-                    {unreadNotificationCount > 0 ? unreadNotificationCount : totalAlertCount}
+                    {unreadNotificationCount > 0
+                      ? unreadNotificationCount
+                      : totalAlertCount}
                   </span>
                 )}
               </button>
@@ -5537,7 +6843,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     : "border-white/10 bg-white/[0.06]"
                 }`}
                 onClick={() =>
-                  setActiveModal((cur) => (cur === "mobile-menu" ? null : "mobile-menu"))
+                  setActiveModal((cur) =>
+                    cur === "mobile-menu" ? null : "mobile-menu",
+                  )
                 }
               >
                 Menu ☰
@@ -5562,136 +6870,158 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   }
                 }}
               >
-                {exporting ? <Spinner className="h-3.5 w-3.5" /> : <span>⚙</span>}
+                {exporting ? (
+                  <Spinner className="h-3.5 w-3.5" />
+                ) : (
+                  <span>⚙</span>
+                )}
                 <span className="hidden sm:inline">
                   {exporting ? "Exporting..." : "Export"}
                 </span>
               </button>
             )}
 
-            {!isSalesMode && adminUser && (() => {
-              const ownerEmail = String(
-                import.meta.env.VITE_OWNER_EMAIL || "tshubhamucem@gmail.com"
-              )
-                .trim()
-                .toLowerCase();
-              const isOwnerUser = Boolean(
-                adminUser?.isPrimarySuperAdmin ||
-                  String(adminUser?.email || "").trim().toLowerCase() === ownerEmail
-              );
-              const genericOwnerSet = new Set([
-                "project owner",
-                "project_owner",
-                "owner",
-                "super admin",
-                "super_admin",
-                "super_user",
-                "admin",
-              ]);
-              const envOwnerName = String(import.meta.env.VITE_OWNER_NAME || "").trim();
-              const rawCandidates = [
-                adminUser?.name,
-                adminUser?.fullName,
-                adminUser?.username,
-              ];
-              let headerDisplayName = "";
-              for (const c of rawCandidates) {
-                const clean = String(c || "").trim();
-                if (!clean) continue;
-                if (isOwnerUser && genericOwnerSet.has(clean.toLowerCase())) continue;
-                headerDisplayName = clean;
-                break;
-              }
-              if (!headerDisplayName) {
-                headerDisplayName = isOwnerUser
-                  ? envOwnerName && !genericOwnerSet.has(envOwnerName.toLowerCase())
-                    ? envOwnerName
-                    : "Shubham"
-                  : adminUser?.email || "User";
-              }
-              const headerInitial = headerDisplayName.trim().slice(0, 1).toUpperCase() || "U";
-              const roleLabel = isOwnerUser
-                ? "Owner · Primary Super Admin"
-                : isSuperUser
-                ? "Super Admin"
-                : isSalesCreateMode
-                ? "Sales Team"
-                : "System Admin";
+            {!isSalesMode &&
+              adminUser &&
+              (() => {
+                const ownerEmail = String(
+                  import.meta.env.VITE_OWNER_EMAIL || "tshubhamucem@gmail.com",
+                )
+                  .trim()
+                  .toLowerCase();
+                const isOwnerUser = Boolean(
+                  adminUser?.isPrimarySuperAdmin ||
+                  String(adminUser?.email || "")
+                    .trim()
+                    .toLowerCase() === ownerEmail,
+                );
+                const genericOwnerSet = new Set([
+                  "project owner",
+                  "project_owner",
+                  "owner",
+                  "super admin",
+                  "super_admin",
+                  "super_user",
+                  "admin",
+                ]);
+                const envOwnerName = String(
+                  import.meta.env.VITE_OWNER_NAME || "",
+                ).trim();
+                const rawCandidates = [
+                  adminUser?.name,
+                  adminUser?.fullName,
+                  adminUser?.username,
+                ];
+                let headerDisplayName = "";
+                for (const c of rawCandidates) {
+                  const clean = String(c || "").trim();
+                  if (!clean) continue;
+                  if (isOwnerUser && genericOwnerSet.has(clean.toLowerCase()))
+                    continue;
+                  headerDisplayName = clean;
+                  break;
+                }
+                if (!headerDisplayName) {
+                  headerDisplayName = isOwnerUser
+                    ? envOwnerName &&
+                      !genericOwnerSet.has(envOwnerName.toLowerCase())
+                      ? envOwnerName
+                      : "Shubham"
+                    : adminUser?.email || "User";
+                }
+                const headerInitial =
+                  headerDisplayName.trim().slice(0, 1).toUpperCase() || "U";
+                const roleLabel = isOwnerUser
+                  ? "Owner · Primary Super Admin"
+                  : isSuperUser
+                    ? "Super Admin"
+                    : isSalesCreateMode
+                      ? "Sales Team"
+                      : "System Admin";
 
-              return (
-                <div
-                  className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-2 transition ${
-                    isOwnerUser
-                      ? "border-amber-400/55 bg-gradient-to-r from-[#1c1508] via-[#2b1f0b] to-[#171209] shadow-[0_0_16px_rgba(245,158,11,0.22)] ring-1 ring-amber-300/20"
-                      : isSalesCreateMode
-                      ? "border-emerald-400/25 bg-emerald-500/10"
-                      : isSuperUser
-                      ? "border-amber-400/30 bg-white/[0.06]"
-                      : "border-white/10 bg-white/[0.05]"
-                  }`}
-                  title={`${headerDisplayName} (${roleLabel})`}
-                >
+                return (
                   <div
-                    className={`relative flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full text-[11px] font-black leading-none shadow-xs ${
+                    className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-2 transition ${
                       isOwnerUser
-                        ? "bg-gradient-to-br from-amber-200 via-amber-400 to-orange-500 text-[#1b1102] ring-2 ring-amber-300/70 shadow-[0_0_10px_rgba(251,191,36,0.45)]"
+                        ? "border-amber-400/55 bg-gradient-to-r from-[#1c1508] via-[#2b1f0b] to-[#171209] shadow-[0_0_16px_rgba(245,158,11,0.22)] ring-1 ring-amber-300/20"
                         : isSalesCreateMode
-                        ? "bg-emerald-600 text-white"
-                        : isSuperUser
-                        ? "bg-gradient-to-br from-dhs-red to-amber-500 text-white ring-1 ring-amber-300/40"
-                        : "bg-dhs-red text-white"
+                          ? "border-emerald-400/25 bg-emerald-500/10"
+                          : isSuperUser
+                            ? "border-amber-400/30 bg-white/[0.06]"
+                            : "border-white/10 bg-white/[0.05]"
                     }`}
+                    title={`${headerDisplayName} (${roleLabel})`}
                   >
-                    <span>{headerInitial}</span>
-                    {isOwnerUser && (
+                    <div
+                      className={`relative flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full text-[11px] font-black leading-none shadow-xs ${
+                        isOwnerUser
+                          ? "bg-gradient-to-br from-amber-200 via-amber-400 to-orange-500 text-[#1b1102] ring-2 ring-amber-300/70 shadow-[0_0_10px_rgba(251,191,36,0.45)]"
+                          : isSalesCreateMode
+                            ? "bg-emerald-600 text-white"
+                            : isSuperUser
+                              ? "bg-gradient-to-br from-dhs-red to-amber-500 text-white ring-1 ring-amber-300/40"
+                              : "bg-dhs-red text-white"
+                      }`}
+                    >
+                      <span>{headerInitial}</span>
+                      {isOwnerUser && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#18130a] ring-1 ring-amber-300/80 shadow-xs"
+                        >
+                          <svg
+                            className="h-2.5 w-2.5 text-amber-300"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm14 3a1 1 0 01-1 1H6a1 1 0 01-1-1v-1h14v1z" />
+                          </svg>
+                        </span>
+                      )}
+                    </div>
+                    <div className="hidden items-center gap-1.5 lg:flex">
                       <span
-                        aria-hidden="true"
-                        className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#18130a] ring-1 ring-amber-300/80 shadow-xs"
+                        className={`max-w-[115px] truncate text-[11.5px] font-extrabold ${
+                          isOwnerUser ? "text-amber-50" : "text-gray-100"
+                        }`}
                       >
-                        <svg className="h-2.5 w-2.5 text-amber-300" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm14 3a1 1 0 01-1 1H6a1 1 0 01-1-1v-1h14v1z" />
-                        </svg>
+                        {headerDisplayName}
                       </span>
+                      {isOwnerUser ? (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-1.5 py-[1.5px] text-[8.5px] font-black uppercase tracking-[0.08em] text-[#1c1204] shadow-xs">
+                          <svg
+                            className="h-2.5 w-2.5"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
+                            <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm14 3a1 1 0 01-1 1H6a1 1 0 01-1-1v-1h14v1z" />
+                          </svg>
+                          OWNER
+                        </span>
+                      ) : isSuperUser ? (
+                        <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-1.5 py-[1px] text-[8.5px] font-extrabold uppercase tracking-wider text-amber-200">
+                          SUPER
+                        </span>
+                      ) : null}
+                    </div>
+                    {onLogout && (
+                      <button
+                        type="button"
+                        title="Logout"
+                        className={`ml-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold transition ${
+                          isOwnerUser
+                            ? "border border-amber-400/25 bg-amber-500/15 text-amber-100 hover:border-red-400/40 hover:bg-red-500/25 hover:text-red-100"
+                            : "bg-white/[0.08] text-gray-300 hover:bg-red-500/25 hover:text-red-200"
+                        }`}
+                        onClick={handleRequestLogout}
+                      >
+                        Logout
+                      </button>
                     )}
                   </div>
-                  <div className="hidden items-center gap-1.5 lg:flex">
-                    <span
-                      className={`max-w-[115px] truncate text-[11.5px] font-extrabold ${
-                        isOwnerUser ? "text-amber-50" : "text-gray-100"
-                      }`}
-                    >
-                      {headerDisplayName}
-                    </span>
-                    {isOwnerUser ? (
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-1.5 py-[1.5px] text-[8.5px] font-black uppercase tracking-[0.08em] text-[#1c1204] shadow-xs">
-                        <svg className="h-2.5 w-2.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm14 3a1 1 0 01-1 1H6a1 1 0 01-1-1v-1h14v1z" />
-                        </svg>
-                        OWNER
-                      </span>
-                    ) : isSuperUser ? (
-                      <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-1.5 py-[1px] text-[8.5px] font-extrabold uppercase tracking-wider text-amber-200">
-                        SUPER
-                      </span>
-                    ) : null}
-                  </div>
-                  {onLogout && (
-                    <button
-                      type="button"
-                      title="Logout"
-                      className={`ml-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold transition ${
-                        isOwnerUser
-                          ? "border border-amber-400/25 bg-amber-500/15 text-amber-100 hover:border-red-400/40 hover:bg-red-500/25 hover:text-red-100"
-                          : "bg-white/[0.08] text-gray-300 hover:bg-red-500/25 hover:text-red-200"
-                      }`}
-                      onClick={handleRequestLogout}
-                    >
-                      Logout
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
+                );
+              })()}
 
             {!isSalesMode && !adminUser && onLogout && (
               <button
@@ -5723,9 +7053,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
         <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[10050] flex justify-center px-3">
           <div className="dhs-toast-anim nocap pointer-events-auto flex items-center gap-2.5 rounded-full border border-white/15 bg-[#12151f]/95 px-4 py-2.5 text-xs font-bold text-white shadow-2xl backdrop-blur-md">
             <Spinner className="h-4 w-4 text-dhs-red" />
-            <span>
-              {exporting ? exportLabel : "Submitting request..."}
-            </span>
+            <span>{exporting ? exportLabel : "Submitting request..."}</span>
           </div>
         </div>
       )}
@@ -5734,7 +7062,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {lastDownloadInfo && !isSalesMode && (
         <div className="nocap mx-auto mb-4 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center gap-3 rounded-xl border border-green-200 bg-white px-4 py-3 text-xs shadow-md">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-700">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
               <path d="M5 13l4 4L19 7" />
             </svg>
           </span>
@@ -5750,14 +7087,18 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             {lastDownloadInfo.passwordProtected ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#4a4a4a]">
                 <span>
-                  {lastDownloadInfo.format === "pdf" ? "Open Password:" : "ZIP Password:"}{" "}
+                  {lastDownloadInfo.format === "pdf"
+                    ? "Open Password:"
+                    : "ZIP Password:"}{" "}
                   <b className="rounded bg-green-50 px-1.5 py-0.5 text-green-900">
                     {lastDownloadInfo.userPassword}
                   </b>
                 </span>
               </div>
             ) : (
-              <div className="mt-1 text-[11.5px] text-[#6b6b6b]">No password protection</div>
+              <div className="mt-1 text-[11.5px] text-[#6b6b6b]">
+                No password protection
+              </div>
             )}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -5767,7 +7108,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 className="rounded-lg bg-green-700 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-green-800"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(lastDownloadInfo.userPassword);
+                    await navigator.clipboard.writeText(
+                      lastDownloadInfo.userPassword,
+                    );
                     notify(`Copied password: ${lastDownloadInfo.userPassword}`);
                   } catch {
                     notify("Copy failed", "err");
@@ -5805,8 +7148,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 "Database storage has reached its critical alert limit. Please delete old VMs or increase storage limit before delivering any new VM."}
             </div>
             <div className="mt-1 text-[11px] font-bold text-red-700/90 tabular-nums">
-              Usage: {Number(dbStorage.usedPercent || 0).toFixed(2)}% / Alert threshold:{" "}
-              {dbStorage.alertThresholdPercent || 85}% ({dbStorage.limitMb || 512} MB limit)
+              Usage: {Number(dbStorage.usedPercent || 0).toFixed(2)}% / Alert
+              threshold: {dbStorage.alertThresholdPercent || 85}% (
+              {dbStorage.limitMb || 512} MB limit)
             </div>
           </div>
           {!isSalesCreateMode && (
@@ -5838,9 +7182,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               </span>
             )}
             <div className="mt-1">
-              Fill Customer Details, Requested VM Specs &amp; Security/Backup requirements, then
-              click <b>Submit VM Request</b>. The System Admin team will receive an instant alert to
-              create and deliver the VM.
+              Fill Customer Details, Requested VM Specs &amp; Security/Backup
+              requirements, then click <b>Submit VM Request</b>. The System
+              Admin team will receive an instant alert to create and deliver the
+              VM.
             </div>
           </div>
         </div>
@@ -5855,12 +7200,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             </span>
             <div>
               <div className="font-extrabold text-purple-950">
-                {unreadNotificationCount} New Alert{unreadNotificationCount > 1 ? "s" : ""}{" "}
+                {unreadNotificationCount} New Alert
+                {unreadNotificationCount > 1 ? "s" : ""}{" "}
                 {pendingAccessUsers.length > 0 && adminNotifications.length > 0
                   ? `(${pendingAccessUsers.length} Access Approval, ${adminNotifications.length} VM Request)`
                   : pendingAccessUsers.length > 0
-                  ? "(Pending Google Access Approval)"
-                  : "(Sales VM Creation Request)"}
+                    ? "(Pending Google Access Approval)"
+                    : "(Sales VM Creation Request)"}
               </div>
               <div className="text-[11px] text-purple-800">
                 {pendingAccessUsers.length > 0
@@ -5894,8 +7240,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             </span>
             <span>
               Showing only VM{" "}
-              {Math.max(1, report.vms.findIndex((v) => v.id === focusedVmId) + 1)} of{" "}
-              {report.vms.length} for {report.customer?.name || report.id}. Other VMs remain untouched.
+              {Math.max(
+                1,
+                report.vms.findIndex((v) => v.id === focusedVmId) + 1,
+              )}{" "}
+              of {report.vms.length} for {report.customer?.name || report.id}.
+              Other VMs remain untouched.
             </span>
           </div>
           <button
@@ -5915,7 +7265,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       {isSalesCreateMode && (
         <div className="nocap mx-auto mt-2 mb-8 flex w-[calc(100%-16px)] max-w-[800px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-green-300 bg-white px-5 py-4 shadow-md">
           <div className="text-xs text-[#4a4a4a]">
-            <b>Ready to send?</b> Submitting will send this request to the Admin team immediately.
+            <b>Ready to send?</b> Submitting will send this request to the Admin
+            team immediately.
           </div>
           <button
             type="button"
@@ -5996,7 +7347,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               setFocusedVmId(focusVmId);
               setScrollToVmId(focusVmId);
               notify(
-                `Editing VM ${matchedIdx >= 0 ? matchedIdx + 1 : 1} of ${norm.vms.length} (${rec.id})`
+                `Editing VM ${matchedIdx >= 0 ? matchedIdx + 1 : 1} of ${norm.vms.length} (${rec.id})`,
               );
             } else {
               setFocusedVmId(null);
@@ -6004,11 +7355,16 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               notify(`Loaded record ${rec.id}`);
             }
           }}
-          onStatusChange={async (id, nextStatus, vmIdx = null, superOverride = null) => {
+          onStatusChange={async (
+            id,
+            nextStatus,
+            vmIdx = null,
+            superOverride = null,
+          ) => {
             if (!isSuperUser && !superOverride) {
               notify(
                 "Only Super Admin can manually change status. Download the PDF/report to mark as Delivered.",
-                "err"
+                "err",
               );
               return;
             }
@@ -6019,7 +7375,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             try {
               const updated = await vmApi.updateStatus(id, nextStatus, {
                 vmIndex: vmIdx,
-                superOverride: superOverride && typeof superOverride === "object" ? superOverride : null,
+                superOverride:
+                  superOverride && typeof superOverride === "object"
+                    ? superOverride
+                    : null,
               });
               const fresh = await refreshRecords();
               const listForExcel =
@@ -6031,7 +7390,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 setReport(normalizeReport(updated));
               }
 
-              const prevRec = records.find((r) => (r.id || r.recordId || r._id) === id);
+              const prevRec = records.find(
+                (r) => (r.id || r.recordId || r._id) === id,
+              );
               const prevVmStatus =
                 typeof vmIdx === "number" && prevRec?.vms?.[vmIdx]
                   ? prevRec.vms[vmIdx].status || prevRec.status
@@ -6040,13 +7401,21 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 nextStatus === "DELIVERED" || prevVmStatus === "DELIVERED";
 
               if (touchesDelivered && excelHandleRef.current) {
-                const syncRes = await writeExcelToLinkedFile(listForExcel, { requestPerm: true });
+                const syncRes = await writeExcelToLinkedFile(listForExcel, {
+                  requestPerm: true,
+                });
                 if (syncRes.ok) {
                   notify(`Status updated to ${nextStatus}.`);
                 } else if (syncRes.reason === "locked") {
-                  notify(`Status updated. Close Excel file & click Sync.`, "warn");
+                  notify(
+                    `Status updated. Close Excel file & click Sync.`,
+                    "warn",
+                  );
                 } else {
-                  notify(`Status updated. Click Sync Excel to update file.`, "warn");
+                  notify(
+                    `Status updated. Click Sync Excel to update file.`,
+                    "warn",
+                  );
                 }
               } else {
                 notify(`Status updated to ${nextStatus}.`);
@@ -6063,7 +7432,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             mutatingRef.current = true;
             const prevRecords = records;
             const targetRec = prevRecords.find(
-              (r) => String(r.id || r.recordId || r._id || "") === targetId
+              (r) => String(r.id || r.recordId || r._id || "") === targetId,
             );
             const hasMultipleVms =
               targetRec &&
@@ -6074,7 +7443,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               vmIdx < targetRec.vms.length;
 
             const wasDelivered = hasMultipleVms
-              ? targetRec.vms[vmIdx]?.status === "DELIVERED" || targetRec.status === "DELIVERED"
+              ? targetRec.vms[vmIdx]?.status === "DELIVERED" ||
+                targetRec.status === "DELIVERED"
               : targetRec?.status === "DELIVERED" ||
                 (Array.isArray(targetRec?.vms) &&
                   targetRec.vms.some((v) => v?.status === "DELIVERED"));
@@ -6086,14 +7456,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               optimisticList = prevRecords.map((r) =>
                 String(r.id || r.recordId || r._id || "") === targetId
                   ? { ...r, vms: nextVms }
-                  : r
+                  : r,
               );
               setRecords((cur) =>
                 cur.map((r) =>
                   String(r.id || r.recordId || r._id || "") === targetId
                     ? { ...r, vms: (r.vms || []).filter((_, i) => i !== vmIdx) }
-                    : r
-                )
+                    : r,
+                ),
               );
               if (String(report.id || report.recordId || "") === targetId) {
                 setReport((cur) => ({ ...cur, vms: nextVms }));
@@ -6101,12 +7471,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             } else {
               recentlyDeletedIdsRef.current.set(targetId, Date.now());
               optimisticList = prevRecords.filter(
-                (r) => String(r.id || r.recordId || r._id || "") !== targetId
+                (r) => String(r.id || r.recordId || r._id || "") !== targetId,
               );
               setRecords((cur) =>
                 cur.filter(
-                  (r) => String(r.id || r.recordId || r._id || "") !== targetId
-                )
+                  (r) => String(r.id || r.recordId || r._id || "") !== targetId,
+                ),
               );
               if (String(report.id || report.recordId || "") === targetId) {
                 setReport(createCleanInitialReport());
@@ -6121,7 +7491,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             let dbMutated = false;
             try {
               if (hasMultipleVms) {
-                const removedIp = targetRec.vms[vmIdx]?.publicIp || `VM ${vmIdx + 1}`;
+                const removedIp =
+                  targetRec.vms[vmIdx]?.publicIp || `VM ${vmIdx + 1}`;
                 const nextVms = targetRec.vms.filter((_, i) => i !== vmIdx);
                 const delRes = await vmApi.deleteVm(targetId, vmIdx);
                 dbMutated = true;
@@ -6131,15 +7502,19 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     : { ...targetRec, vms: nextVms };
                 setRecords((cur) =>
                   cur.map((r) =>
-                    String(r.id || r.recordId || r._id || "") === targetId ? finalRec : r
-                  )
+                    String(r.id || r.recordId || r._id || "") === targetId
+                      ? finalRec
+                      : r,
+                  ),
                 );
                 if (String(report.id || report.recordId || "") === targetId) {
                   setReport(normalizeReport(finalRec));
                 }
                 refreshStorage();
                 if (wasDelivered && excelHandleRef.current) {
-                  writeExcelToLinkedFile(optimisticList, { requestPerm: true }).catch(() => {});
+                  writeExcelToLinkedFile(optimisticList, {
+                    requestPerm: true,
+                  }).catch(() => {});
                 }
                 notify(`VM removed from ${targetId}.`, "warn");
               } else {
@@ -6147,7 +7522,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 dbMutated = true;
                 refreshStorage();
                 if (wasDelivered && excelHandleRef.current) {
-                  writeExcelToLinkedFile(optimisticList, { requestPerm: true }).catch(() => {});
+                  writeExcelToLinkedFile(optimisticList, {
+                    requestPerm: true,
+                  }).catch(() => {});
                 }
                 notify(`Deleted ${targetId}.`, "warn");
               }
@@ -6164,8 +7541,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           }}
           canDeleteAll={Boolean(
             isSuperUser ||
-              adminUser?.canDeleteAll ||
-              adminUser?.canDeleteDelivered
+            adminUser?.canDeleteAll ||
+            adminUser?.canDeleteDelivered,
           )}
           onDeleteAll={executeDeleteAll}
         />
@@ -6206,7 +7583,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           aria-label="Scroll to bottom"
           title="Scroll to bottom"
           className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2b2d38] bg-[#16171d]/90 text-white shadow-lg transition hover:border-dhs-red hover:bg-dhs-red"
-          onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" })}
+          onClick={() =>
+            window.scrollTo({
+              top: document.body.scrollHeight,
+              behavior: "smooth",
+            })
+          }
         >
           <ArrowDownIcon className="h-4 w-4" />
         </button>
@@ -6226,7 +7608,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
               <div className="flex items-center gap-2">
                 <span className="text-base">⚙</span>
-                <h3 className="m-0 text-base font-extrabold">Features &amp; Export Options</h3>
+                <h3 className="m-0 text-base font-extrabold">
+                  Features &amp; Export Options
+                </h3>
               </div>
               <button
                 type="button"
@@ -6246,7 +7630,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     Export / Download
                   </span>
                   <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900">
-                    Open Password: {report.customer?.contact ? getFirstMobilePassword(report) : "Enter 1st Mobile No"}
+                    Open Password:{" "}
+                    {report.customer?.contact
+                      ? getFirstMobilePassword(report)
+                      : "Enter 1st Mobile No"}
                   </span>
                 </div>
 
@@ -6284,10 +7671,26 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {[
-                    ["PDF (Password Protected)", () => runDownloadExport("pdf", true), true],
-                    ["PDF (No Password)", () => runDownloadExport("pdf", false), false],
-                    ["Image PNG (Protected ZIP)", () => runDownloadExport("image", true), false],
-                    ["Image PNG (No Password)", () => runDownloadExport("image", false), false],
+                    [
+                      "PDF (Password Protected)",
+                      () => runDownloadExport("pdf", true),
+                      true,
+                    ],
+                    [
+                      "PDF (No Password)",
+                      () => runDownloadExport("pdf", false),
+                      false,
+                    ],
+                    [
+                      "Image PNG (Protected ZIP)",
+                      () => runDownloadExport("image", true),
+                      false,
+                    ],
+                    [
+                      "Image PNG (No Password)",
+                      () => runDownloadExport("image", false),
+                      false,
+                    ],
                   ].map(([label, fn, primary]) => (
                     <button
                       key={label}
@@ -6326,7 +7729,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {[
-                    ["autoResetAfterDownload", "Reset automatically after download"],
+                    [
+                      "autoResetAfterDownload",
+                      "Reset automatically after download",
+                    ],
                     ["hidePasswords", "Hide passwords in downloaded file"],
                     ["showWatermark", "Show logo watermark"],
                     ["hideRepIfEmpty", "Hide DHS Rep box if empty in export"],
@@ -6357,7 +7763,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     className="flex-1 accent-dhs-red"
                     value={options.watermarkOpacity}
                     onChange={(e) =>
-                      setOptions((o) => ({ ...o, watermarkOpacity: Number(e.target.value) }))
+                      setOptions((o) => ({
+                        ...o,
+                        watermarkOpacity: Number(e.target.value),
+                      }))
                     }
                   />
                   <span className="w-9 text-right font-extrabold text-dhs-red">
@@ -6380,7 +7789,10 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     className="h-4 w-4 accent-dhs-red"
                     checked={options.autoExcelOnPdf}
                     onChange={(e) =>
-                      setOptions((o) => ({ ...o, autoExcelOnPdf: e.target.checked }))
+                      setOptions((o) => ({
+                        ...o,
+                        autoExcelOnPdf: e.target.checked,
+                      }))
                     }
                   />
                   <span>Auto-update local Excel after download</span>
@@ -6398,8 +7810,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         className="inline-flex items-center gap-1.5 rounded-md bg-green-700 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-70"
                         onClick={handleSyncLinkedExcelNow}
                       >
-                        {excelActionBusy === "sync" && <Spinner className="h-3 w-3" />}
-                        <span>{excelActionBusy === "sync" ? "Syncing..." : "Sync Now"}</span>
+                        {excelActionBusy === "sync" && (
+                          <Spinner className="h-3 w-3" />
+                        )}
+                        <span>
+                          {excelActionBusy === "sync"
+                            ? "Syncing..."
+                            : "Sync Now"}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -6407,8 +7825,14 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                         className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-70"
                         onClick={handleUnlinkExcel}
                       >
-                        {excelActionBusy === "unlink" && <Spinner className="h-3 w-3" />}
-                        <span>{excelActionBusy === "unlink" ? "Unlinking..." : "Unlink"}</span>
+                        {excelActionBusy === "unlink" && (
+                          <Spinner className="h-3 w-3" />
+                        )}
+                        <span>
+                          {excelActionBusy === "unlink"
+                            ? "Unlinking..."
+                            : "Unlink"}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -6418,14 +7842,18 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                   <button
                     type="button"
                     className="w-full rounded-lg bg-[#16a34a] px-3.5 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#15803d]"
-                    onClick={() => handleLinkExistingExcel({ resumePending: false })}
+                    onClick={() =>
+                      handleLinkExistingExcel({ resumePending: false })
+                    }
                   >
                     Link Existing Excel (.xlsx)
                   </button>
                   <button
                     type="button"
                     className="w-full rounded-lg bg-dhs-dark px-3.5 py-2.5 text-xs font-extrabold text-white transition hover:bg-black"
-                    onClick={() => handleCreateMasterExcel({ resumePending: false })}
+                    onClick={() =>
+                      handleCreateMasterExcel({ resumePending: false })
+                    }
                   >
                     Create Master Excel (.xlsx)
                   </button>
@@ -6460,7 +7888,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
-              <h3 className="m-0 text-base font-extrabold">Set Up Local Excel Auto-Log</h3>
+              <h3 className="m-0 text-base font-extrabold">
+                Set Up Local Excel Auto-Log
+              </h3>
               <button
                 type="button"
                 aria-label="Close"
@@ -6476,20 +7906,26 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
             <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
               <p className="m-0">
-                <b>Auto-update local Excel after download</b> is enabled, but no local Excel (<code>.xlsx</code>) sheet is currently linked.
+                <b>Auto-update local Excel after download</b> is enabled, but no
+                local Excel (<code>.xlsx</code>) sheet is currently linked.
               </p>
               <div className="rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-950">
                 <ul className="m-0 list-disc space-y-1.5 pl-4">
                   <li>
-                    If you already have a <b>blank</b> <code>.xlsx</code> sheet and want to link it, click <b>Link Existing Excel (.xlsx)</b>.
+                    If you already have a <b>blank</b> <code>.xlsx</code> sheet
+                    and want to link it, click{" "}
+                    <b>Link Existing Excel (.xlsx)</b>.
                   </li>
                   <li>
-                    If you do not have a blank sheet yet, click <b>Create Master Excel (.xlsx)</b> to automatically create and link a new master log file.
+                    If you do not have a blank sheet yet, click{" "}
+                    <b>Create Master Excel (.xlsx)</b> to automatically create
+                    and link a new master log file.
                   </li>
                 </ul>
               </div>
               <p className="m-0 text-xs text-[#6b6b6b]">
-                Once linked or created, your selected report will download immediately and automatically log this VM delivery.
+                Once linked or created, your selected report will download
+                immediately and automatically log this VM delivery.
               </p>
             </div>
 
@@ -6506,7 +7942,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     closeAllModals();
                   }
                   if (nextJob) {
-                    await resumePendingDownloadJob(nextJob, { skipExcel: true });
+                    await resumePendingDownloadJob(nextJob, {
+                      skipExcel: true,
+                    });
                   }
                 }}
               >
@@ -6545,7 +7983,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
-              <h3 className="m-0 text-base font-extrabold">Unable to Link Selected Sheet</h3>
+              <h3 className="m-0 text-base font-extrabold">
+                Unable to Link Selected Sheet
+              </h3>
               <button
                 type="button"
                 aria-label="Close"
@@ -6566,16 +8006,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 </span>
                 <div>
                   <div className="font-bold">
-                    The file &ldquo;{nonBlankFileName}&rdquo; cannot be linked because it already contains existing data.
+                    The file &ldquo;{nonBlankFileName}&rdquo; cannot be linked
+                    because it already contains existing data.
                   </div>
                   <p className="mt-1 mb-0 leading-relaxed text-red-800">
-                    To protect your existing records and prevent formatting conflicts, only a completely blank <code>.xlsx</code> sheet can be linked.
+                    To protect your existing records and prevent formatting
+                    conflicts, only a completely blank <code>.xlsx</code> sheet
+                    can be linked.
                   </p>
                 </div>
               </div>
 
               <p className="m-0 text-xs text-[#4a4a4a]">
-                Please use the <b>Create Master Excel (.xlsx)</b> option below to generate a fresh master sheet automatically, or create a brand-new blank <code>.xlsx</code> file on your computer and link it.
+                Please use the <b>Create Master Excel (.xlsx)</b> option below
+                to generate a fresh master sheet automatically, or create a
+                brand-new blank <code>.xlsx</code> file on your computer and
+                link it.
               </p>
             </div>
 
@@ -6593,14 +8039,22 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <button
                 type="button"
                 className="rounded-lg border border-green-600 bg-green-50 px-3.5 py-2 text-xs font-extrabold text-green-900 hover:bg-green-100"
-                onClick={() => handleLinkExistingExcel({ resumePending: Boolean(pendingDownload) })}
+                onClick={() =>
+                  handleLinkExistingExcel({
+                    resumePending: Boolean(pendingDownload),
+                  })
+                }
               >
                 Select Another Blank Sheet
               </button>
               <button
                 type="button"
                 className="rounded-lg bg-dhs-red px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-dhs-redHover"
-                onClick={() => handleCreateMasterExcel({ resumePending: Boolean(pendingDownload) })}
+                onClick={() =>
+                  handleCreateMasterExcel({
+                    resumePending: Boolean(pendingDownload),
+                  })
+                }
               >
                 Create Master Excel (.xlsx)
               </button>
@@ -6610,117 +8064,131 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       )}
 
       {/* === Countries Multi-Select Modal === */}
-      {activeModal === "countries" && countryModalVmIdx !== null && report.vms[countryModalVmIdx] && (
-        <div
-          className="dhs-backdrop-anim nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
-          onClick={closeAllModals}
-        >
-          {(() => {
-            const vm = report.vms[countryModalVmIdx];
-            const selectedCountries = String(vm.countriesAllowed || "")
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean);
-            const filteredCountries = ALL_COUNTRIES.filter((c) =>
-              c.toLowerCase().includes(countrySearch.trim().toLowerCase())
-            );
-            const toggleCountry = (country) => {
-              const exists = selectedCountries.includes(country);
-              const next = exists
-                ? selectedCountries.filter((c) => c !== country)
-                : [...selectedCountries, country];
-              updateVm(countryModalVmIdx, "countriesAllowed", next.join(", "));
-            };
+      {activeModal === "countries" &&
+        countryModalVmIdx !== null &&
+        report.vms[countryModalVmIdx] && (
+          <div
+            className="dhs-backdrop-anim nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]"
+            onClick={closeAllModals}
+          >
+            {(() => {
+              const vm = report.vms[countryModalVmIdx];
+              const selectedCountries = String(vm.countriesAllowed || "")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+              const filteredCountries = ALL_COUNTRIES.filter((c) =>
+                c.toLowerCase().includes(countrySearch.trim().toLowerCase()),
+              );
+              const toggleCountry = (country) => {
+                const exists = selectedCountries.includes(country);
+                const next = exists
+                  ? selectedCountries.filter((c) => c !== country)
+                  : [...selectedCountries, country];
+                updateVm(
+                  countryModalVmIdx,
+                  "countriesAllowed",
+                  next.join(", "),
+                );
+              };
 
-            return (
-              <div
-                className="flex max-h-[86vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3 text-white">
-                  <div>
-                    <h3 className="m-0 text-sm font-extrabold">
-                      Countries Allowed &mdash; VM {countryModalVmIdx + 1}
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-gray-300">
-                      {selectedCountries.length} selected
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Close"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
-                    onClick={closeAllModals}
-                  >
-                    <CloseIcon className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div className="border-b border-dhs-border bg-[#faf8f7] p-3">
-                  <input
-                    type="text"
-                    className="mb-2 w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
-                    placeholder="Search country..."
-                    value={countrySearch}
-                    onChange={(e) => setCountrySearch(e.target.value)}
-                    autoFocus
-                  />
-                  <div className="flex items-center gap-2 text-xs">
+              return (
+                <div
+                  className="flex max-h-[86vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3 text-white">
+                    <div>
+                      <h3 className="m-0 text-sm font-extrabold">
+                        Countries Allowed &mdash; VM {countryModalVmIdx + 1}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-gray-300">
+                        {selectedCountries.length} selected
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      className="rounded-md bg-dhs-dark px-2.5 py-1 text-[11px] font-bold text-white hover:bg-black"
-                      onClick={() => updateVm(countryModalVmIdx, "countriesAllowed", ALL_COUNTRIES.join(", "))}
+                      aria-label="Close"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
+                      onClick={closeAllModals}
                     >
-                      Select All Countries ({ALL_COUNTRIES.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
-                      onClick={() => updateVm(countryModalVmIdx, "countriesAllowed", "")}
-                    >
-                      Clear All
+                      <CloseIcon className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                </div>
 
-                <div className="flex-1 space-y-1 overflow-y-auto p-3">
-                  {filteredCountries.map((c) => {
-                    const checked = selectedCountries.includes(c);
-                    return (
-                      <label
-                        key={c}
-                        className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs transition ${
-                          checked
-                            ? "bg-green-50 font-bold text-green-900"
-                            : "hover:bg-gray-100"
-                        }`}
+                  <div className="border-b border-dhs-border bg-[#faf8f7] p-3">
+                    <input
+                      type="text"
+                      className="mb-2 w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-2 text-xs outline-none focus:border-dhs-red"
+                      placeholder="Search country..."
+                      value={countrySearch}
+                      onChange={(e) => setCountrySearch(e.target.value)}
+                      autoFocus
+                    />
+                    <div className="flex items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        className="rounded-md bg-dhs-dark px-2.5 py-1 text-[11px] font-bold text-white hover:bg-black"
+                        onClick={() =>
+                          updateVm(
+                            countryModalVmIdx,
+                            "countriesAllowed",
+                            ALL_COUNTRIES.join(", "),
+                          )
+                        }
                       >
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 accent-dhs-red"
-                          checked={checked}
-                          onChange={() => toggleCountry(c)}
-                        />
-                        <span>{c}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+                        Select All Countries ({ALL_COUNTRIES.length})
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                        onClick={() =>
+                          updateVm(countryModalVmIdx, "countriesAllowed", "")
+                        }
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
 
-                <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-4 py-3">
-                  <button
-                    type="button"
-                    className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
-                    onClick={closeAllModals}
-                  >
-                    Done
-                  </button>
+                  <div className="flex-1 space-y-1 overflow-y-auto p-3">
+                    {filteredCountries.map((c) => {
+                      const checked = selectedCountries.includes(c);
+                      return (
+                        <label
+                          key={c}
+                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs transition ${
+                            checked
+                              ? "bg-green-50 font-bold text-green-900"
+                              : "hover:bg-gray-100"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-dhs-red"
+                            checked={checked}
+                            onChange={() => toggleCountry(c)}
+                          />
+                          <span>{c}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-4 py-3">
+                    <button
+                      type="button"
+                      className="rounded-lg bg-dhs-red px-4 py-1.5 text-xs font-bold text-white hover:bg-dhs-redHover"
+                      onClick={closeAllModals}
+                    >
+                      Done
+                    </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
+              );
+            })()}
+          </div>
+        )}
 
       {/* === Mobile Navigation Modal === */}
       {activeModal === "mobile-menu" && !isSalesMode && (
@@ -6735,7 +8203,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3.5 text-white">
-              <h3 className="m-0 text-sm font-extrabold tracking-wide">PORTAL MENU</h3>
+              <h3 className="m-0 text-sm font-extrabold tracking-wide">
+                PORTAL MENU
+              </h3>
               <button
                 type="button"
                 aria-label="Close"
@@ -6829,7 +8299,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
-              <h3 className="m-0 text-base font-extrabold">{confirmModal.title}</h3>
+              <h3 className="m-0 text-base font-extrabold">
+                {confirmModal.title}
+              </h3>
               <button
                 type="button"
                 aria-label="Close"
@@ -6888,7 +8360,11 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               >
                 <span className="inline-flex items-center gap-1.5">
                   {confirmBusy && <Spinner className="h-3.5 w-3.5" />}
-                  <span>{confirmBusy ? "Processing..." : confirmModal.confirmLabel || "Confirm"}</span>
+                  <span>
+                    {confirmBusy
+                      ? "Processing..."
+                      : confirmModal.confirmLabel || "Confirm"}
+                  </span>
                 </span>
               </button>
             </div>
@@ -6914,7 +8390,12 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <div className="flex items-center gap-2">
                 {dbErrorModal.locked && (
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-red-600/25 text-red-300 ring-1 ring-red-400/40">
-                    <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <svg
+                      className="h-3.5 w-3.5"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
                       <path
                         fillRule="evenodd"
                         d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z"
@@ -6923,7 +8404,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     </svg>
                   </span>
                 )}
-                <h3 className="m-0 text-base font-extrabold">{dbErrorModal.title}</h3>
+                <h3 className="m-0 text-base font-extrabold">
+                  {dbErrorModal.title}
+                </h3>
               </div>
               {!dbErrorModal.locked && (
                 <button
@@ -6943,7 +8426,8 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               <p className="m-0 text-xs text-[#4a4a4a]">{dbErrorModal.hint}</p>
               {dbErrorModal.locked && (
                 <p className="m-0 text-[11px] font-bold text-red-700">
-                  This alert cannot be closed until storage is cleared below the threshold.
+                  This alert cannot be closed until storage is cleared below the
+                  threshold.
                 </p>
               )}
             </div>
@@ -6978,215 +8462,248 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
       )}
 
       {/* === Admin Notifications Modal (Sales VM Creation Requests & Updates) === */}
-      {activeModal === "notifications" && !isSalesMode && !isSalesCreateMode && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className={`${isClosingModal ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]`}
-          onClick={() => closeAllModals(false)}
-        >
+      {activeModal === "notifications" &&
+        !isSalesMode &&
+        !isSalesCreateMode && (
           <div
-            style={modalGenieStyle}
-            className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className={`${isClosingModal ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-3 backdrop-blur-[2px]`}
+            onClick={() => closeAllModals(false)}
           >
-            <div className="flex items-center justify-between border-b-[3px] border-purple-600 bg-dhs-dark px-5 py-3.5 text-white">
-              <div>
-                <h3 className="m-0 text-base font-extrabold">
-                  🔔 VM Creation Requests &amp; Sales Alerts
-                </h3>
-                <p className="mt-0.5 text-[11px] text-gray-300">
-                  {unreadNotificationCount} unread &middot; {adminNotifications.length} VM request
-                  {adminNotifications.length === 1 ? "" : "s"}
-                  {isSuperUser ? ` · ${pendingAccessUsers.length} user approval${pendingAccessUsers.length === 1 ? "" : "s"}` : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
-                onClick={closeAllModals}
-              >
-                <CloseIcon className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-2.5 overflow-y-auto p-4 text-xs">
-              {/* Super Admin Only: Pending Google Access Requests */}
-              {isSuperUser && pendingAccessUsers.length > 0 && (
-                <div className="mb-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-amber-950">
-                      👤 Pending Google Sign-In Approvals ({pendingAccessUsers.length})
-                    </span>
-                    <button
-                      type="button"
-                      className="rounded-md bg-dhs-dark px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-black"
-                      onClick={() => {
-                        closeAllModals(true);
-                        setAdminInitialTab("users");
-                        setActiveModal("admin");
-                        refreshUsers().catch(() => {});
-                      }}
-                    >
-                      Manage All Users →
-                    </button>
-                  </div>
-                  {pendingAccessUsers.map((u) => (
-                    <div
-                      key={u.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white p-2.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-dhs-dark">
-                          {u.name}
-                          {u.requestedRole && (
-                            <span className="ml-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[9.5px] font-bold text-blue-900">
-                              Requested: {u.requestedRole === "SALES" ? "Sales" : "System Admin"}
-                            </span>
-                          )}
-                        </div>
-                        <div className="truncate text-[11px] text-[#6b6b6b]">{u.email}</div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          className="rounded-md bg-green-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-green-700"
-                          onClick={() =>
-                            handleUpdateUserAccess(u.id, { role: "SALES", status: "APPROVED" })
-                          }
-                        >
-                          Approve Sales
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded-md bg-blue-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-blue-700"
-                          onClick={() =>
-                            handleUpdateUserAccess(u.id, { role: "USER", status: "APPROVED" })
-                          }
-                        >
-                          Approve Admin
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded-md border border-red-300 bg-red-50 px-2 py-1 text-[10.5px] font-bold text-red-700 hover:bg-red-100"
-                          onClick={() => handleUpdateUserAccess(u.id, { status: "DISABLED" })}
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+            <div
+              style={modalGenieStyle}
+              className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b-[3px] border-purple-600 bg-dhs-dark px-5 py-3.5 text-white">
+                <div>
+                  <h3 className="m-0 text-base font-extrabold">
+                    🔔 VM Creation Requests &amp; Sales Alerts
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-gray-300">
+                    {unreadNotificationCount} unread &middot;{" "}
+                    {adminNotifications.length} VM request
+                    {adminNotifications.length === 1 ? "" : "s"}
+                    {isSuperUser
+                      ? ` · ${pendingAccessUsers.length} user approval${pendingAccessUsers.length === 1 ? "" : "s"}`
+                      : ""}
+                  </p>
                 </div>
-              )}
-
-              {adminNotifications.length === 0 ? (
-                <div className="rounded-xl border border-dhs-border bg-[#faf8f7] px-4 py-8 text-center text-sm text-[#6b6b6b]">
-                  No pending VM creation requests from Sales right now.
-                </div>
-              ) : (
-                adminNotifications.map((rec) => {
-                  const isNewReq = rec.status === "VM_REQUESTED";
-                  const vms = rec.vms || [];
-                  const specsPreview = vms
-                    .map((v, i) => {
-                      const os = v.os === "Other" ? v.osOther : v.os;
-                      const cpu = v.cpu === "Other" ? v.cpuOther : v.cpu;
-                      const ram = v.ram === "Other" ? v.ramOther : v.ram;
-                      const stor = calcTotalStorage(v.drives);
-                      return `VM${i + 1}: ${[os, cpu, ram, stor].filter(Boolean).join(" / ") || "Specs pending"}`;
-                    })
-                    .join(" · ");
-                  return (
-                    <div
-                      key={rec.id}
-                      className={`rounded-xl border p-3.5 transition ${
-                        rec.notificationRead === false
-                          ? "border-purple-300 bg-purple-50/70"
-                          : "border-dhs-border bg-white"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                                isNewReq
-                                  ? "bg-purple-600 text-white"
-                                  : "bg-amber-500 text-white"
-                              }`}
-                            >
-                              {isNewReq ? "New VM Request" : "In Progress (Pending Delivery)"}
-                            </span>
-                            <span className="rounded-full bg-dhs-dark px-2 py-0.5 text-[10px] font-extrabold text-white">
-                              {vms.length} VM{vms.length > 1 ? "s" : ""}
-                            </span>
-                            <span className="font-extrabold text-dhs-dark">
-                              {rec.id}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 text-[13px] font-bold text-dhs-dark">
-                            {rec.customer?.name || "Unnamed Customer"}{" "}
-                            <span className="font-normal text-[#6b6b6b]">
-                              ({rec.customer?.accountManager === "Other"
-                                ? rec.customer?.accountManagerOther
-                                : rec.customer?.accountManager || rec.salesSubmittedBy || "Sales"})
-                            </span>
-                          </div>
-                          <div className="mt-1 text-[11px] text-[#4a4a4a]">{specsPreview}</div>
-                          <div className="mt-1 text-[10.5px] text-[#6b6b6b]">
-                            Ticket: <b>{rec.customer?.ticketId || "—"}</b> &middot; Order:{" "}
-                            <b>{rec.customer?.orderRef || "—"}</b> &middot; Received:{" "}
-                            {rec.salesSubmittedAt || rec.updatedAt
-                              ? new Date(rec.salesSubmittedAt || rec.updatedAt).toLocaleString()
-                              : "Just now"}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="shrink-0 rounded-lg bg-dhs-red px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-dhs-redHover"
-                          onClick={() => handleOpenNotificationRecord(rec)}
-                        >
-                          {isNewReq ? "Edit & Create VM →" : "Open Sheet →"}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
-              <button
-                type="button"
-                className="rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-900 hover:bg-purple-100"
-                onClick={copySalesRequestFormLink}
-              >
-                Copy Portal Login URL
-              </button>
-              <div className="flex items-center gap-2">
-                {isSuperUser && adminNotifications.length > 0 && (
-                  <button
-                    type="button"
-                    className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
-                    onClick={handleMarkAllNotificationsRead}
-                  >
-                    Mark All Read
-                  </button>
-                )}
                 <button
                   type="button"
-                  className="rounded-lg bg-dhs-dark px-4 py-1.5 text-xs font-bold text-white hover:bg-black"
+                  aria-label="Close"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white transition hover:bg-dhs-red"
                   onClick={closeAllModals}
                 >
-                  Close
+                  <CloseIcon className="h-3.5 w-3.5" />
                 </button>
+              </div>
+
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-4 text-xs">
+                {/* Super Admin Only: Pending Google Access Requests */}
+                {isSuperUser && pendingAccessUsers.length > 0 && (
+                  <div className="mb-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-amber-950">
+                        👤 Pending Google Sign-In Approvals (
+                        {pendingAccessUsers.length})
+                      </span>
+                      <button
+                        type="button"
+                        className="rounded-md bg-dhs-dark px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-black"
+                        onClick={() => {
+                          closeAllModals(true);
+                          setAdminInitialTab("users");
+                          setActiveModal("admin");
+                          refreshUsers().catch(() => {});
+                        }}
+                      >
+                        Manage All Users →
+                      </button>
+                    </div>
+                    {pendingAccessUsers.map((u) => (
+                      <div
+                        key={u.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white p-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-dhs-dark">
+                            {u.name}
+                            {u.requestedRole && (
+                              <span className="ml-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[9.5px] font-bold text-blue-900">
+                                Requested:{" "}
+                                {u.requestedRole === "SALES"
+                                  ? "Sales"
+                                  : "System Admin"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-[#6b6b6b]">
+                            {u.email}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            className="rounded-md bg-green-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-green-700"
+                            onClick={() =>
+                              handleUpdateUserAccess(u.id, {
+                                role: "SALES",
+                                status: "APPROVED",
+                              })
+                            }
+                          >
+                            Approve Sales
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded-md bg-blue-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-blue-700"
+                            onClick={() =>
+                              handleUpdateUserAccess(u.id, {
+                                role: "USER",
+                                status: "APPROVED",
+                              })
+                            }
+                          >
+                            Approve Admin
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded-md border border-red-300 bg-red-50 px-2 py-1 text-[10.5px] font-bold text-red-700 hover:bg-red-100"
+                            onClick={() =>
+                              handleUpdateUserAccess(u.id, {
+                                status: "DISABLED",
+                              })
+                            }
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {adminNotifications.length === 0 ? (
+                  <div className="rounded-xl border border-dhs-border bg-[#faf8f7] px-4 py-8 text-center text-sm text-[#6b6b6b]">
+                    No pending VM creation requests from Sales right now.
+                  </div>
+                ) : (
+                  adminNotifications.map((rec) => {
+                    const isNewReq = rec.status === "VM_REQUESTED";
+                    const vms = rec.vms || [];
+                    const specsPreview = vms
+                      .map((v, i) => {
+                        const os = v.os === "Other" ? v.osOther : v.os;
+                        const cpu = v.cpu === "Other" ? v.cpuOther : v.cpu;
+                        const ram = v.ram === "Other" ? v.ramOther : v.ram;
+                        const stor = calcTotalStorage(v.drives);
+                        return `VM${i + 1}: ${[os, cpu, ram, stor].filter(Boolean).join(" / ") || "Specs pending"}`;
+                      })
+                      .join(" · ");
+                    return (
+                      <div
+                        key={rec.id}
+                        className={`rounded-xl border p-3.5 transition ${
+                          rec.notificationRead === false
+                            ? "border-purple-300 bg-purple-50/70"
+                            : "border-dhs-border bg-white"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                                  isNewReq
+                                    ? "bg-purple-600 text-white"
+                                    : "bg-amber-500 text-white"
+                                }`}
+                              >
+                                {isNewReq
+                                  ? "New VM Request"
+                                  : "In Progress (Pending Delivery)"}
+                              </span>
+                              <span className="rounded-full bg-dhs-dark px-2 py-0.5 text-[10px] font-extrabold text-white">
+                                {vms.length} VM{vms.length > 1 ? "s" : ""}
+                              </span>
+                              <span className="font-extrabold text-dhs-dark">
+                                {rec.id}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 text-[13px] font-bold text-dhs-dark">
+                              {rec.customer?.name || "Unnamed Customer"}{" "}
+                              <span className="font-normal text-[#6b6b6b]">
+                                (
+                                {rec.customer?.accountManager === "Other"
+                                  ? rec.customer?.accountManagerOther
+                                  : rec.customer?.accountManager ||
+                                    rec.salesSubmittedBy ||
+                                    "Sales"}
+                                )
+                              </span>
+                            </div>
+                            <div className="mt-1 text-[11px] text-[#4a4a4a]">
+                              {specsPreview}
+                            </div>
+                            <div className="mt-1 text-[10.5px] text-[#6b6b6b]">
+                              Ticket: <b>{rec.customer?.ticketId || "—"}</b>{" "}
+                              &middot; Order:{" "}
+                              <b>{rec.customer?.orderRef || "—"}</b> &middot;
+                              Received:{" "}
+                              {rec.salesSubmittedAt || rec.updatedAt
+                                ? new Date(
+                                    rec.salesSubmittedAt || rec.updatedAt,
+                                  ).toLocaleString()
+                                : "Just now"}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="shrink-0 rounded-lg bg-dhs-red px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-dhs-redHover"
+                            onClick={() => handleOpenNotificationRecord(rec)}
+                          >
+                            {isNewReq ? "Edit & Create VM →" : "Open Sheet →"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+                <button
+                  type="button"
+                  className="rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-900 hover:bg-purple-100"
+                  onClick={copySalesRequestFormLink}
+                >
+                  Copy Portal Login URL
+                </button>
+                <div className="flex items-center gap-2">
+                  {isSuperUser && adminNotifications.length > 0 && (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs font-bold text-dhs-dark hover:bg-gray-50"
+                      onClick={handleMarkAllNotificationsRead}
+                    >
+                      Mark All Read
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="rounded-lg bg-dhs-dark px-4 py-1.5 text-xs font-bold text-white hover:bg-black"
+                    onClick={closeAllModals}
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* === Sales Request Submitted Success Modal === */}
       {activeModal === "sales-submitted" && salesSubmittedResult && (
@@ -7201,7 +8718,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-green-500 bg-dhs-dark px-5 py-3.5 text-white">
-              <h3 className="m-0 text-base font-extrabold">✓ VM Creation Request Submitted</h3>
+              <h3 className="m-0 text-base font-extrabold">
+                ✓ VM Creation Request Submitted
+              </h3>
               <button
                 type="button"
                 aria-label="Close"
@@ -7213,9 +8732,13 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             </div>
             <div className="space-y-3 p-5 text-xs leading-relaxed text-[#2e2e2e]">
               <p className="m-0 text-[13px]">
-                Your request for <b>{salesSubmittedResult.customer?.name || "Customer"}</b> (
-                <b>{(salesSubmittedResult.vms || []).length} VM{(salesSubmittedResult.vms || []).length > 1 ? "s" : ""}</b>) has
-                been submitted and sent to the Admin team.
+                Your request for{" "}
+                <b>{salesSubmittedResult.customer?.name || "Customer"}</b> (
+                <b>
+                  {(salesSubmittedResult.vms || []).length} VM
+                  {(salesSubmittedResult.vms || []).length > 1 ? "s" : ""}
+                </b>
+                ) has been submitted and sent to the Admin team.
               </p>
               <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-center">
                 <div className="text-[10.5px] font-bold uppercase tracking-wider text-green-700">
@@ -7230,7 +8753,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                     className="rounded border border-green-300 bg-white px-2 py-0.5 text-[10.5px] font-bold text-green-800 hover:bg-green-100"
                     onClick={async () => {
                       try {
-                        await navigator.clipboard.writeText(salesSubmittedResult.id);
+                        await navigator.clipboard.writeText(
+                          salesSubmittedResult.id,
+                        );
                         notify(`Copied ${salesSubmittedResult.id}`);
                       } catch {
                         notify("Copy failed", "err");
@@ -7242,8 +8767,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 </div>
               </div>
               <p className="m-0 text-[11.5px] text-[#6b6b6b]">
-                Once the VM is created, the delivery team will complete the technical details
-                (Hostname, IPs &amp; Credentials) on this exact sheet and deliver the report.
+                Once the VM is created, the delivery team will complete the
+                technical details (Hostname, IPs &amp; Credentials) on this
+                exact sheet and deliver the report.
                 <span className="mt-1 block text-[10.5px] text-gray-400">
                   This popup closes automatically in 5 seconds.
                 </span>
@@ -7289,21 +8815,36 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
             <div className="flex items-center justify-between gap-3 border-b-[3px] border-rose-500 bg-gradient-to-r from-[#181922] via-[#26161b] to-[#181922] px-5 py-4 text-white">
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-300 ring-1 ring-rose-400/40">
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
                     <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
                     <line x1="12" y1="9" x2="12" y2="13" />
                     <line x1="12" y1="17" x2="12.01" y2="17" />
                   </svg>
                 </span>
                 <div>
-                  <h3 id="dhsValidationAlertTitle" className="m-0 text-[15px] font-extrabold tracking-tight text-white">
+                  <h3
+                    id="dhsValidationAlertTitle"
+                    className="m-0 text-[15px] font-extrabold tracking-tight text-white"
+                  >
                     {validationAlert.mode === "sales"
                       ? "Required Fields Missing — Cannot Submit"
                       : "Incomplete Form — Required Fields Missing"}
                   </h3>
                   <p className="mt-0.5 text-[11px] text-rose-200/90">
                     {validationAlert.count}{" "}
-                    {validationAlert.count === 1 ? "required field needs" : "required fields need"} your attention
+                    {validationAlert.count === 1
+                      ? "required field needs"
+                      : "required fields need"}{" "}
+                    your attention
                   </p>
                 </div>
               </div>
@@ -7326,15 +8867,18 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
                 {validationAlert.mode === "sales" ? (
                   <>
                     Please fill in all mandatory fields marked with{" "}
-                    <span className="font-extrabold text-rose-600">(*)</span> before submitting your VM request.{" "}
+                    <span className="font-extrabold text-rose-600">(*)</span>{" "}
+                    before submitting your VM request.{" "}
                     <span className="font-bold">
-                      This form will not be submitted until every required detail is completed.
+                      This form will not be submitted until every required
+                      detail is completed.
                     </span>
                   </>
                 ) : (
                   <>
                     Please complete all mandatory fields marked with{" "}
-                    <span className="font-extrabold text-rose-600">(*)</span> before downloading or exporting the report.
+                    <span className="font-extrabold text-rose-600">(*)</span>{" "}
+                    before downloading or exporting the report.
                   </>
                 )}
               </div>
@@ -7413,7 +8957,7 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
               if (!addAmName.trim() || !addAmEmail.trim()) return;
               handleAddAccountManager(
                 { name: addAmName.trim(), email: addAmEmail.trim() },
-                true
+                true,
               );
               setAddAmModalOpen(false);
             }}
@@ -7422,7 +8966,9 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
               <div>
-                <h3 className="m-0 text-sm font-extrabold">Add New Account Manager</h3>
+                <h3 className="m-0 text-sm font-extrabold">
+                  Add New Account Manager
+                </h3>
                 <p className="mt-0.5 text-[11px] text-gray-300">
                   Name &amp; Email will stay linked for instant auto-fill.
                 </p>
@@ -7488,14 +9034,17 @@ export default function VmPortal({ adminUser = null, isAuthenticated = true, onL
 
       {/* === Toast Notification === */}
       {toast && (
-        <div id="dhsToast" className="dhs-toast-anim nocap fixed right-5 bottom-5 z-[10000]">
+        <div
+          id="dhsToast"
+          className="dhs-toast-anim nocap fixed right-5 bottom-5 z-[10000]"
+        >
           <div
             className={`rounded-lg border-l-4 bg-dhs-dark px-4 py-2.5 text-[13px] font-semibold text-white shadow-xl ${
               toast.type === "err"
                 ? "border-red-500"
                 : toast.type === "warn"
-                ? "border-amber-500"
-                : "border-green-500"
+                  ? "border-amber-500"
+                  : "border-green-500"
             }`}
           >
             {toast.msg}
