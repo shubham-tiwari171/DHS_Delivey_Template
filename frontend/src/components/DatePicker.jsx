@@ -1,292 +1,236 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeftIcon, ChevronRightIcon } from "./UiIcons";
 
 const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
+const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
-const MONTHS_SHORT = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
-
-function parseIsoDate(str) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || "").trim());
+function parseIsoDate(isoStr) {
+  if (!isoStr || typeof isoStr !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoStr.trim());
   if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]) - 1;
-  const day = Number(m[3]);
-  const d = new Date(year, month, day);
-  if (d.getFullYear() !== year || d.getMonth() !== month || d.getDate() !== day) {
-    return null;
-  }
-  return { year, month, day, dow: d.getDay() };
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const dt = new Date(y, mo, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return null;
+  return dt;
 }
 
-function toIsoDate(year, month, day) {
-  return `${year}-${pad2(month + 1)}-${pad2(day)}`;
+function toIsoDate(dt) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
-export function formatIsoToDisplay(str) {
-  const parsed = parseIsoDate(str);
-  if (!parsed) return String(str || "");
-  return `${pad2(parsed.day)}-${pad2(parsed.month + 1)}-${parsed.year}`;
-}
-
-function formatReadableDate(parsed) {
-  if (!parsed) return "No date selected";
-  return `${WEEKDAYS_SHORT[parsed.dow]}, ${pad2(parsed.day)} ${MONTHS_SHORT[parsed.month]} ${parsed.year}`;
-}
-
-function getTodayParts() {
-  const now = new Date();
-  return {
-    year: now.getFullYear(),
-    month: now.getMonth(),
-    day: now.getDate(),
-  };
-}
-
-function buildCalendarCells(year, month) {
-  const firstDow = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const prevMonthDays = new Date(year, month, 0).getDate();
-
-  const cells = [];
-
-  for (let i = firstDow - 1; i >= 0; i--) {
-    const d = new Date(year, month - 1, prevMonthDays - i);
-    cells.push({
-      year: d.getFullYear(),
-      month: d.getMonth(),
-      day: d.getDate(),
-      dow: d.getDay(),
-      iso: toIsoDate(d.getFullYear(), d.getMonth(), d.getDate()),
-      inMonth: false,
-    });
-  }
-
-  for (let day = 1; day <= daysInMonth; day++) {
-    const d = new Date(year, month, day);
-    cells.push({
-      year,
-      month,
-      day,
-      dow: d.getDay(),
-      iso: toIsoDate(year, month, day),
-      inMonth: true,
-    });
-  }
-
-  let nextDay = 1;
-  while (cells.length < 42) {
-    const d = new Date(year, month + 1, nextDay++);
-    cells.push({
-      year: d.getFullYear(),
-      month: d.getMonth(),
-      day: d.getDate(),
-      dow: d.getDay(),
-      iso: toIsoDate(d.getFullYear(), d.getMonth(), d.getDate()),
-      inMonth: false,
-    });
-  }
-
-  return cells;
-}
-
-function computeCalendarPos(triggerEl) {
-  if (!triggerEl) return null;
-  const rect = triggerEl.getBoundingClientRect();
-  const headerEl = document.getElementById("dhsUnifiedHeader");
-  const topBound = headerEl
-    ? Math.max(8, headerEl.getBoundingClientRect().bottom + 6)
-    : 8;
-  const bottomBound = window.innerHeight - 10;
-
-  const popupWidth = 296;
-  const popupHeight = 368;
-  const gap = 6;
-
-  const spaceBelow = Math.max(0, bottomBound - rect.bottom);
-  const spaceAbove = Math.max(0, rect.top - topBound);
-  const openUp = spaceBelow < popupHeight && spaceAbove > spaceBelow;
-
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - popupWidth - 8));
-  const hidden = rect.bottom < topBound || rect.top > window.innerHeight;
-
-  return {
-    openUp,
-    top: openUp ? undefined : Math.round(rect.bottom + gap),
-    bottom: openUp ? Math.round(window.innerHeight - rect.top + gap) : undefined,
-    left: Math.round(left),
-    width: popupWidth,
-    hidden,
-  };
+export function formatIsoToDisplay(isoStr) {
+  const dt = parseIsoDate(isoStr);
+  if (!dt) return "";
+  return dt.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 export default function DatePicker({
   value = "",
   onChange,
   disabled = false,
-  placeholder = "dd-mm-yyyy",
-  className = "",
+  placeholder = "Select date",
 }) {
+  const selectedDt = useMemo(() => parseIsoDate(value), [value]);
+  const todayDt = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }, []);
+
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef(null);
   const [pos, setPos] = useState(null);
-  const [pickerMode, setPickerMode] = useState("days"); // "days" | "months" | "years"
-  const wrapRef = useRef(null);
-  const btnRef = useRef(null);
-  const panelRef = useRef(null);
-
-  const today = useMemo(() => getTodayParts(), []);
-  const todayIso = toIsoDate(today.year, today.month, today.day);
-  const parsedVal = useMemo(() => parseIsoDate(value), [value]);
-
-  const [viewYear, setViewYear] = useState(() => parsedVal?.year ?? today.year);
-  const [viewMonth, setViewMonth] = useState(() => parsedVal?.month ?? today.month);
-  const [yearDecadeStart, setYearDecadeStart] = useState(
-    () => Math.floor((parsedVal?.year ?? today.year) / 12) * 12
+  const [viewYear, setViewYear] = useState(() =>
+    selectedDt ? selectedDt.getFullYear() : todayDt.getFullYear()
   );
+  const [viewMonth, setViewMonth] = useState(() =>
+    selectedDt ? selectedDt.getMonth() : todayDt.getMonth()
+  );
+  const [monthMenuOpen, setMonthMenuOpen] = useState(false);
+
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+
+  const computePos = () => {
+    const el = btnRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    const headerEl = document.getElementById("dhsUnifiedHeader");
+    const headerBottom = headerEl ? Math.max(8, headerEl.getBoundingClientRect().bottom + 6) : 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popW = Math.min(324, vw - 16);
+    const popH = 386;
+
+    const left = Math.max(8, Math.min(rect.left, vw - popW - 8));
+
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - headerBottom - 6;
+    let top;
+    if (spaceBelow >= popH) {
+      top = rect.bottom + 6;
+    } else if (spaceAbove >= popH) {
+      top = rect.top - popH - 6;
+    } else if (spaceAbove > spaceBelow) {
+      top = headerBottom;
+    } else {
+      top = Math.max(headerBottom, vh - popH - 12);
+    }
+    top = Math.max(headerBottom, Math.min(top, vh - Math.min(popH, vh - headerBottom - 12) - 8));
+
+    return {
+      top: Math.round(top),
+      left: Math.round(left),
+      width: Math.round(popW),
+    };
+  };
+
+  const triggerClose = () => {
+    if (!open || closing) return;
+    setMonthMenuOpen(false);
+    setClosing(true);
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      setOpen(false);
+      setClosing(false);
+      closeTimerRef.current = null;
+    }, 160);
+  };
 
   useEffect(() => {
-    if (open) {
-      const target = parsedVal || getTodayParts();
-      setViewYear(target.year);
-      setViewMonth(target.month);
-      setYearDecadeStart(Math.floor(target.year / 12) * 12);
-      setPickerMode("days");
-    }
-  }, [open, parsedVal]);
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
-    const reposition = () => {
-      const next = computeCalendarPos(btnRef.current);
-      if (next) setPos(next);
-    };
-    const onPointerDown = (e) => {
-      const inTrigger = wrapRef.current && wrapRef.current.contains(e.target);
-      const inPanel = panelRef.current && panelRef.current.contains(e.target);
-      if (!inTrigger && !inPanel) close();
+    const onDown = (e) => {
+      if (btnRef.current?.contains(e.target)) return;
+      if (popRef.current?.contains(e.target)) return;
+      triggerClose();
     };
     const onKey = (e) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        close();
+        if (monthMenuOpen) setMonthMenuOpen(false);
+        else triggerClose();
       }
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKey, true);
-    window.addEventListener("scroll", reposition, true);
-    window.addEventListener("resize", reposition);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("scroll", reposition, true);
-      window.removeEventListener("resize", reposition);
+    const closeImmediately = () => {
+      setMonthMenuOpen(false);
+      setClosing(false);
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setOpen(false);
     };
-  }, [open]);
+    const onScrollOrDrag = (e) => {
+      // Allow scrolling inside the month dropdown list itself
+      if (e?.target && popRef.current?.contains(e.target)) return;
+      closeImmediately();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("scroll", onScrollOrDrag, true);
+    window.addEventListener("scroll", onScrollOrDrag, true);
+    window.addEventListener("wheel", onScrollOrDrag, { passive: true, capture: true });
+    window.addEventListener("touchmove", onScrollOrDrag, { passive: true, capture: true });
+    window.addEventListener("resize", closeImmediately);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("scroll", onScrollOrDrag, true);
+      window.removeEventListener("scroll", onScrollOrDrag, true);
+      window.removeEventListener("wheel", onScrollOrDrag, { capture: true });
+      window.removeEventListener("touchmove", onScrollOrDrag, { capture: true });
+      window.removeEventListener("resize", closeImmediately);
+    };
+  }, [open, closing, monthMenuOpen]);
 
-  const cells = useMemo(
-    () => buildCalendarCells(viewYear, viewMonth),
-    [viewYear, viewMonth]
-  );
+  const calendarCells = useMemo(() => {
+    const firstOfMonth = new Date(viewYear, viewMonth, 1);
+    const startDow = firstOfMonth.getDay();
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const daysInPrev = new Date(viewYear, viewMonth, 0).getDate();
+
+    const cells = [];
+    for (let i = startDow - 1; i >= 0; i--) {
+      const day = daysInPrev - i;
+      const dt = new Date(viewYear, viewMonth - 1, day);
+      cells.push({ day, dt, outside: true });
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dt = new Date(viewYear, viewMonth, day);
+      cells.push({ day, dt, outside: false });
+    }
+    let nextDay = 1;
+    while (cells.length < 42) {
+      const dt = new Date(viewYear, viewMonth + 1, nextDay);
+      cells.push({ day: nextDay, dt, outside: true });
+      nextDay++;
+    }
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const selectDate = (dt) => {
+    if (onChange) onChange(toIsoDate(dt));
+    triggerClose();
+  };
 
   const shiftMonth = (delta) => {
-    const d = new Date(viewYear, viewMonth + delta, 1);
-    setViewYear(d.getFullYear());
-    setViewMonth(d.getMonth());
+    const dt = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(dt.getFullYear());
+    setViewMonth(dt.getMonth());
   };
-
-  const selectIso = (iso) => {
-    if (onChange) onChange(iso);
-    setOpen(false);
-  };
-
-  const displayLabel = parsedVal ? formatIsoToDisplay(value) : "";
 
   return (
-    <div ref={wrapRef} className="ctl-input relative inline-block">
+    <div className="relative inline-flex w-full max-w-[260px]">
       <button
         ref={btnRef}
         type="button"
         disabled={disabled}
         onClick={() => {
           if (disabled) return;
-          if (open) {
-            setOpen(false);
-          } else {
-            setPos(computeCalendarPos(btnRef.current));
+          if (!open || closing) {
+            if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+            setClosing(false);
+            const base = selectedDt || todayDt;
+            setViewYear(base.getFullYear());
+            setViewMonth(base.getMonth());
+            setPos(computePos());
             setOpen(true);
+          } else {
+            triggerClose();
           }
         }}
-        className={`group inline-flex min-w-[178px] items-center justify-between gap-2.5 rounded-xl border px-2.5 py-1.5 text-[13px] font-medium transition outline-none ${
+        className={`ctl-input flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-[13px] font-semibold outline-none transition ${
           disabled
-            ? "cursor-not-allowed border-dhs-border bg-[#f3f0ef] text-[#7a7371]"
+            ? "cursor-not-allowed border-slate-200 bg-[#f3f0ef] text-slate-500"
             : open
-            ? "border-dhs-red bg-white text-dhs-dark shadow-[0_0_0_3px_rgba(217,48,37,0.12)]"
-            : "border-[#d8d0cd] bg-white text-dhs-dark shadow-2xs hover:border-slate-400 hover:bg-[#fffdfc] focus:border-dhs-red"
-        } ${className}`}
+            ? "cursor-pointer border-dhs-red bg-white text-slate-900 ring-2 ring-dhs-red/15"
+            : "cursor-pointer border-[#d9d2d0] bg-white text-slate-800 hover:border-slate-400"
+        }`}
       >
-        <span
-          className={`tabular-nums ${
-            displayLabel
-              ? "font-bold tracking-[0.02em] text-dhs-dark"
-              : "font-medium tracking-wide text-slate-400"
-          }`}
-        >
-          {displayLabel || placeholder}
+        <span className={`truncate ${selectedDt ? "text-slate-900" : "text-slate-400 font-medium"}`}>
+          {selectedDt ? formatIsoToDisplay(value) : placeholder}
         </span>
-        <span
-          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors ${
-            disabled
-              ? "bg-black/[0.04] text-slate-400"
-              : open
-              ? "bg-dhs-red text-white shadow-2xs"
-              : "bg-slate-100 text-slate-600 group-hover:bg-rose-50 group-hover:text-dhs-red"
-          }`}
-        >
-          <svg
-            className="h-3.5 w-3.5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="3" y="4" width="18" height="18" rx="2.5" />
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-dhs-red text-white">
+          <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <rect x="3" y="4" width="18" height="18" rx="2" />
             <line x1="16" y1="2" x2="16" y2="6" />
             <line x1="8" y1="2" x2="8" y2="6" />
             <line x1="3" y1="10" x2="21" y2="10" />
@@ -298,266 +242,151 @@ export default function DatePicker({
         pos &&
         createPortal(
           <div
-            ref={panelRef}
-            data-dhs-dropdown-panel="true"
+            ref={popRef}
+            className="nocap overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-[0_20px_48px_rgba(15,23,42,0.28)]"
             style={{
               position: "fixed",
-              ...(pos.openUp ? { bottom: pos.bottom } : { top: pos.top }),
+              top: pos.top,
               left: pos.left,
               width: pos.width,
-              zIndex: 10095,
-              transformOrigin: pos.openUp ? "bottom left" : "top left",
-              ...(pos.hidden ? { visibility: "hidden", pointerEvents: "none" } : {}),
+              maxHeight: "calc(100vh - 16px)",
+              zIndex: 10120,
+              opacity: closing ? 0 : 1,
+              transform: closing ? "translateY(-6px) scale(0.97)" : "translateY(0) scale(1)",
+              transformOrigin: "top left",
+              transition: "opacity 160ms cubic-bezier(0.19, 1, 0.22, 1), transform 180ms cubic-bezier(0.19, 1, 0.22, 1)",
             }}
-            className="dhs-menu-anim nocap overflow-hidden rounded-2xl border border-slate-200/95 bg-white shadow-[0_22px_50px_rgba(15,23,42,0.28)] select-none"
           >
-            {/* Premium DHS Obsidian Header */}
-            <div className="border-b-[2px] border-dhs-red bg-gradient-to-r from-[#12141e] via-[#1c2030] to-[#12141e] px-3.5 py-2.5 text-white">
+            {/* Dark header */}
+            <div className="border-b-2 border-dhs-red bg-[#0e1320] px-3.5 py-3 text-white">
               <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPickerMode((m) =>
-                      m === "days" ? "months" : m === "months" ? "years" : "days"
-                    )
-                  }
-                  title="Switch Month / Year view"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-2.5 py-1 text-xs font-extrabold tracking-wide text-white transition hover:border-amber-300/40 hover:bg-white/[0.15]"
-                >
-                  <span>
-                    {pickerMode === "years"
-                      ? `${yearDecadeStart} – ${yearDecadeStart + 11}`
-                      : `${MONTHS[viewMonth]} ${viewYear}`}
-                  </span>
-                  <svg
-                    className={`h-3.5 w-3.5 text-amber-300 transition-transform duration-150 ${
-                      pickerMode !== "days" ? "rotate-180" : ""
-                    }`}
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                    aria-hidden="true"
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setMonthMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-extrabold text-amber-300 hover:bg-white/15"
                   >
-                    <path
-                      fillRule="evenodd"
-                      d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
-                </button>
+                    <span>{MONTHS[viewMonth]} {viewYear}</span>
+                    <span className="text-[10px]">▾</span>
+                  </button>
+                  {monthMenuOpen && (
+                    <div className="absolute left-0 top-9 z-20 grid max-h-48 w-44 grid-cols-2 gap-1 overflow-y-auto rounded-xl border border-slate-700 bg-[#151b2b] p-1.5 shadow-xl">
+                      {MONTHS.map((mName, idx) => (
+                        <button
+                          key={mName}
+                          type="button"
+                          onClick={() => {
+                            setViewMonth(idx);
+                            setMonthMenuOpen(false);
+                          }}
+                          className={`rounded-lg px-2 py-1 text-left text-[11px] font-bold ${
+                            idx === viewMonth
+                              ? "bg-dhs-red text-white"
+                              : "text-slate-200 hover:bg-white/10"
+                          }`}
+                        >
+                          {mName.slice(0, 3)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    aria-label="Previous"
-                    onClick={() => {
-                      if (pickerMode === "years") setYearDecadeStart((y) => y - 12);
-                      else if (pickerMode === "months") setViewYear((y) => y - 1);
-                      else shiftMonth(-1);
-                    }}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-gray-200 transition hover:border-white/25 hover:bg-white/20 hover:text-white"
+                    aria-label="Previous month"
+                    onClick={() => shiftMonth(-1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-sm text-white hover:bg-white/15"
                   >
-                    <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-                      <path
-                        fillRule="evenodd"
-                        d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
+                    ‹
                   </button>
                   <button
                     type="button"
-                    aria-label="Next"
-                    onClick={() => {
-                      if (pickerMode === "years") setYearDecadeStart((y) => y + 12);
-                      else if (pickerMode === "months") setViewYear((y) => y + 1);
-                      else shiftMonth(1);
-                    }}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-gray-200 transition hover:border-white/25 hover:bg-white/20 hover:text-white"
+                    aria-label="Next month"
+                    onClick={() => shiftMonth(1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-sm text-white hover:bg-white/15"
                   >
-                    <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-                      <path
-                        fillRule="evenodd"
-                        d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
+                    ›
                   </button>
                 </div>
               </div>
-
-              {/* Live Selected Date Sub-Bar */}
-              <div className="mt-2 flex items-center justify-between text-[10.5px]">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-gray-300">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      parsedVal
-                        ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
-                        : "bg-slate-500"
-                    }`}
-                  />
-                  <span>{formatReadableDate(parsedVal)}</span>
-                </span>
-                {pickerMode !== "days" && (
-                  <button
-                    type="button"
-                    onClick={() => setPickerMode("days")}
-                    className="font-bold text-amber-300 hover:text-amber-200"
-                  >
-                    Back
-                  </button>
-                )}
+              <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                <span className={`h-1.5 w-1.5 rounded-full ${selectedDt ? "bg-emerald-400" : "bg-slate-400"}`} />
+                <span>{selectedDt ? formatIsoToDisplay(value) : "No date selected"}</span>
               </div>
             </div>
 
-            {pickerMode === "years" ? (
-              <div className="p-3">
-                <div className="grid grid-cols-3 gap-1.5">
-                  {Array.from({ length: 12 }, (_, idx) => yearDecadeStart + idx).map((yr) => {
-                    const isCurrent = yr === viewYear;
-                    return (
-                      <button
-                        key={yr}
-                        type="button"
-                        onClick={() => {
-                          setViewYear(yr);
-                          setPickerMode("months");
-                        }}
-                        className={`rounded-xl py-2.5 text-xs font-bold tabular-nums transition ${
-                          isCurrent
-                            ? "bg-gradient-to-br from-dhs-red to-[#b32400] text-white shadow-sm"
-                            : "bg-slate-50 text-slate-700 hover:bg-rose-50 hover:text-dhs-red"
-                        }`}
-                      >
-                        {yr}
-                      </button>
-                    );
-                  })}
+            {/* Weekdays */}
+            <div className="grid grid-cols-7 px-2.5 pt-2.5 pb-1 text-center text-[10.5px] font-extrabold tracking-wider">
+              {WEEKDAYS.map((w, i) => (
+                <div
+                  key={w}
+                  className={i === 0 || i === 6 ? "text-rose-500" : "text-slate-400"}
+                >
+                  {w}
                 </div>
-              </div>
-            ) : pickerMode === "months" ? (
-              <div className="p-3">
-                <div className="mb-2.5 flex items-center justify-between rounded-xl bg-[#f6f1f0] px-2.5 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setViewYear((y) => y - 1)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold leading-none text-dhs-dark transition hover:bg-white"
-                  >
-                    <ChevronLeftIcon className="h-3.5 w-3.5" />
-                    <span>{viewYear - 1}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setYearDecadeStart(Math.floor(viewYear / 12) * 12);
-                      setPickerMode("years");
-                    }}
-                    className="rounded-lg px-2.5 py-0.5 text-xs font-black text-dhs-dark transition hover:bg-white hover:text-dhs-red"
-                    title="Select year"
-                  >
-                    {viewYear} ▾
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewYear((y) => y + 1)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold leading-none text-dhs-dark transition hover:bg-white"
-                  >
-                    <span>{viewYear + 1}</span>
-                    <ChevronRightIcon className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {MONTHS_SHORT.map((mLabel, mIdx) => {
-                    const isCurrent = mIdx === viewMonth;
-                    return (
-                      <button
-                        key={mLabel}
-                        type="button"
-                        onClick={() => {
-                          setViewMonth(mIdx);
-                          setPickerMode("days");
-                        }}
-                        className={`rounded-xl py-2 text-xs font-bold transition ${
-                          isCurrent
-                            ? "bg-dhs-dark text-white shadow-xs"
-                            : "bg-slate-50 text-slate-700 hover:bg-rose-50 hover:text-dhs-red"
-                        }`}
-                      >
-                        {mLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="p-3">
-                {/* Weekday Header */}
-                <div className="mb-1.5 grid grid-cols-7 text-center">
-                  {WEEKDAYS.map((wd, idx) => (
-                    <div
-                      key={wd}
-                      className={`py-1 text-[10.5px] font-extrabold uppercase tracking-wider ${
-                        idx === 0 || idx === 6 ? "text-rose-500/80" : "text-slate-400"
-                      }`}
-                    >
-                      {wd}
-                    </div>
-                  ))}
-                </div>
+              ))}
+            </div>
 
-                {/* 6x7 Days Grid */}
-                <div className="grid grid-cols-7 gap-y-1 text-center">
-                  {cells.map((cell) => {
-                    const isSelected = Boolean(value) && cell.iso === value;
-                    const isToday = cell.iso === todayIso;
-                    const isWeekend = cell.dow === 0 || cell.dow === 6;
-                    return (
-                      <button
-                        key={cell.iso}
-                        type="button"
-                        onClick={() => selectIso(cell.iso)}
-                        className={`relative mx-auto flex h-8 w-8 items-center justify-center rounded-xl text-xs leading-none tabular-nums transition ${
-                          isSelected
-                            ? "bg-gradient-to-br from-dhs-red to-[#b32400] font-extrabold text-white shadow-[0_4px_12px_rgba(217,48,37,0.38)]"
-                            : isToday
-                            ? "border border-dhs-red/60 bg-rose-50 font-extrabold text-dhs-red hover:bg-rose-100"
-                            : cell.inMonth
-                            ? isWeekend
-                              ? "font-semibold text-rose-700/85 hover:bg-rose-50 hover:text-dhs-red"
-                              : "font-semibold text-slate-800 hover:bg-slate-100 hover:text-dhs-dark"
-                            : "font-medium text-slate-300 hover:bg-slate-50 hover:text-slate-500"
-                        }`}
-                      >
-                        <span>{cell.day}</span>
-                        {isToday && !isSelected && (
-                          <span className="absolute bottom-1 h-1 w-1 rounded-full bg-dhs-red" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {/* Days grid */}
+            <div className="grid grid-cols-7 gap-0.5 px-2.5 pb-2.5">
+              {calendarCells.map(({ day, dt, outside }, idx) => {
+                const isSelected =
+                  selectedDt &&
+                  dt.getFullYear() === selectedDt.getFullYear() &&
+                  dt.getMonth() === selectedDt.getMonth() &&
+                  dt.getDate() === selectedDt.getDate();
+                const isToday =
+                  dt.getFullYear() === todayDt.getFullYear() &&
+                  dt.getMonth() === todayDt.getMonth() &&
+                  dt.getDate() === todayDt.getDate();
+                const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
 
-            {/* Footer Bar: Clear & Today */}
-            <div className="flex items-center justify-between border-t border-[#eee7e5] bg-[#faf8f7] px-3.5 py-2">
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => selectDate(dt)}
+                    className={`relative flex h-8 w-full flex-col items-center justify-center rounded-full text-xs font-bold transition ${
+                      isSelected
+                        ? "bg-dhs-red text-white shadow-sm"
+                        : isToday
+                        ? "border border-dhs-red/70 bg-rose-50 text-dhs-red"
+                        : outside
+                        ? "text-slate-300 hover:bg-slate-100"
+                        : isWeekend
+                        ? "text-rose-600 hover:bg-rose-50"
+                        : "text-slate-800 hover:bg-slate-100"
+                    }`}
+                  >
+                    <span>{day}</span>
+                    {isToday && !isSelected && (
+                      <span className="absolute bottom-1 h-1 w-1 rounded-full bg-dhs-red" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-3.5 py-2">
               <button
                 type="button"
-                onClick={() => selectIso("")}
-                className="rounded-lg px-2.5 py-1 text-[11.5px] font-bold text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
+                onClick={() => {
+                  if (onChange) onChange("");
+                  triggerClose();
+                }}
+                className="rounded-lg px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-200/70"
               >
                 Clear
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const t = getTodayParts();
-                  setViewYear(t.year);
-                  setViewMonth(t.month);
-                  selectIso(toIsoDate(t.year, t.month, t.day));
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-dhs-dark px-3 py-1 text-[11.5px] font-extrabold text-white shadow-2xs transition hover:bg-dhs-red"
+                onClick={() => selectDate(todayDt)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0e1320] px-3 py-1 text-xs font-extrabold text-white hover:bg-black"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
                 <span>Today</span>
               </button>
             </div>
