@@ -200,11 +200,13 @@ function SmartPortalSelect({
     const headerBottom = headerEl
       ? Math.max(8, headerEl.getBoundingClientRect().bottom + 4)
       : 8;
-    const hidden = rect.top < headerBottom || rect.bottom > window.innerHeight;
+    const vw = Math.round(window.visualViewport?.width || window.innerWidth);
+    const vh = Math.round(window.visualViewport?.height || window.innerHeight);
+    const hidden = rect.top < headerBottom || rect.bottom > vh;
     if (hidden) return { hidden: true };
-    const minW = Math.max(rect.width, 100);
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - minW - 8));
-    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 10);
+    const minW = Math.min(Math.max(rect.width, 100), vw - 16);
+    const left = Math.max(8, Math.min(rect.left, vw - minW - 8));
+    const spaceBelow = Math.max(0, vh - rect.bottom - 10);
     const spaceAbove = Math.max(0, rect.top - headerBottom);
     const estimated = Math.min(
       260,
@@ -217,9 +219,7 @@ function SmartPortalSelect({
       hidden: false,
       openUp,
       top: openUp ? undefined : Math.round(rect.bottom + 4),
-      bottom: openUp
-        ? Math.round(window.innerHeight - rect.top + 4)
-        : undefined,
+      bottom: openUp ? Math.round(vh - rect.top + 4) : undefined,
       left: Math.round(left),
       minWidth: Math.round(minW),
       maxHeight,
@@ -872,25 +872,22 @@ export default function VmPortal({
     const headerBottom = headerEl
       ? Math.max(8, headerEl.getBoundingClientRect().bottom + 4)
       : 8;
-    const bottomBound = window.innerHeight - 10;
+    const vw = Math.round(window.visualViewport?.width || window.innerWidth);
+    const vh = Math.round(window.visualViewport?.height || window.innerHeight);
+    const bottomBound = vh - 10;
     const estimatedHeight = Math.min(240, Math.max(96, itemCount * 35 + 14));
-    const width = Math.max(180, Math.round(rect.width));
-    const left = Math.max(
-      8,
-      Math.min(rect.left, window.innerWidth - width - 8),
-    );
+    const width = Math.min(Math.max(180, Math.round(rect.width)), vw - 16);
+    const left = Math.max(8, Math.min(rect.left, vw - width - 8));
     const spaceBelow = Math.max(0, bottomBound - rect.bottom);
     const spaceAbove = Math.max(0, rect.top - headerBottom);
     const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
     const available = openUp ? spaceAbove : spaceBelow;
     const maxHeight = Math.max(100, Math.min(240, Math.floor(available - 6)));
-    const hidden = rect.bottom < headerBottom || rect.top > window.innerHeight;
+    const hidden = rect.bottom < headerBottom || rect.top > vh;
     return {
       openUp,
       top: openUp ? undefined : Math.round(rect.bottom + 4),
-      bottom: openUp
-        ? Math.round(window.innerHeight - rect.top + 4)
-        : undefined,
+      bottom: openUp ? Math.round(vh - rect.top + 4) : undefined,
       left: Math.round(left),
       width,
       maxHeight,
@@ -1938,6 +1935,11 @@ export default function VmPortal({
       isFieldLocked("acceptance.signatureDataUrl")
     )
       return;
+    if (e.pointerId !== undefined && sigCanvasRef.current?.setPointerCapture) {
+      try {
+        sigCanvasRef.current.setPointerCapture(e.pointerId);
+      } catch {}
+    }
     sigDrawingRef.current = true;
     const ctx = sigCanvasRef.current.getContext("2d");
     const { x, y } = getSigPos(e);
@@ -1954,8 +1956,9 @@ export default function VmPortal({
       return;
     const ctx = sigCanvasRef.current.getContext("2d");
     const { x, y } = getSigPos(e);
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     ctx.strokeStyle = "#141414";
     ctx.lineTo(x, y);
     ctx.stroke();
@@ -3540,7 +3543,7 @@ export default function VmPortal({
               className={sectionWrapCls("customer")}
               style={{ position: "relative", zIndex: openFieldMenu ? 80 : 10 }}
             >
-              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+              <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                 <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                   <svg
                     width="15"
@@ -5345,7 +5348,7 @@ export default function VmPortal({
         content: (
           <>
             <div className={sectionWrapCls("security")}>
-              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+              <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                 <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                   <svg
                     width="15"
@@ -5527,7 +5530,7 @@ export default function VmPortal({
                         : ""
                     }`}
                   >
-                    <div className="flex flex-wrap items-end gap-x-3.5 gap-y-2.5">
+                    <div className="grid grid-cols-1 gap-x-3.5 gap-y-2.5 sm:grid-cols-2 md:flex md:flex-wrap md:items-end">
                       <label className="flex flex-col gap-1 text-[11px] font-bold text-[#6b6b6b]">
                         <span>Retention (days kept)</span>
                         <SmartPortalSelect
@@ -5786,7 +5789,7 @@ export default function VmPortal({
             {!salesFilterActive && !salesCreateView && (
               <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg
                         width="15"
@@ -5834,7 +5837,7 @@ export default function VmPortal({
 
                 {/* Steps to Raise a Support Ticket */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg
                         width="15"
@@ -5892,7 +5895,7 @@ export default function VmPortal({
 
                 {/* Escalation Matrix */}
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg
                         width="15"
@@ -5910,9 +5913,9 @@ export default function VmPortal({
                       5. Escalation matrix
                     </h2>
                   </div>
-                  <div className="overflow-x-auto">
-                    <div className="min-w-[600px]">
-                      <div className="grid grid-cols-[80px_1.2fr_1fr_1.4fr] bg-[#2a2a2a] px-3 py-2.5 text-xs font-bold text-white">
+                  <div className="dhs-scroll-x overflow-x-auto">
+                    <div className="min-w-[540px]">
+                      <div className="grid grid-cols-[68px_1.15fr_1fr_1.45fr] bg-[#2a2a2a] px-3 py-2.5 text-xs font-bold text-white">
                         <div>Level</div>
                         <div>Name</div>
                         <div>Phone</div>
@@ -5921,7 +5924,7 @@ export default function VmPortal({
                       {ESCALATION_MATRIX.map((row, i) => (
                         <div
                           key={row.level}
-                          className={`grid grid-cols-[80px_1.2fr_1fr_1.4fr] items-center px-3 py-2.5 text-[13px] ${
+                          className={`grid grid-cols-[68px_1.15fr_1fr_1.45fr] items-center px-3 py-2.5 text-[13px] ${
                             i % 2 === 0 ? "bg-dhs-label" : "bg-white"
                           }`}
                         >
@@ -5968,7 +5971,7 @@ export default function VmPortal({
         content: (
           <>
             <div className={sectionWrapCls("acceptance")}>
-              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+              <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                 <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                   <svg
                     width="15"
@@ -6118,13 +6121,11 @@ export default function VmPortal({
                                   ? "cursor-not-allowed"
                                   : "cursor-crosshair"
                               }`}
-                              onMouseDown={startSigDraw}
-                              onMouseMove={moveSigDraw}
-                              onMouseUp={endSigDraw}
-                              onMouseLeave={endSigDraw}
-                              onTouchStart={startSigDraw}
-                              onTouchMove={moveSigDraw}
-                              onTouchEnd={endSigDraw}
+                              onPointerDown={startSigDraw}
+                              onPointerMove={moveSigDraw}
+                              onPointerUp={endSigDraw}
+                              onPointerCancel={endSigDraw}
+                              onPointerLeave={endSigDraw}
                             />
                           )}
                         </div>
@@ -6201,7 +6202,7 @@ export default function VmPortal({
             {!salesFilterActive && (
               <>
                 <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-                  <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+                  <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                     <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                       <svg
                         width="15"
@@ -6258,7 +6259,7 @@ export default function VmPortal({
         content: (
           <>
             <div className="overflow-hidden rounded-xl border border-dhs-border bg-white">
-              <div className="dhs-sec-bar flex h-[46px] items-center gap-2.5 rounded-t-[11px] bg-dhs-dark px-3.5 text-white">
+              <div className="dhs-sec-bar flex min-h-[46px] flex-wrap items-center gap-2 rounded-t-[11px] bg-dhs-dark px-3 py-2 text-white md:h-[46px] md:flex-nowrap md:gap-2.5 md:px-3.5 md:py-0">
                 <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#3a3a3a]">
                   <svg
                     width="15"
@@ -6397,11 +6398,37 @@ export default function VmPortal({
   };
 
   return (
-    <div className="min-h-screen pb-8">
+    <div className="min-h-[100dvh] overflow-x-clip pb-[max(2rem,env(safe-area-inset-bottom))]">
       <style>{`
         /* Keep scrollbar gutter stable & isolate sticky header on its own GPU layer */
         html {
           scrollbar-gutter: stable;
+          -webkit-text-size-adjust: 100%;
+        }
+        * {
+          -webkit-tap-highlight-color: transparent;
+        }
+        button, a, input, select, textarea, label {
+          touch-action: manipulation;
+        }
+        .dhs-scroll-x {
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: thin;
+        }
+        .dhs-scroll-x::-webkit-scrollbar {
+          height: 4px;
+        }
+        .dhs-scroll-x::-webkit-scrollbar-thumb {
+          background: rgba(148, 163, 184, 0.45);
+          border-radius: 9999px;
+        }
+        /* Prevent iOS Safari zoom when focusing inputs on phones/tablets without affecting PDF/desktop */
+        @media (max-width: 767px) {
+          input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+          textarea,
+          select {
+            font-size: 16px;
+          }
         }
         #dhsUnifiedHeader {
           transform: translateZ(0);
@@ -6527,7 +6554,7 @@ export default function VmPortal({
             : "border-white/[0.08] bg-gradient-to-r from-[#0f1117]/95 via-[#131722]/95 to-[#0f1117]/95"
         }`}
       >
-        <div className="mx-auto flex h-[60px] w-full max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-5">
+        <div className="mx-auto flex min-h-[56px] w-full max-w-[1440px] items-center justify-between gap-2 px-2.5 py-1.5 sm:min-h-[60px] sm:gap-3 sm:px-5 sm:py-0">
           {/* LEFT: Brand Identity + Role Badge + Live DB Status + Active Sheet Context */}
           <div className="flex min-w-0 shrink-0 items-center gap-2.5">
             <div className="flex items-center gap-2.5">
@@ -6550,7 +6577,7 @@ export default function VmPortal({
                         : "DHS Portal"}
                   </span>
                   <span
-                    className={`hidden rounded-md px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-wider sm:inline-flex ${
+                    className={`hidden rounded-md px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-wider sm:inline-flex lg:hidden xl:inline-flex ${
                       isSalesCreateMode || isSalesMode
                         ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/25"
                         : isSuperUser
@@ -6650,9 +6677,9 @@ export default function VmPortal({
             )}
           </div>
 
-          {/* CENTER: Redesigned Sales View Action Bar */}
+          {/* CENTER: Redesigned Sales View Action Bar (Tablet/Desktop) */}
           {isSalesCreateMode ? (
-            <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-emerald-400/25 bg-[#0f1f1a]/90 px-2 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.35)] backdrop-blur-md">
+            <div className="hidden shrink-0 items-center gap-2 rounded-2xl border border-emerald-400/25 bg-[#0f1f1a]/90 px-2 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.35)] backdrop-blur-md md:flex">
               <div className="hidden items-center gap-1.5 border-r border-white/10 pr-2.5 md:flex">
                 <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                 <span className="text-[11px] font-bold tracking-wide text-emerald-200">
@@ -6702,7 +6729,7 @@ export default function VmPortal({
               </button>
             </div>
           ) : (
-            <nav className="hidden shrink-0 items-center gap-2 lg:flex">
+            <nav className="hidden shrink-0 items-center gap-1.5 lg:flex xl:gap-2">
               {/* Primary Workspace Switcher Pill */}
               <div className="flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1">
                 <button
@@ -7043,7 +7070,7 @@ export default function VmPortal({
                         </span>
                       )}
                     </div>
-                    <div className="hidden items-center gap-1.5 lg:flex">
+                    <div className="hidden items-center gap-1.5 xl:flex">
                       <span
                         className={`max-w-[115px] truncate text-[11.5px] font-extrabold ${
                           isOwnerUser ? "text-amber-50" : "text-gray-100"
@@ -7098,6 +7125,51 @@ export default function VmPortal({
             )}
           </div>
         </div>
+        {/* Mobile Sales View Compact Action Strip (< md screens so phones never overflow) */}
+        {isSalesCreateMode && (
+          <div className="flex items-center justify-between gap-1.5 border-t border-emerald-500/20 bg-[#0c1a16]/95 px-2.5 py-2 md:hidden">
+            <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto dhs-scroll-x">
+              <button
+                type="button"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11.5px] font-bold text-emerald-100"
+                onClick={handleAddVm}
+              >
+                <span>+ Add VM ({report.vms.length})</span>
+              </button>
+              {testButtonsEnabled && (
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[11.5px] font-bold text-amber-200"
+                  onClick={handleAutoFillTest}
+                >
+                  <span>⚡ Test</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[11.5px] font-semibold text-gray-200"
+                onClick={handleReset}
+              >
+                Reset
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={salesSubmitting}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gradient-to-r from-emerald-500 to-teal-500 px-3 py-1.5 text-[11.5px] font-extrabold text-white shadow-sm disabled:opacity-60"
+              onClick={handleSalesCreateSubmit}
+            >
+              {salesSubmitting ? (
+                <>
+                  <Spinner className="h-3 w-3" />
+                  <span>Sending...</span>
+                </>
+              ) : (
+                <span>Submit →</span>
+              )}
+            </button>
+          </div>
+        )}
         {/* Slim Live Activity Bar when saving, exporting, submitting, or syncing */}
         {(saving || salesSubmitting || exporting || loadingRecords) && (
           <div className="h-[2px] w-full overflow-hidden bg-white/10">
@@ -7632,7 +7704,7 @@ export default function VmPortal({
       )}
 
       {/* === Floating Quick Scroll Nav === */}
-      <div className="nocap fixed right-4 bottom-5 z-[150] flex flex-col gap-1.5">
+      <div className="nocap fixed right-3 bottom-[max(1rem,env(safe-area-inset-bottom))] z-[150] flex flex-col gap-1.5 sm:right-4 sm:bottom-5">
         <button
           type="button"
           aria-label="Scroll to top"
@@ -7666,7 +7738,7 @@ export default function VmPortal({
         >
           <div
             style={modalGenieStyle}
-            className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
+            className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -7948,7 +8020,7 @@ export default function VmPortal({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -7968,7 +8040,7 @@ export default function VmPortal({
               </button>
             </div>
 
-            <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
               <p className="m-0">
                 <b>Auto-update local Excel after download</b> is enabled, but no
                 local Excel (<code>.xlsx</code>) sheet is currently linked.
@@ -8043,7 +8115,7 @@ export default function VmPortal({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -8063,7 +8135,7 @@ export default function VmPortal({
               </button>
             </div>
 
-            <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
               <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900">
                 <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-red-600 text-xs font-extrabold text-white">
                   !
@@ -8158,7 +8230,7 @@ export default function VmPortal({
 
               return (
                 <div
-                  className="flex max-h-[86vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+                  className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3 text-white">
@@ -8279,56 +8351,87 @@ export default function VmPortal({
                 <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 p-4">
+            <div className="max-h-[75dvh] overflow-y-auto grid grid-cols-2 gap-2 p-4">
               <button
                 type="button"
-                className="rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
+                className="rounded-xl border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
                 onClick={closeAllModals}
               >
-                Sheet View
+                📄 Sheet View
               </button>
               <button
                 type="button"
-                className="rounded-lg border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
+                className="rounded-xl border border-dhs-border bg-[#faf8f7] px-3 py-2.5 text-left text-xs font-bold text-dhs-dark hover:border-dhs-red"
                 onClick={() => {
                   closeAllModals(true);
+                  setAdminInitialTab("records");
                   setActiveModal("admin");
                   refreshRecords().catch(() => {});
+                  if (isSuperUser) refreshUsers().catch(() => {});
                 }}
               >
-                Admin ({totalSavedVms})
+                🗂 Admin ({totalSavedVms})
               </button>
+              {isSuperUser && (
+                <button
+                  type="button"
+                  className="col-span-2 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-left text-xs font-bold text-blue-900 hover:bg-blue-100"
+                  onClick={() => {
+                    closeAllModals(true);
+                    setAdminInitialTab("users");
+                    setActiveModal("admin");
+                    refreshUsers().catch(() => {});
+                  }}
+                >
+                  <span>👥 Users &amp; Approvals</span>
+                  {pendingAccessUsers.length > 0 && (
+                    <span className="rounded-full bg-dhs-red px-2 py-0.5 text-[10px] font-extrabold text-white">
+                      {pendingAccessUsers.length} pending
+                    </span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
-                className="rounded-lg border border-dhs-red/40 bg-dhs-red/10 px-3 py-2.5 text-left text-xs font-bold text-dhs-red"
+                className="rounded-xl border border-dhs-red/40 bg-dhs-red/10 px-3 py-2.5 text-left text-xs font-bold text-dhs-red"
                 onClick={handleAddVm}
               >
                 + Add VM
               </button>
               <button
                 type="button"
-                className="rounded-lg bg-green-600 px-3 py-2.5 text-left text-xs font-bold text-white"
+                className="rounded-xl bg-green-600 px-3 py-2.5 text-left text-xs font-bold text-white"
                 onClick={() => {
                   closeAllModals();
                   handleSave();
                 }}
               >
-                Save
+                ✓ Save Sheet
               </button>
               <button
                 type="button"
-                className="col-span-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2.5 text-center text-xs font-bold text-purple-900"
+                className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-center text-xs font-bold text-slate-800 hover:bg-slate-100"
+                onClick={() => {
+                  closeAllModals(true);
+                  setActiveModal("features");
+                }}
+              >
+                ⚙ Export / PDF / Features
+              </button>
+              <button
+                type="button"
+                className="col-span-2 rounded-xl border border-purple-200 bg-purple-50 px-3 py-2.5 text-center text-xs font-bold text-purple-900"
                 onClick={() => {
                   closeAllModals();
                   copySalesRequestFormLink();
                 }}
               >
-                📋 Copy Portal Login URL
+                🔗 Copy Portal Login URL
               </button>
               {testButtonsEnabled && (
                 <button
                   type="button"
-                  className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-center text-xs font-bold text-amber-900"
+                  className="col-span-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-center text-xs font-bold text-amber-900"
                   onClick={handleAutoFillTest}
                 >
                   ⚡ Auto-Fill Random Test Data
@@ -8336,7 +8439,7 @@ export default function VmPortal({
               )}
               <button
                 type="button"
-                className="col-span-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-center text-xs font-bold text-red-700"
+                className="col-span-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-center text-xs font-bold text-red-700"
                 onClick={handleReset}
               >
                 Reset Form
@@ -8359,7 +8462,7 @@ export default function VmPortal({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -8447,7 +8550,7 @@ export default function VmPortal({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-red-200 bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-red-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 border-b-[3px] border-red-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -8483,7 +8586,7 @@ export default function VmPortal({
                 </button>
               )}
             </div>
-            <div className="space-y-3 p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-[13px] leading-relaxed text-[#2e2e2e]">
               <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-bold text-red-900">
                 {dbErrorModal.message}
               </div>
@@ -8537,7 +8640,7 @@ export default function VmPortal({
           >
             <div
               style={modalGenieStyle}
-              className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
+              className={`${isClosingModal ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b-[3px] border-purple-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -8778,7 +8881,7 @@ export default function VmPortal({
           onClick={dismissSalesSubmittedModal}
         >
           <div
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-green-500 bg-dhs-dark px-5 py-3.5 text-white">
@@ -8794,7 +8897,7 @@ export default function VmPortal({
                 <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="space-y-3 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-xs leading-relaxed text-[#2e2e2e]">
               <p className="m-0 text-[13px]">
                 Your request for{" "}
                 <b>{salesSubmittedResult.customer?.name || "Customer"}</b> (
@@ -8873,7 +8976,7 @@ export default function VmPortal({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200/80 bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-rose-200/80 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b-[3px] border-rose-500 bg-gradient-to-r from-[#181922] via-[#26161b] to-[#181922] px-5 py-4 text-white">
@@ -8926,7 +9029,7 @@ export default function VmPortal({
               </button>
             </div>
 
-            <div className="space-y-3.5 p-5">
+            <div className="overflow-y-auto space-y-3.5 p-4 sm:p-5">
               <div className="rounded-xl border border-rose-200/80 bg-rose-50/75 px-3.5 py-2.5 text-xs leading-relaxed text-rose-950">
                 {validationAlert.mode === "sales" ? (
                   <>
@@ -9025,7 +9128,7 @@ export default function VmPortal({
               );
               setAddAmModalOpen(false);
             }}
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -9047,7 +9150,7 @@ export default function VmPortal({
               </button>
             </div>
 
-            <div className="space-y-3 p-5 text-xs">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-xs">
               <div>
                 <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                   Manager Full Name
@@ -9100,7 +9203,7 @@ export default function VmPortal({
       {toast && (
         <div
           id="dhsToast"
-          className="dhs-toast-anim nocap fixed right-5 bottom-5 z-[10000]"
+          className="dhs-toast-anim nocap fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom))] z-[10000] sm:inset-x-auto sm:right-5 sm:bottom-5"
         >
           <div
             className={`rounded-lg border-l-4 bg-dhs-dark px-4 py-2.5 text-[13px] font-semibold text-white shadow-xl ${

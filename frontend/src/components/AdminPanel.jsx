@@ -260,16 +260,16 @@ function computeSmartDropdownPos(
     : null;
 
   const topBound = scRect ? Math.max(8, scRect.top + 4) : 8;
-  const bottomBound = scRect
-    ? Math.min(window.innerHeight - 10, scRect.bottom - 4)
-    : window.innerHeight - 10;
+  const vw = Math.round(window.visualViewport?.width || window.innerWidth);
+  const vh = Math.round(window.visualViewport?.height || window.innerHeight);
+  const bottomBound = scRect ? Math.min(vh - 10, scRect.bottom - 4) : vh - 10;
 
   const outOfView = scRect
     ? rect.bottom < scRect.top + 2 || rect.top > scRect.bottom - 2
-    : rect.bottom < 0 || rect.top > window.innerHeight;
+    : rect.bottom < 0 || rect.top > vh;
 
-  const width = Math.max(minWidth, Math.round(rect.width));
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  const width = Math.min(Math.max(minWidth, Math.round(rect.width)), vw - 16);
+  const left = Math.max(8, Math.min(rect.left, vw - width - 8));
 
   const spaceBelow = Math.max(0, bottomBound - rect.bottom);
   const spaceAbove = Math.max(0, rect.top - topBound);
@@ -1267,7 +1267,7 @@ export default function AdminPanel({
         role="dialog"
         aria-modal="true"
         aria-label="Admin Panel"
-        className={`${isClosing ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9998] flex items-center justify-center bg-black/70 p-2.5 backdrop-blur-[2px] sm:p-5`}
+        className={`${isClosing ? "dhs-backdrop-out" : "dhs-backdrop-anim"} nocap fixed inset-0 z-[9998] flex items-center justify-center bg-black/70 p-1.5 backdrop-blur-[2px] sm:p-4 lg:p-5`}
         onClick={() => {
           guardStorageExit(onClose, {
             label: "close Admin Panel",
@@ -1277,11 +1277,11 @@ export default function AdminPanel({
       >
         <div
           style={genieStyle || undefined}
-          className={`${isClosing ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[92vh] w-full max-w-[1200px] flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-[#f8f9fb] shadow-[0_24px_70px_rgba(0,0,0,0.35)]`}
+          className={`${isClosing ? "dhs-genie-out" : "dhs-genie-in"} flex max-h-[96dvh] w-full max-w-[1200px] flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-[#f8f9fb] shadow-[0_24px_70px_rgba(0,0,0,0.35)] sm:max-h-[92dvh] sm:rounded-3xl`}
           onClick={(e) => e.stopPropagation()}
         >
           {/* Modal Header */}
-          <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-gradient-to-r from-[#0f1117] via-[#161a26] to-[#0f1117] px-6 py-4 text-white">
+          <div className="flex flex-none flex-wrap items-center justify-between gap-2.5 border-b border-white/10 bg-gradient-to-r from-[#0f1117] via-[#161a26] to-[#0f1117] px-3.5 py-3 text-white sm:gap-3 sm:px-6 sm:py-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-dhs-red to-[#b32400] text-sm font-black tracking-tight text-white shadow-inner ring-1 ring-white/20">
                 DC
@@ -1449,7 +1449,7 @@ export default function AdminPanel({
           )}
 
           {/* Navigation Tab Bar */}
-          <div className="flex flex-none flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-5 py-2.5">
+          <div className="dhs-scroll-x flex flex-none flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3.5 py-2 sm:flex-wrap sm:px-5 sm:py-2.5">
             <button
               type="button"
               onClick={() =>
@@ -1457,7 +1457,7 @@ export default function AdminPanel({
                   label: "switch to VM Records",
                 })
               }
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                 activeTab === "records"
                   ? "bg-slate-900 text-white shadow-xs"
                   : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -1483,7 +1483,7 @@ export default function AdminPanel({
                   { label: "switch to Account Managers" },
                 )
               }
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                 activeTab === "managers"
                   ? "bg-slate-900 text-white shadow-xs"
                   : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -1512,7 +1512,7 @@ export default function AdminPanel({
                     { label: "switch to Users & Approvals" },
                   )
                 }
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                   activeTab === "users"
                     ? "bg-dhs-red text-white shadow-xs"
                     : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -1540,7 +1540,7 @@ export default function AdminPanel({
                   if (onRefreshUsers) onRefreshUsers();
                   if (onRefreshAccountManagers) onRefreshAccountManagers();
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                   activeTab === "permissions"
                     ? "bg-slate-900 text-white shadow-xs"
                     : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -1607,7 +1607,7 @@ export default function AdminPanel({
           <div
             ref={scrollBodyRef}
             data-dhs-admin-scroll="true"
-            className="flex-1 overflow-y-auto p-4 sm:p-5"
+            className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 lg:p-5"
           >
             {activeTab === "managers" ? (
               <div className="space-y-4">
@@ -1718,7 +1718,7 @@ export default function AdminPanel({
                       {allLinkedManagers.map((m) => (
                         <div
                           key={`${m.name}_${m.email}`}
-                          className="group flex items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-gradient-to-r from-white via-[#fafbfd] to-white px-3.5 py-2.5 shadow-2xs transition hover:border-slate-300 hover:shadow-xs"
+                          className="group flex flex-col justify-between gap-2 rounded-2xl border border-slate-200/90 bg-gradient-to-r from-white via-[#fafbfd] to-white px-3.5 py-2.5 shadow-2xs transition hover:border-slate-300 hover:shadow-xs sm:flex-row sm:items-center"
                         >
                           {/* Left: Name */}
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -1734,18 +1734,18 @@ export default function AdminPanel({
                           </div>
 
                           {/* Center: <──── 🔗 ────> Visual Link Connector */}
-                          <div className="flex shrink-0 items-center gap-1 px-1 text-slate-400">
+                          <div className="hidden shrink-0 items-center gap-1 px-1 text-slate-400 sm:flex">
                             <span className="text-[10px] font-bold">◀</span>
-                            <span className="h-px w-4 border-t border-dashed border-slate-400 sm:w-6" />
+                            <span className="h-px w-4 border-t border-dashed border-slate-400 lg:w-6" />
                             <span className="flex h-5 w-5 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700 shadow-2xs">
                               🔗
                             </span>
-                            <span className="h-px w-4 border-t border-dashed border-slate-400 sm:w-6" />
+                            <span className="h-px w-4 border-t border-dashed border-slate-400 lg:w-6" />
                             <span className="text-[10px] font-bold">▶</span>
                           </div>
 
                           {/* Right: Email + Action */}
-                          <div className="flex min-w-0 items-center gap-2">
+                          <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-end">
                             <span
                               title={m.email}
                               className="truncate rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
@@ -3984,7 +3984,7 @@ export default function AdminPanel({
                         <input
                           type="text"
                           placeholder="Search System Admin..."
-                          className="w-48 rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs outline-none focus:border-dhs-red"
+                          className="w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs outline-none focus:border-dhs-red sm:w-48"
                           value={permSearch}
                           onChange={(e) => setPermSearch(e.target.value)}
                         />
@@ -5003,10 +5003,10 @@ export default function AdminPanel({
                             const ramVal = specs?.ram || "—";
                             const storVal = specs?.storage || "—";
                             return (
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span
                                   title={`CPU: ${cpuVal}`}
-                                  className={`inline-flex items-center gap-1 rounded-md border border-indigo-200/80 bg-indigo-50/75 font-bold text-indigo-900 ${
+                                  className={`inline-flex items-center gap-1 rounded-md border border-indigo-200/80 sm:min-w-[114px] bg-indigo-50/75 font-bold text-indigo-900 tabular-nums ${
                                     compact
                                       ? "px-1.5 py-0.5 text-[10.5px]"
                                       : "px-2 py-0.5 text-[11px]"
@@ -5039,7 +5039,7 @@ export default function AdminPanel({
                                 </span>
                                 <span
                                   title={`RAM: ${ramVal}`}
-                                  className={`inline-flex items-center gap-1 rounded-md border border-teal-200/80 bg-teal-50/75 font-bold text-teal-900 ${
+                                  className={`inline-flex items-center gap-1 rounded-md border border-teal-200/80 sm:min-w-[100px] bg-teal-50/75 font-bold text-teal-900 tabular-nums ${
                                     compact
                                       ? "px-1.5 py-0.5 text-[10.5px]"
                                       : "px-2 py-0.5 text-[11px]"
@@ -5071,7 +5071,7 @@ export default function AdminPanel({
                                 </span>
                                 <span
                                   title={`Storage: ${storVal}`}
-                                  className={`inline-flex items-center gap-1 rounded-md border border-amber-200/90 bg-amber-50/80 font-bold text-amber-950 ${
+                                  className={`inline-flex items-center gap-1 rounded-md border border-amber-200/90 bg-amber-50/80 font-bold text-amber-950 tabular-nums ${
                                     compact
                                       ? "px-1.5 py-0.5 text-[10.5px]"
                                       : "px-2 py-0.5 text-[11px]"
@@ -5275,6 +5275,15 @@ export default function AdminPanel({
                             </div>
                           );
 
+                          const SINGLE_VM_PALETTE = {
+                            card: "border-slate-300/85 bg-slate-50/90 hover:border-slate-400/75",
+                            headerBorder: "border-slate-200/90",
+                            badge: "bg-slate-800 text-white",
+                            vmChip:
+                              "bg-slate-100 text-slate-800 border-slate-200/90",
+                            dot: "bg-slate-500",
+                          };
+
                           return Array.from(groupedMap.values()).map(
                             ({ rec, vmCount, items }) => {
                               const isMulti = vmCount > 1;
@@ -5288,182 +5297,47 @@ export default function AdminPanel({
                                 rec.acceptance?.representativeName ||
                                 rec.dhsRepresentative ||
                                 "—";
+                              const palette = isMulti
+                                ? getGroupPalette(rec.id)
+                                : SINGLE_VM_PALETTE;
+                              const singleRowSelected =
+                                !isMulti &&
+                                items[0] &&
+                                isRowDeletable(items[0]) &&
+                                selectedVmKeys.has(items[0].rowKey);
 
-                              if (!isMulti) {
-                                const row = items[0];
-                                const { rowKey, vm, vmIdx, rowStatus } = row;
-                                const rowDeletable = isRowDeletable(row);
-                                const rowSelected =
-                                  rowDeletable && selectedVmKeys.has(rowKey);
-                                return (
-                                  <div
-                                    key={rowKey}
-                                    className={`rounded-2xl border p-3.5 shadow-2xs transition hover:shadow-sm ${
-                                      rowSelected
-                                        ? "border-dhs-red/70 bg-rose-50/45 ring-2 ring-dhs-red/20"
-                                        : rec.id === activeId
-                                          ? "border-dhs-red/50 bg-[#fff8f6] ring-1 ring-dhs-red/20"
-                                          : "border-slate-200/90 bg-white hover:border-slate-300"
-                                    }`}
-                                  >
-                                    <div className="flex flex-wrap items-center justify-between gap-3">
-                                      {/* Left: Checkbox + ID + Status + Customer */}
-                                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-                                        <label
-                                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition ${
-                                            !rowDeletable
-                                              ? "cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-50"
-                                              : rowSelected
-                                                ? "cursor-pointer border-dhs-red/50 bg-rose-100/80"
-                                                : "cursor-pointer border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-white"
-                                          }`}
-                                          title={
-                                            rowDeletable
-                                              ? rowSelected
-                                                ? "Deselect VM"
-                                                : "Select VM for bulk export or delete"
-                                              : "Full Delete permission required to select Delivered VMs"
-                                          }
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            disabled={!rowDeletable}
-                                            checked={rowSelected}
-                                            onChange={() =>
-                                              rowDeletable &&
-                                              toggleSelectRow(rowKey)
-                                            }
-                                            className="h-3.5 w-3.5 cursor-pointer accent-dhs-red disabled:cursor-not-allowed"
-                                          />
-                                        </label>
-                                        <div className="min-w-[125px]">
-                                          <div className="text-xs font-extrabold text-slate-900">
-                                            {rec.id}
-                                          </div>
-                                          <div className="mt-1">
-                                            {renderStatusControl(row)}
-                                          </div>
-                                        </div>
-
-                                        <div className="min-w-[170px] flex-1">
-                                          <div className="truncate text-[13px] font-extrabold text-slate-900">
-                                            {rec.customer?.name || "—"}
-                                          </div>
-                                          <div className="truncate text-[11px] text-slate-500">
-                                            {rec.customer?.email || "No email"}
-                                          </div>
-                                        </div>
-
-                                        <div className="min-w-[115px]">
-                                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                            Public IP
-                                          </div>
-                                          <code className="mt-0.5 inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800">
-                                            {vm.publicIp || "No IP"}
-                                          </code>
-                                        </div>
-
-                                        <div className="min-w-[130px]">
-                                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                            Account Manager
-                                          </div>
-                                          <div className="text-xs font-semibold text-slate-800">
-                                            {accountMgr}
-                                          </div>
-                                          {rec.customer?.ticketId && (
-                                            <div className="text-[10.5px] font-medium text-slate-500">
-                                              TKT: {rec.customer.ticketId}
-                                            </div>
-                                          )}
-                                        </div>
-
-                                        <div className="hidden min-w-[110px] xl:block">
-                                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                            DHS Rep
-                                          </div>
-                                          <div className="text-xs font-semibold text-slate-800">
-                                            {dhsRep}
-                                          </div>
-                                        </div>
-
-                                        <div className="min-w-[125px]">
-                                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                            Updated
-                                          </div>
-                                          <div className="text-[11px] font-medium text-slate-600">
-                                            {vm.deliveredAt
-                                              ? new Date(
-                                                  vm.deliveredAt,
-                                                ).toLocaleString()
-                                              : rec.updatedAt
-                                                ? new Date(
-                                                    rec.updatedAt,
-                                                  ).toLocaleString()
-                                                : "—"}
-                                          </div>
-                                        </div>
-                                      </div>
-
-                                      {/* Right: Actions */}
-                                      {renderActionButtons(row)}
-                                    </div>
-
-                                    {/* Sleek Hardware Specs Strip: CPU, RAM & Storage */}
-                                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                                      {renderSpecsPills(row.specs, false)}
-                                      {(vm.hostName || row.specs?.os) && (
-                                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                                          {vm.hostName && (
-                                            <span className="font-semibold text-slate-600">
-                                              Host:{" "}
-                                              <b className="text-slate-800">
-                                                {vm.hostName}
-                                              </b>
-                                            </span>
-                                          )}
-                                          {vm.hostName && row.specs?.os && (
-                                            <span className="text-slate-300">
-                                              &bull;
-                                            </span>
-                                          )}
-                                          {row.specs?.os && (
-                                            <span className="max-w-[220px] truncate font-medium text-slate-600">
-                                              {row.specs.os}
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              }
-
-                              // Multi-VM Customer Group: Proper Rounded Container with Random Pastel Theme
-                              const palette = getGroupPalette(rec.id);
                               return (
                                 <div
                                   key={`grp_${rec.id}`}
-                                  className={`rounded-2xl border-2 p-3 shadow-xs transition ${palette.card} ${
-                                    rec.id === activeId
+                                  className={`rounded-2xl border-2 p-2.5 shadow-xs transition sm:p-3 ${
+                                    singleRowSelected
+                                      ? "border-dhs-red/70 bg-rose-50/45 ring-2 ring-dhs-red/20"
+                                      : palette.card
+                                  } ${
+                                    rec.id === activeId && !singleRowSelected
                                       ? "ring-2 ring-dhs-red/30"
                                       : ""
                                   }`}
                                 >
-                                  {/* Multi-VM Customer Group Header */}
+                                  {/* Unified Customer Group Header (Identical for Single-VM & Multi-VM) */}
                                   <div
-                                    className={`mb-2.5 grid grid-cols-1 items-center gap-3 border-b pb-2.5 md:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(120px,1fr))] ${palette.headerBorder}`}
+                                    className={`mb-2 grid grid-cols-3 items-center gap-x-2.5 gap-y-2 border-b pb-2 md:grid-cols-[minmax(0,1.75fr)_minmax(130px,1fr)_minmax(125px,0.95fr)_minmax(120px,0.9fr)] md:gap-x-3 md:gap-y-1.5 ${palette.headerBorder}`}
                                   >
-                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                    <div className="col-span-3 flex min-w-0 flex-wrap items-center gap-2 md:col-span-1">
                                       <span
-                                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold shadow-2xs ${palette.badge}`}
+                                        className={`inline-flex min-w-[54px] shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold tabular-nums shadow-2xs ${palette.badge}`}
                                       >
-                                        <span>{vmCount} VMs</span>
+                                        <span>
+                                          {vmCount === 1
+                                            ? "1 VM"
+                                            : `${vmCount} VMs`}
+                                        </span>
                                       </span>
                                       <span className="shrink-0 text-xs font-extrabold text-slate-900">
                                         {rec.id}
                                       </span>
                                       <span className="text-slate-300">|</span>
-                                      <div className="min-w-0">
+                                      <div className="min-w-0 flex-1">
                                         <div className="truncate text-[13px] font-extrabold text-slate-900">
                                           {rec.customer?.name || "—"}
                                         </div>
@@ -5476,7 +5350,7 @@ export default function AdminPanel({
                                     </div>
 
                                     <div className="min-w-0">
-                                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                                         Account Manager
                                       </div>
                                       <div className="truncate text-xs font-bold text-slate-800">
@@ -5485,7 +5359,7 @@ export default function AdminPanel({
                                     </div>
 
                                     <div className="min-w-0">
-                                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                                         Ticket ID
                                       </div>
                                       <div className="truncate text-xs font-bold text-slate-800">
@@ -5494,7 +5368,7 @@ export default function AdminPanel({
                                     </div>
 
                                     <div className="min-w-0">
-                                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                                         DHS Rep
                                       </div>
                                       <div className="truncate text-xs font-bold text-slate-800">
@@ -5503,7 +5377,7 @@ export default function AdminPanel({
                                     </div>
                                   </div>
 
-                                  {/* Individual VM Sub-Cards Inside Rounded Group Container */}
+                                  {/* Unified VM Sub-Cards (Identical Clean Layout for Single-VM & Multi-VM) */}
                                   <div className="space-y-2">
                                     {items.map((row) => {
                                       const { rowKey, vm, vmIdx } = row;
@@ -5511,18 +5385,34 @@ export default function AdminPanel({
                                       const rowSelected =
                                         rowDeletable &&
                                         selectedVmKeys.has(rowKey);
+                                      const tsLabel = vm.deliveredAt
+                                        ? "Delivered"
+                                        : "Updated";
+                                      const tsValue = vm.deliveredAt
+                                        ? new Date(
+                                            vm.deliveredAt,
+                                          ).toLocaleString()
+                                        : rec.updatedAt
+                                          ? new Date(
+                                              rec.updatedAt,
+                                            ).toLocaleString()
+                                          : "—";
+
                                       return (
                                         <div
                                           key={rowKey}
-                                          className={`rounded-xl border px-3.5 py-2.5 shadow-2xs transition hover:shadow-xs ${
+                                          className={`rounded-xl border px-3 py-2 shadow-2xs transition hover:shadow-xs ${
                                             rowSelected
                                               ? "border-dhs-red/65 bg-rose-50/75 ring-1 ring-dhs-red/20"
-                                              : "border-white/90 bg-white/95 hover:bg-white"
+                                              : isMulti
+                                                ? "border-white/90 bg-white/95 hover:bg-white"
+                                                : "border-slate-200/90 bg-white hover:border-slate-300"
                                           }`}
                                         >
-                                          {/* Top Row: Checkbox, VM Badge, Status, IP + Hostname, Actions */}
-                                          <div className="flex flex-wrap items-center justify-between gap-2.5">
-                                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                                          {/* Top Row: 2-Col Mobile -> 3-Col iPad Portrait -> Fixed-Edge 6-Col Desktop/iPad Landscape */}
+                                          <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2.5 md:grid-cols-3 lg:grid-cols-[124px_minmax(112px,0.9fr)_minmax(116px,0.95fr)_minmax(135px,1.3fr)_minmax(110px,0.95fr)_188px] lg:gap-y-2">
+                                            {/* Col 1: Checkbox + Fixed-Width VM Badge */}
+                                            <div className="flex h-7 shrink-0 items-center gap-2 self-end lg:mt-[18px] lg:self-auto">
                                               <label
                                                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition ${
                                                   !rowDeletable
@@ -5551,38 +5441,81 @@ export default function AdminPanel({
                                                 />
                                               </label>
                                               <span
-                                                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-extrabold ${palette.vmChip}`}
+                                                className={`inline-flex h-7 w-[92px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-[11px] font-extrabold tabular-nums ${palette.vmChip}`}
                                               >
                                                 <span
-                                                  className={`h-1.5 w-1.5 rounded-full ${palette.dot}`}
+                                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${palette.dot}`}
                                                 />
-                                                VM {vmIdx + 1} of {vmCount}
+                                                <span>
+                                                  {isMulti
+                                                    ? `VM ${vmIdx + 1} of ${vmCount}`
+                                                    : "VM 1 of 1"}
+                                                </span>
                                               </span>
+                                            </div>
 
-                                              <div className="shrink-0">
-                                                {renderStatusControl(row)}
+                                            {/* Col 2: Status */}
+                                            <div className="min-w-0">
+                                              <div className="mb-1 flex h-3.5 items-center text-[9.5px] font-bold uppercase leading-none tracking-wider text-slate-400">
+                                                Status
                                               </div>
-
-                                              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                                <code className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800">
-                                                  {vm.publicIp || "No IP"}
-                                                </code>
-                                                {vm.hostName && (
-                                                  <span className="truncate text-[11px] font-semibold text-slate-500">
-                                                    {vm.hostName}
-                                                  </span>
-                                                )}
+                                              <div className="flex h-7 items-center">
+                                                {renderStatusControl(row)}
                                               </div>
                                             </div>
 
-                                            {renderActionButtons(row)}
+                                            {/* Col 3: Public IP */}
+                                            <div className="min-w-0">
+                                              <div className="mb-1 flex h-3.5 items-center text-[9.5px] font-bold uppercase leading-none tracking-wider text-slate-400">
+                                                Public IP
+                                              </div>
+                                              <div className="flex h-7 items-center">
+                                                <code className="inline-flex h-6 items-center rounded-md bg-slate-100 px-2 text-[11px] font-bold text-slate-800 tabular-nums">
+                                                  {vm.publicIp || "No IP"}
+                                                </code>
+                                              </div>
+                                            </div>
+
+                                            {/* Col 4: Operating System / Windows Version */}
+                                            <div className="min-w-0">
+                                              <div className="mb-1 flex h-3.5 items-center text-[9.5px] font-bold uppercase leading-none tracking-wider text-slate-400">
+                                                Operating System
+                                              </div>
+                                              <div className="flex h-7 items-center">
+                                                <div
+                                                  className="truncate text-xs font-bold text-slate-800"
+                                                  title={
+                                                    row.specs?.os || undefined
+                                                  }
+                                                >
+                                                  {row.specs?.os || "—"}
+                                                </div>
+                                              </div>
+                                            </div>
+
+                                            {/* Col 5: Private IP */}
+                                            <div className="min-w-0">
+                                              <div className="mb-1 flex h-3.5 items-center text-[9.5px] font-bold uppercase leading-none tracking-wider text-slate-400">
+                                                Private IP
+                                              </div>
+                                              <div className="flex h-7 items-center">
+                                                <code className="inline-flex h-6 items-center rounded-md bg-slate-100 px-2 text-[11px] font-bold text-slate-800 tabular-nums">
+                                                  {vm.privateIp || "—"}
+                                                </code>
+                                              </div>
+                                            </div>
+
+                                            {/* Col 6: Action Buttons */}
+                                            <div className="col-span-2 flex h-7 items-center justify-end md:col-span-1 md:self-end lg:mt-[18px] lg:self-auto">
+                                              {renderActionButtons(row)}
+                                            </div>
                                           </div>
 
-                                          {/* Bottom Metadata Row: Hardware Specs on Left, Clean Timestamp on Right */}
-                                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                                            {renderSpecsPills(row.specs, true)}
+                                          {/* Bottom Strip: Hardware Specs Aligned Under VM Badge (sm+) + Delivered/Updated Timestamp on Right */}
+                                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 sm:mt-1.5 sm:pt-1.5 sm:pl-8">
+                                            {renderSpecsPills(row.specs, false)}
 
-                                            <div className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 tabular-nums">
+                                            <div className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-200/80 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">
                                               <svg
                                                 className="h-3 w-3 shrink-0 text-slate-400"
                                                 viewBox="0 0 24 24"
@@ -5597,20 +5530,10 @@ export default function AdminPanel({
                                                 <path d="M12 7v5l3 2" />
                                               </svg>
                                               <span className="text-slate-400">
-                                                {vm.deliveredAt
-                                                  ? "Delivered:"
-                                                  : "Updated:"}
+                                                {tsLabel}:
                                               </span>
                                               <span className="text-slate-700">
-                                                {vm.deliveredAt
-                                                  ? new Date(
-                                                      vm.deliveredAt,
-                                                    ).toLocaleString()
-                                                  : rec.updatedAt
-                                                    ? new Date(
-                                                        rec.updatedAt,
-                                                      ).toLocaleString()
-                                                    : "—"}
+                                                {tsValue}
                                               </span>
                                             </div>
                                           </div>
@@ -5764,7 +5687,7 @@ export default function AdminPanel({
           </div>
 
           {/* Modal Footer */}
-          <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-dhs-label px-5 py-3">
+          <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-dhs-border bg-dhs-label px-3.5 py-2.5 sm:px-5 sm:py-3">
             <span className="text-[11px] font-semibold text-[#6b6b6b] tabular-nums">
               {filteredRows.length > 0
                 ? `Showing ${(pageStartIdx + 1).toLocaleString()}–${pageEndIdx.toLocaleString()} of ${filteredRows.length.toLocaleString()} filtered`
@@ -5817,7 +5740,7 @@ export default function AdminPanel({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b-[3px] border-amber-500 bg-gradient-to-r from-[#141722] via-[#261f12] to-[#141722] px-5 py-4 text-white">
@@ -5862,7 +5785,7 @@ export default function AdminPanel({
               </button>
             </div>
 
-            <div className="space-y-3 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-xs leading-relaxed text-[#2e2e2e]">
               <p className="m-0 text-[12.5px] font-medium text-slate-700">
                 You modified the{" "}
                 <b>Database Storage Alert &amp; Delivery Lock</b> settings but
@@ -5957,7 +5880,7 @@ export default function AdminPanel({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b-[3px] border-dhs-red bg-gradient-to-r from-[#161822] via-[#2b1417] to-[#161822] px-5 py-4 text-white">
@@ -6004,7 +5927,7 @@ export default function AdminPanel({
               </button>
             </div>
 
-            <div className="space-y-3.5 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3.5 p-4 sm:p-5 text-xs leading-relaxed text-[#2e2e2e]">
               <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-3 text-rose-950">
                 You are about to permanently remove{" "}
                 <b>
@@ -6111,7 +6034,7 @@ export default function AdminPanel({
           }}
         >
           <div
-            className="dhs-modal-anim w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b-[3px] border-dhs-red bg-gradient-to-r from-[#161822] via-[#2b1417] to-[#161822] px-5 py-4 text-white">
@@ -6157,7 +6080,7 @@ export default function AdminPanel({
               </button>
             </div>
 
-            <div className="space-y-3.5 p-5 text-xs leading-relaxed text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3.5 p-4 sm:p-5 text-xs leading-relaxed text-[#2e2e2e]">
               <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-rose-950">
                 <div className="font-extrabold text-rose-900">
                   ⚠ Permanent Data Loss Warning
@@ -6280,7 +6203,7 @@ export default function AdminPanel({
           onClick={() => setIncompleteModal(null)}
         >
           <div
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-amber-500 bg-dhs-dark px-5 py-3.5 text-white">
@@ -6303,7 +6226,7 @@ export default function AdminPanel({
               </button>
             </div>
 
-            <div className="space-y-3 p-5 text-xs text-slate-700">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-xs text-slate-700">
               <p className="m-0 leading-relaxed">
                 This delivery sheet is incomplete (
                 <b>{incompleteModal.missingLabels.length}</b> required field
@@ -6360,7 +6283,7 @@ export default function AdminPanel({
           onClick={() => setExportModalRow(null)}
         >
           <div
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-4 py-3.5 text-white">
@@ -6383,7 +6306,7 @@ export default function AdminPanel({
               </button>
             </div>
 
-            <div className="space-y-3 p-4 text-xs">
+            <div className="overflow-y-auto space-y-3 p-4 text-xs">
               {modalVmCount > 1 && (
                 <div className="rounded-lg border border-dhs-border bg-[#faf8f7] p-2.5">
                   <div className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wide text-[#6b6b6b]">
@@ -6504,7 +6427,7 @@ export default function AdminPanel({
         >
           <form
             onSubmit={handleSuperAuthorizeSubmit}
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-amber-500 bg-dhs-dark px-5 py-3.5 text-white">
@@ -6527,7 +6450,7 @@ export default function AdminPanel({
               </button>
             </div>
 
-            <div className="space-y-3 p-5 text-xs text-[#2e2e2e]">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-xs text-[#2e2e2e]">
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 leading-relaxed text-amber-950">
                 Normal users cannot manually change VM status (current:{" "}
                 <b>{getStatusLabel(superUnlockRow.rowStatus)}</b>). Status
@@ -6624,7 +6547,7 @@ export default function AdminPanel({
           onClick={() => setSubConfirm(null)}
         >
           <div
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-dhs-red bg-dhs-dark px-5 py-3.5 text-white">
@@ -6730,7 +6653,7 @@ export default function AdminPanel({
                 setPwModalSaving(false);
               }
             }}
-            className="dhs-modal-anim w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="dhs-modal-anim flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b-[3px] border-blue-600 bg-dhs-dark px-5 py-3.5 text-white">
@@ -6754,7 +6677,7 @@ export default function AdminPanel({
                 <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="space-y-3 p-5 text-xs">
+            <div className="overflow-y-auto space-y-3 p-4 sm:p-5 text-xs">
               <div>
                 <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                   Username (optional)

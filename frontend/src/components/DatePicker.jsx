@@ -2,8 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
@@ -15,7 +25,8 @@ function parseIsoDate(isoStr) {
   const mo = Number(m[2]) - 1;
   const d = Number(m[3]);
   const dt = new Date(y, mo, d);
-  if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return null;
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d)
+    return null;
   return dt;
 }
 
@@ -59,10 +70,10 @@ export default function DatePicker({
   const closeTimerRef = useRef(null);
   const [pos, setPos] = useState(null);
   const [viewYear, setViewYear] = useState(() =>
-    selectedDt ? selectedDt.getFullYear() : todayDt.getFullYear()
+    selectedDt ? selectedDt.getFullYear() : todayDt.getFullYear(),
   );
   const [viewMonth, setViewMonth] = useState(() =>
-    selectedDt ? selectedDt.getMonth() : todayDt.getMonth()
+    selectedDt ? selectedDt.getMonth() : todayDt.getMonth(),
   );
   const [monthMenuOpen, setMonthMenuOpen] = useState(false);
 
@@ -76,16 +87,18 @@ export default function DatePicker({
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     const headerEl = document.getElementById("dhsUnifiedHeader");
-    const headerBottom = headerEl ? Math.max(8, headerEl.getBoundingClientRect().bottom + 6) : 8;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const headerBottom = headerEl
+      ? Math.max(8, headerEl.getBoundingClientRect().bottom + 6)
+      : 8;
+    const vw = Math.round(window.visualViewport?.width || window.innerWidth);
+    const vh = Math.round(window.visualViewport?.height || window.innerHeight);
     const gap = 6;
 
     const boxLeft = Math.round(rect.left);
     const boxRight = Math.round(rect.right);
     const boxWidth = boxRight - boxLeft;
-    // Match the input box width exactly (floor 240px only if inside an ultra-narrow container)
-    const popW = Math.min(Math.max(boxWidth, 240), vw - 16);
+    // Match the input box width flush (min 248px, max 320px on wide mobile inputs, always inside viewport)
+    const popW = Math.min(Math.max(boxWidth, 248), 320, vw - 16);
     const rows = getMonthRowCount(year, month);
     const estimatedH = rows >= 6 ? 340 : rows === 5 ? 308 : 276;
 
@@ -164,17 +177,27 @@ export default function DatePicker({
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("scroll", onScrollOrDrag, true);
     window.addEventListener("scroll", onScrollOrDrag, true);
-    window.addEventListener("wheel", onScrollOrDrag, { passive: true, capture: true });
-    window.addEventListener("touchmove", onScrollOrDrag, { passive: true, capture: true });
+    window.addEventListener("wheel", onScrollOrDrag, {
+      passive: true,
+      capture: true,
+    });
+    window.addEventListener("touchmove", onScrollOrDrag, {
+      passive: true,
+      capture: true,
+    });
     window.addEventListener("resize", closeImmediately);
+    window.addEventListener("orientationchange", closeImmediately);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("scroll", onScrollOrDrag, true);
       window.removeEventListener("scroll", onScrollOrDrag, true);
       window.removeEventListener("wheel", onScrollOrDrag, { capture: true });
-      window.removeEventListener("touchmove", onScrollOrDrag, { capture: true });
+      window.removeEventListener("touchmove", onScrollOrDrag, {
+        capture: true,
+      });
       window.removeEventListener("resize", closeImmediately);
+      window.removeEventListener("orientationchange", closeImmediately);
     };
   }, [open, closing, monthMenuOpen]);
 
@@ -223,7 +246,7 @@ export default function DatePicker({
   };
 
   return (
-    <div ref={wrapRef} className="relative inline-flex w-full max-w-[260px]">
+    <div ref={wrapRef} className="relative inline-flex w-full sm:max-w-[260px]">
       <button
         ref={btnRef}
         type="button"
@@ -245,19 +268,27 @@ export default function DatePicker({
             triggerClose();
           }
         }}
-        className={`ctl-input flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-[13px] font-semibold outline-none transition ${
+        className={`ctl-input flex w-full min-h-[38px] sm:min-h-0 items-center justify-between gap-2 rounded-lg border px-3 py-1.5 touch-manipulation text-left text-[13px] font-semibold outline-none transition ${
           disabled
             ? "cursor-not-allowed border-slate-200 bg-[#f3f0ef] text-slate-500"
             : open
-            ? "cursor-pointer border-dhs-red bg-white text-slate-900 ring-2 ring-dhs-red/15"
-            : "cursor-pointer border-[#d9d2d0] bg-white text-slate-800 hover:border-slate-400"
+              ? "cursor-pointer border-dhs-red bg-white text-slate-900 ring-2 ring-dhs-red/15"
+              : "cursor-pointer border-[#d9d2d0] bg-white text-slate-800 hover:border-slate-400"
         }`}
       >
-        <span className={`truncate ${selectedDt ? "text-slate-900" : "text-slate-400 font-medium"}`}>
+        <span
+          className={`truncate ${selectedDt ? "text-slate-900" : "text-slate-400 font-medium"}`}
+        >
           {selectedDt ? formatIsoToDisplay(value) : placeholder}
         </span>
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-dhs-red text-white">
-          <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+          <svg
+            className="h-3.5 w-3.5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          >
             <rect x="3" y="4" width="18" height="18" rx="2" />
             <line x1="16" y1="2" x2="16" y2="6" />
             <line x1="8" y1="2" x2="8" y2="6" />
@@ -300,7 +331,9 @@ export default function DatePicker({
                     onClick={() => setMonthMenuOpen((v) => !v)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-extrabold whitespace-nowrap text-amber-300 hover:bg-white/15"
                   >
-                    <span>{MONTHS[viewMonth]} {viewYear}</span>
+                    <span>
+                      {MONTHS[viewMonth]} {viewYear}
+                    </span>
                     <span className="text-[10px]">▾</span>
                   </button>
                   {monthMenuOpen && (
@@ -314,7 +347,9 @@ export default function DatePicker({
                         >
                           ‹
                         </button>
-                        <span className="text-xs font-extrabold text-amber-300">{viewYear}</span>
+                        <span className="text-xs font-extrabold text-amber-300">
+                          {viewYear}
+                        </span>
                         <button
                           type="button"
                           aria-label="Next year"
@@ -367,8 +402,12 @@ export default function DatePicker({
                 </div>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
-                <span className={`h-1.5 w-1.5 rounded-full ${selectedDt ? "bg-emerald-400" : "bg-slate-400"}`} />
-                <span>{selectedDt ? formatIsoToDisplay(value) : "No date selected"}</span>
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${selectedDt ? "bg-emerald-400" : "bg-slate-400"}`}
+                />
+                <span>
+                  {selectedDt ? formatIsoToDisplay(value) : "No date selected"}
+                </span>
               </div>
             </div>
 
@@ -379,7 +418,9 @@ export default function DatePicker({
                 {WEEKDAYS.map((w, i) => (
                   <div
                     key={w}
-                    className={i === 0 || i === 6 ? "text-rose-500" : "text-slate-400"}
+                    className={
+                      i === 0 || i === 6 ? "text-rose-500" : "text-slate-400"
+                    }
                   >
                     {w}
                   </div>
@@ -405,19 +446,23 @@ export default function DatePicker({
                       key={idx}
                       type="button"
                       onClick={() => selectDate(dt)}
-                      className={`relative mx-auto flex h-[30px] w-[30px] items-center justify-center rounded-full text-xs font-bold leading-none transition ${
+                      className={`relative mx-auto flex h-9 w-9 sm:h-[30px] sm:w-[30px] items-center justify-center rounded-full text-xs font-bold leading-none touch-manipulation transition ${
                         isSelected
                           ? "bg-dhs-red text-white shadow-sm"
                           : isToday
-                          ? "border border-dhs-red/75 bg-rose-50 text-dhs-red"
-                          : outside
-                          ? "text-slate-300 hover:bg-slate-100"
-                          : isWeekend
-                          ? "text-rose-600 hover:bg-rose-50"
-                          : "text-slate-800 hover:bg-slate-100"
+                            ? "border border-dhs-red/75 bg-rose-50 text-dhs-red"
+                            : outside
+                              ? "text-slate-300 hover:bg-slate-100"
+                              : isWeekend
+                                ? "text-rose-600 hover:bg-rose-50"
+                                : "text-slate-800 hover:bg-slate-100"
                       }`}
                     >
-                      <span className={isToday && !isSelected ? "-translate-y-[2px]" : ""}>
+                      <span
+                        className={
+                          isToday && !isSelected ? "-translate-y-[2px]" : ""
+                        }
+                      >
                         {day}
                       </span>
                       {isToday && !isSelected && (
@@ -451,7 +496,7 @@ export default function DatePicker({
               </button>
             </div>
           </div>,
-          document.body
+          document.body,
         )}
     </div>
   );
