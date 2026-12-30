@@ -1348,13 +1348,7 @@ export default function AdminPanel({
                           : "Connecting"}
                     </span>
                   </span>
-                  <span className="text-white/20">&bull;</span>
-                  <span>
-                    <b className="text-white">{totalVms}</b> VM
-                    {totalVms === 1 ? "" : "s"} across{" "}
-                    <b className="text-white">{records.length}</b> sheet
-                    {records.length === 1 ? "" : "s"}
-                  </span>
+
                 </div>
               </div>
             </div>
@@ -1492,7 +1486,7 @@ export default function AdminPanel({
               }`}
             >
               <span className="inline-flex items-center gap-1.5">
-                <span>VM Records ({totalVms})</span>
+                <span>VM Records</span>
                 {isStorageFull && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-white animate-pulse">
                     Storage Full
@@ -1518,15 +1512,6 @@ export default function AdminPanel({
               }`}
             >
               <span>Account Managers</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                  activeTab === "managers"
-                    ? "bg-white/20 text-white"
-                    : "bg-slate-200 text-slate-700"
-                }`}
-              >
-                {allLinkedManagers.length}
-              </span>
             </button>
             {isSuperUser && (
               <button
@@ -2942,814 +2927,29 @@ export default function AdminPanel({
                 </div>
               </div>
             ) : isSuperUser && activeTab === "permissions" ? (
-              <div className="space-y-5">
-                {/* Section 0: Database Storage Alert & Delivery Lock Configuration (Production + Testing) */}
+              <div className="space-y-4">
+                {/* 1. QUICK PORTAL SWITCHES (2x2 Clean Grid) */}
                 <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white shadow-2xs ${
-                          isStorageFull
-                            ? "bg-red-600 animate-pulse"
-                            : "bg-dhs-red"
-                        }`}
-                      >
-                        <svg
-                          className="h-4 w-4"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.1"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <ellipse cx="12" cy="5" rx="9" ry="3" />
-                          <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-                          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-                        </svg>
-                      </span>
-                      <div>
-                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
-                          Database Storage Alert &amp; Delivery Lock
-                        </h3>
-                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
-                          Configure storage capacity limit, alert threshold %,
-                          and custom warning message. When triggered, Admin
-                          Panel shows a persistent alert and locks new VM
-                          deliveries until storage is cleared.
-                        </p>
-                      </div>
-                    </div>
-
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${
-                        isStorageFull
-                          ? "border-red-300 bg-red-100 text-red-800 animate-pulse"
-                          : "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          isStorageFull ? "bg-red-600" : "bg-emerald-500"
-                        }`}
-                      />
-                      <span>
-                        {isStorageFull
-                          ? "Alert Active · Delivery Locked"
-                          : "Healthy · Delivery Open"}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="space-y-4 p-5">
-                    {/* Live Capacity Auto-Sync Status Banner */}
-                    {dbStorage &&
-                      (isAtlasSyncDisabled ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-xs text-slate-700">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                            <span className="font-extrabold text-slate-900">
-                              Local / Self-Hosted MongoDB Mode
-                            </span>
-                            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wide text-slate-600">
-                              Atlas Sync OFF
-                            </span>
-                            <span className="text-[11px] text-slate-600">
-                              No Atlas API calls are made. Storage alerts use
-                              your manual limit (<b>{dbStorage.limitMb} MB</b> ·
-                              alert at <b>{storageAlertThreshold}%</b>).
-                            </span>
-                          </div>
-                          {onUpdateStorageSettings && (
-                            <button
-                              type="button"
-                              disabled={savingStorageCfg}
-                              onClick={() => handleToggleAtlasSync(true)}
-                              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition hover:border-slate-400 hover:bg-slate-100 disabled:opacity-50"
-                            >
-                              {savingStorageCfg && (
-                                <Spinner className="h-3 w-3" />
-                              )}
-                              <span>Turn On Atlas Sync</span>
-                            </button>
-                          )}
-                        </div>
-                      ) : isLiveSyncActive ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-4 py-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2 text-emerald-950">
-                            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.9)] animate-pulse" />
-                            <span className="font-extrabold">
-                              Live Capacity Sync Active
-                            </span>
-                            <span className="rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 tabular-nums">
-                              {isLocalMongoProvider
-                                ? `Local Disk · ${dbStorage.syncedLimitMb ?? dbStorage.limitMb} MB`
-                                : `${dbStorage.syncedClusterName || "Atlas Cluster"}${dbStorage.syncedTier ? ` (${dbStorage.syncedTier})` : ""} · ${dbStorage.syncedLimitMb ?? dbStorage.limitMb} MB`}
-                            </span>
-                            <span className="text-[11px] font-medium text-emerald-800/85">
-                              {dbStorage.lastSyncedAt
-                                ? `Synced ${new Date(dbStorage.lastSyncedAt).toLocaleTimeString()} · Auto-checks every ${dbStorage.syncIntervalMinutes || 5} min`
-                                : `Auto-checks every ${dbStorage.syncIntervalMinutes || 5} min`}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {onSyncStorageCapacity && (
-                              <button
-                                type="button"
-                                disabled={syncingCapacity}
-                                onClick={async () => {
-                                  if (syncingCapacity) return;
-                                  setSyncingCapacity(true);
-                                  setStorageCfgFeedback("");
-                                  try {
-                                    const res = await onSyncStorageCapacity({});
-                                    if (res?.syncStatus === "synced") {
-                                      setStorageCfgFeedback(
-                                        `Live capacity synced from ${res.syncProvider === "local-disk" ? "Local Disk" : "MongoDB Atlas"}: ${res.syncedLimitMb ?? res.limitMb} MB${res.syncedTier ? ` (${res.syncedTier})` : ""}.`,
-                                      );
-                                    } else if (res?.syncError) {
-                                      setStorageCfgFeedback(res.syncError);
-                                    }
-                                  } catch (err) {
-                                    setStorageCfgFeedback(
-                                      err.message || "Live sync failed.",
-                                    );
-                                  } finally {
-                                    setSyncingCapacity(false);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-50"
-                              >
-                                {syncingCapacity && (
-                                  <Spinner className="h-3 w-3" />
-                                )}
-                                <span>
-                                  {syncingCapacity
-                                    ? "Syncing..."
-                                    : "↻ Sync Live Capacity"}
-                                </span>
-                              </button>
-                            )}
-                            {!isLocalMongoProvider &&
-                              onUpdateStorageSettings && (
-                                <button
-                                  type="button"
-                                  disabled={savingStorageCfg}
-                                  onClick={() => handleToggleAtlasSync(false)}
-                                  className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-                                >
-                                  Use Local Mode
-                                </button>
-                              )}
-                          </div>
-                        </div>
-                      ) : isManualOverrideWithSync ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2 text-amber-950">
-                            <span className="h-2 w-2 rounded-full bg-amber-500" />
-                            <span className="font-extrabold">
-                              Manual Limit Override Active
-                            </span>
-                            <span className="text-[11px] font-medium text-amber-900">
-                              Live {isLocalMongoProvider ? "disk" : "Atlas"}{" "}
-                              quota is{" "}
-                              <b>
-                                {liveSyncedLimitMb ?? dbStorage.defaultLimitMb}{" "}
-                                MB
-                              </b>
-                              {dbStorage.syncedTier
-                                ? ` (${dbStorage.syncedTier})`
-                                : ""}
-                              . Switch back to auto-sync or stay in Local Mode.
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {onSyncStorageCapacity && (
-                              <button
-                                type="button"
-                                disabled={syncingCapacity}
-                                onClick={async () => {
-                                  if (syncingCapacity) return;
-                                  setSyncingCapacity(true);
-                                  setStorageCfgFeedback("");
-                                  try {
-                                    const res = await onSyncStorageCapacity({
-                                      resumeAuto: true,
-                                    });
-                                    setStorageCfgFeedback(
-                                      res?.syncStatus === "synced"
-                                        ? `Resumed Live Auto-Sync: ${res.limitMb} MB${res.syncedTier ? ` (${res.syncedTier})` : ""}.`
-                                        : "Switched back to Auto-Sync mode.",
-                                    );
-                                  } catch (err) {
-                                    setStorageCfgFeedback(
-                                      err.message ||
-                                        "Failed to resume live sync.",
-                                    );
-                                  } finally {
-                                    setSyncingCapacity(false);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-2xs transition hover:bg-amber-700 disabled:opacity-50"
-                              >
-                                {syncingCapacity && (
-                                  <Spinner className="h-3 w-3" />
-                                )}
-                                <span>
-                                  {syncingCapacity
-                                    ? "Resuming..."
-                                    : "↻ Resume Live Sync"}
-                                </span>
-                              </button>
-                            )}
-                            {!isLocalMongoProvider &&
-                              onUpdateStorageSettings && (
-                                <button
-                                  type="button"
-                                  disabled={savingStorageCfg}
-                                  onClick={() => handleToggleAtlasSync(false)}
-                                  className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-                                >
-                                  Turn Off Atlas
-                                </button>
-                              )}
-                          </div>
-                        </div>
-                      ) : dbStorage.syncStatus === "error" ? (
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-rose-300 bg-rose-50/85 px-4 py-2.5 text-xs">
-                          <div className="min-w-0 flex-1 text-rose-950">
-                            <div className="font-extrabold">
-                              Atlas Live Sync Error — Using Fallback (
-                              {dbStorage.limitMb} MB)
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-rose-800">
-                              {dbStorage.syncError ||
-                                "Could not reach MongoDB Atlas Admin API."}
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {onUpdateStorageSettings && (
-                              <button
-                                type="button"
-                                disabled={savingStorageCfg}
-                                onClick={() => handleToggleAtlasSync(false)}
-                                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-black disabled:opacity-50"
-                              >
-                                {savingStorageCfg && (
-                                  <Spinner className="h-3 w-3" />
-                                )}
-                                <span>Use Local Mode (Turn Off Atlas)</span>
-                              </button>
-                            )}
-                            {onSyncStorageCapacity && (
-                              <button
-                                type="button"
-                                disabled={syncingCapacity}
-                                onClick={async () => {
-                                  if (syncingCapacity) return;
-                                  setSyncingCapacity(true);
-                                  setStorageCfgFeedback("");
-                                  try {
-                                    const res = await onSyncStorageCapacity({});
-                                    if (res?.syncStatus === "synced") {
-                                      setStorageCfgFeedback(
-                                        `Atlas sync recovered: ${res.limitMb} MB.`,
-                                      );
-                                    } else if (res?.syncError) {
-                                      setStorageCfgFeedback(res.syncError);
-                                    }
-                                  } finally {
-                                    setSyncingCapacity(false);
-                                  }
-                                }}
-                                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
-                              >
-                                {syncingCapacity && (
-                                  <Spinner className="h-3 w-3" />
-                                )}
-                                <span>
-                                  {syncingCapacity
-                                    ? "Retrying..."
-                                    : "↻ Retry Sync"}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="rounded-xl border border-amber-200/90 bg-amber-50/65 px-4 py-3 text-xs text-amber-950">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="space-y-0.5">
-                              <div className="font-extrabold">
-                                Live Atlas Capacity Sync — Optional (Atlas Cloud
-                                Only)
-                              </div>
-                              <div className="text-[11px] text-amber-900/90">
-                                Using MongoDB on your own server? Turn Atlas OFF
-                                in 1 click. Otherwise add Atlas Admin API keys
-                                to <code>backend/.env</code> to auto-sync
-                                cluster upgrades.
-                              </div>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {onUpdateStorageSettings && (
-                                <button
-                                  type="button"
-                                  disabled={savingStorageCfg}
-                                  onClick={() => handleToggleAtlasSync(false)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-black disabled:opacity-50"
-                                >
-                                  {savingStorageCfg && (
-                                    <Spinner className="h-3 w-3" />
-                                  )}
-                                  <span>
-                                    Use Local MongoDB (Turn Off Atlas)
-                                  </span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const tpl = [
-                                    "ATLAS_PROJECT_ID=your_atlas_project_id",
-                                    "ATLAS_CLUSTER_NAME=your_cluster_name",
-                                    "ATLAS_PUBLIC_KEY=your_atlas_public_key",
-                                    "ATLAS_PRIVATE_KEY=your_atlas_private_key",
-                                  ].join("\n");
-                                  try {
-                                    await navigator.clipboard.writeText(tpl);
-                                    setCopiedAtlasEnv(true);
-                                    setTimeout(
-                                      () => setCopiedAtlasEnv(false),
-                                      2000,
-                                    );
-                                  } catch {
-                                    setStorageCfgFeedback(
-                                      "Copy ATLAS_PROJECT_ID, ATLAS_CLUSTER_NAME, ATLAS_PUBLIC_KEY, ATLAS_PRIVATE_KEY into backend/.env.",
-                                    );
-                                  }
-                                }}
-                                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-amber-950 transition hover:bg-amber-100"
-                              >
-                                {copiedAtlasEnv
-                                  ? "✓ Copied .env Keys"
-                                  : "Copy .env Keys"}
-                              </button>
-                              {onSyncStorageCapacity && (
-                                <button
-                                  type="button"
-                                  disabled={syncingCapacity}
-                                  onClick={async () => {
-                                    if (syncingCapacity) return;
-                                    setSyncingCapacity(true);
-                                    try {
-                                      await onSyncStorageCapacity({});
-                                    } finally {
-                                      setSyncingCapacity(false);
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
-                                >
-                                  {syncingCapacity && (
-                                    <Spinner className="h-3 w-3" />
-                                  )}
-                                  <span>
-                                    {syncingCapacity
-                                      ? "Checking..."
-                                      : "↻ Check Sync"}
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-
-                    {/* Live Storage Telemetry Summary */}
-                    {dbStorage && (
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3 text-xs">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-slate-600">
-                            Current DB Usage:
-                          </span>
-                          <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-0.5 font-extrabold text-slate-900 tabular-nums">
-                            {formatStorageBytes(dbStorage.totalUsedBytes)} /{" "}
-                            {dbStorage.limitMb} MB (
-                            {Number(dbStorage.usedPercent || 0).toFixed(2)}%)
-                          </span>
-                          <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-0.5 font-bold text-slate-700 tabular-nums">
-                            Saved Alert: {storageAlertThreshold}% (
-                            {formatStorageBytes(dbStorage.thresholdBytes || 0)})
-                          </span>
-                          <span className="text-[11px] font-semibold text-slate-500">
-                            ·{" "}
-                            {Number(
-                              dbStorage.recordCount || 0,
-                            ).toLocaleString()}{" "}
-                            VM sheet
-                            {dbStorage.recordCount === 1 ? "" : "s"}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {effectiveTestEnabled && (
-                            <button
-                              type="button"
-                              disabled={
-                                savingStorageCfg || !onUpdateStorageSettings
-                              }
-                              title="Test Mode Tool: Sets a tight test limit right around current DB size so the Storage Full alert triggers immediately. Delete 1–2 selected VMs or Delete All to watch it clear!"
-                              onClick={async () => {
-                                if (!onUpdateStorageSettings || !dbStorage)
-                                  return;
-                                if ((dbStorage.recordCount || 0) === 0) {
-                                  setStorageCfgFeedback(
-                                    "Save at least 1 VM sheet first so you can test triggering and clearing the storage alert.",
-                                  );
-                                  return;
-                                }
-                                const totalUsed = Number(
-                                  dbStorage.totalUsedBytes || 0,
-                                );
-                                const avgDoc = Math.max(
-                                  512,
-                                  Number(dbStorage.avgRecordBytes || 2048),
-                                );
-                                const targetPct = Math.max(
-                                  1,
-                                  Math.min(
-                                    99,
-                                    Number(storageThresholdInput) || 85,
-                                  ),
-                                );
-                                const overMargin = Math.max(
-                                  350,
-                                  Math.min(2048, Math.round(avgDoc * 0.45)),
-                                );
-                                const targetThresholdBytes = Math.max(
-                                  1024,
-                                  totalUsed - overMargin,
-                                );
-                                const testLimitBytes =
-                                  targetThresholdBytes / (targetPct / 100);
-                                const testLimitMb = Number(
-                                  Math.max(
-                                    0.005,
-                                    testLimitBytes / (1024 * 1024),
-                                  ).toFixed(4),
-                                );
-                                setSavingStorageCfg(true);
-                                setStorageCfgFeedback("");
-                                try {
-                                  await onUpdateStorageSettings({
-                                    limitMb: testLimitMb,
-                                    syncMode: "manual",
-                                    alertThresholdPercent: targetPct,
-                                    warningMessage: storageMsgInput,
-                                  });
-                                  setStorageCfgFeedback(
-                                    `Test limit applied (${testLimitMb} MB · Alert at ${targetPct}%). Switch to VM Records tab to see the persistent Storage Full alert and test clearing selected VMs!`,
-                                  );
-                                } catch (err) {
-                                  setStorageCfgFeedback(
-                                    err.message ||
-                                      "Failed to apply test limit.",
-                                  );
-                                } finally {
-                                  setSavingStorageCfg(false);
-                                }
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              <span>⚡ Trigger Test Alert Now</span>
-                            </button>
-                          )}
-                          {(effectiveTestEnabled ||
-                            dbStorage.isCustomConfig ||
-                            isStorageCfgDirty) && (
-                            <button
-                              type="button"
-                              disabled={
-                                savingStorageCfg || !onUpdateStorageSettings
-                              }
-                              onClick={async () => {
-                                if (!onUpdateStorageSettings) return;
-                                setSavingStorageCfg(true);
-                                setStorageCfgFeedback("");
-                                try {
-                                  await onUpdateStorageSettings(
-                                    isAtlasSyncDisabled
-                                      ? {
-                                          reset: true,
-                                          liveStorageSyncEnabled: false,
-                                          syncMode: "manual",
-                                        }
-                                      : { reset: true },
-                                  );
-                                  setStorageCfgFeedback(
-                                    isLiveSyncConfigured
-                                      ? "Switched back to Live Auto-Sync (85% alert threshold)."
-                                      : isAtlasSyncDisabled
-                                        ? `Restored defaults (${resetTargetLimitMb} MB · 85% alert). Local MongoDB Mode (Atlas OFF) kept.`
-                                        : `Restored production defaults (${resetTargetLimitMb} MB limit · 85% alert threshold).`,
-                                  );
-                                } catch (err) {
-                                  setStorageCfgFeedback(
-                                    err.message || "Failed to reset settings.",
-                                  );
-                                } finally {
-                                  setSavingStorageCfg(false);
-                                }
-                              }}
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-                            >
-                              {resetBtnLabel}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Controls Grid: Limit (MB) + Live-Calculated Threshold (%) */}
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                              Storage Capacity Limit (MB)
-                            </label>
-                            {isLiveSyncActive && (
-                              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-emerald-700">
-                                Auto-Synced
-                              </span>
-                            )}
-                            {isManualOverrideWithSync && (
-                              <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-amber-800">
-                                Override
-                              </span>
-                            )}
-                            {isAtlasSyncDisabled && (
-                              <span className="rounded-full border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-slate-600">
-                                Local Manual
-                              </span>
-                            )}
-                          </div>
-                          <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-extrabold text-slate-700 tabular-nums">
-                            {hasValidPreviewLimit
-                              ? `Alert @ ${formatStorageBytes(previewAlertBytes)}`
-                              : "Enter valid MB"}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0.001"
-                            max="1048576"
-                            value={storageLimitInput}
-                            onChange={(e) =>
-                              setStorageLimitInput(e.target.value)
-                            }
-                            className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
-                            placeholder="512"
-                          />
-                          <span className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-extrabold text-slate-600">
-                            MB
-                          </span>
-                        </div>
-                        <p className="mt-1.5 mb-0 text-[11px] text-slate-500">
-                          {isAtlasSyncDisabled ? (
-                            <>
-                              Atlas Sync is <b>OFF</b> (Local / Self-Hosted
-                              MongoDB Mode). Set your server&apos;s usable MB
-                              limit here manually.{" "}
-                            </>
-                          ) : isLiveSyncActive ? (
-                            <>
-                              Automatically synced from{" "}
-                              <b>
-                                {isLocalMongoProvider
-                                  ? "Local Disk"
-                                  : dbStorage.syncedClusterName ||
-                                    "MongoDB Atlas"}
-                              </b>
-                              . Editing this box manually sets a temporary
-                              override.
-                            </>
-                          ) : (
-                            <>
-                              Current base limit is{" "}
-                              <b>{resetTargetLimitMb} MB</b>.{" "}
-                            </>
-                          )}{" "}
-                          {effectiveTestEnabled ? (
-                            <>
-                              Test Mode is <b>ON</b> — use{" "}
-                              <b>⚡ Trigger Test Alert Now</b> above or enter a
-                              custom MB limit.
-                            </>
-                          ) : (
-                            !isLiveSyncActive && (
-                              <>
-                                Enable <b>⚡ Test Mode</b> in the header for
-                                1-click alert testing.
-                              </>
-                            )
-                          )}
-                        </p>
-                      </div>
-
-                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                            Alert &amp; Delivery-Lock Threshold
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-black text-rose-700 tabular-nums">
-                              {previewThresholdPct}%
-                            </span>
-                            <span className="rounded-full border border-indigo-200/80 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-900 tabular-nums">
-                              = {formatStorageBytes(previewAlertBytes)}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="mt-2 flex items-center gap-3">
-                          <input
-                            type="range"
-                            min={1}
-                            max={99}
-                            value={storageThresholdInput}
-                            onChange={(e) =>
-                              setStorageThresholdInput(Number(e.target.value))
-                            }
-                            className="h-2 flex-1 cursor-pointer accent-dhs-red"
-                          />
-                          <input
-                            type="number"
-                            min={1}
-                            max={99}
-                            value={storageThresholdInput}
-                            onChange={(e) => {
-                              const n = Math.max(
-                                1,
-                                Math.min(99, Number(e.target.value) || 1),
-                              );
-                              setStorageThresholdInput(n);
-                            }}
-                            className="w-16 rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-2 py-1.5 text-center text-xs font-extrabold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
-                          />
-                        </div>
-                        {/* Live Calculated Storage Breakdown (updates smoothly on every drag step) */}
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-[#f8f9fb] px-2.5 py-1.5 text-[11px] tabular-nums">
-                          <span className="font-semibold text-slate-600">
-                            Triggers at{" "}
-                            <b className="text-slate-900">
-                              {formatStorageBytes(previewAlertBytes)}
-                            </b>{" "}
-                            of{" "}
-                            <b className="text-slate-900">
-                              {previewLimitMbSafe} MB
-                            </b>
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold ${
-                              previewWillTriggerAlert
-                                ? "bg-red-100 text-red-800"
-                                : "bg-emerald-100 text-emerald-800"
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                previewWillTriggerAlert
-                                  ? "bg-red-600"
-                                  : "bg-emerald-600"
-                              }`}
-                            />
-                            {previewWillTriggerAlert
-                              ? `Will Trigger Alert (${previewUsedPct}% used)`
-                              : `${formatStorageBytes(previewRemainingBeforeAlertBytes)} left before alert`}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                          Storage Full Warning Message (Shown in Admin Panel)
-                        </label>
-                        {dbStorage?.defaultWarningMessage &&
-                          storageMsgInput !==
-                            dbStorage.defaultWarningMessage && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setStorageMsgInput(
-                                  dbStorage.defaultWarningMessage,
-                                )
-                              }
-                              className="text-[11px] font-bold text-dhs-red hover:underline"
-                            >
-                              Restore default message
-                            </button>
-                          )}
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={storageMsgInput}
-                        onChange={(e) => setStorageMsgInput(e.target.value)}
-                        placeholder="Database storage is critically full. Please export all VM records to Excel (.xlsx) and delete old or selected VMs before delivering any new VM."
-                        className="mt-1.5 w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-medium leading-relaxed text-slate-800 outline-none focus:border-dhs-red focus:bg-white"
-                      />
-                    </div>
-
-                    {storageCfgFeedback && (
-                      <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-[11.5px] font-semibold text-blue-900">
-                        {storageCfgFeedback}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                        {isStorageCfgDirty ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-extrabold text-amber-900">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-                            <span>
-                              Unsaved changes — click Save Storage Settings to
-                              apply
-                            </span>
-                          </span>
-                        ) : (
-                          <span>
-                            Alert only shows inside <b>Admin Panel</b> (never
-                            cluttering the normal form), and blocks delivering
-                            new VMs until space is freed.
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {isStorageCfgDirty && (
-                          <button
-                            type="button"
-                            disabled={savingStorageCfg}
-                            onClick={resetStorageCfgInputs}
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={
-                            savingStorageCfg || !onUpdateStorageSettings
-                          }
-                          onClick={saveStorageCfgNow}
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
-                            isStorageCfgDirty
-                              ? "bg-gradient-to-r from-dhs-red to-[#b32400] ring-2 ring-dhs-red/25 hover:brightness-110"
-                              : "bg-slate-900 hover:bg-black"
-                          }`}
-                        >
-                          {savingStorageCfg && (
-                            <Spinner className="h-3.5 w-3.5" />
-                          )}
-                          <span>
-                            {savingStorageCfg
-                              ? "Saving..."
-                              : "Save Storage Settings"}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 0.5: Portal Feature Controls (Google Sign-In & Live Storage Sync) */}
-                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-5 py-3">
                     <div>
-                      <h3 className="m-0 text-sm font-extrabold text-slate-900">
-                        Portal Feature Controls (Google Sign-In &amp; Live
-                        Storage Sync)
+                      <h3 className="m-0 text-[13.5px] font-extrabold text-slate-900">
+                        Quick Portal Controls
                       </h3>
-                      <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
-                        Turn Google Sign-In or MongoDB Atlas Live Sync ON/OFF
-                        anytime (keep Atlas OFF when using MongoDB on your own
-                        server).
+                      <p className="mt-0.5 mb-0 text-[11px] text-slate-500">
+                        Instant ON/OFF switches for login, database sync, Excel, and directory access.
                       </p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 p-5 md:grid-cols-2">
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-3.5">
-                      <div>
+
+                  <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2">
+                    {/* Google Sign-In */}
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3">
+                      <div className="min-w-0">
                         <div className="text-xs font-extrabold text-slate-900">
                           Google Sign-In
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
-                          {dbStorage?.googleSignInEnabled !== false
-                            ? "ON · Visible on Login screen"
-                            : "OFF · Hidden on Login screen"}
+                          Show or hide Google login button on the Sign-In page.
                         </div>
                       </div>
                       <button
@@ -3770,53 +2970,50 @@ export default function AdminPanel({
                             setTogglingFlag("");
                           }
                         }}
-                        className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition disabled:opacity-50 ${
                           dbStorage?.googleSignInEnabled !== false
-                            ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                            : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                            ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                            : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
                         }`}
                       >
                         <span
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                             dbStorage?.googleSignInEnabled !== false
                               ? "bg-white/30"
                               : "bg-slate-300"
                           }`}
                         >
                           <span
-                            className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                            className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
                               dbStorage?.googleSignInEnabled !== false
-                                ? "translate-x-4"
+                                ? "translate-x-3"
                                 : "translate-x-0"
                             }`}
                           />
                         </span>
                         <span>
-                          {dbStorage?.googleSignInEnabled !== false
-                            ? "ON"
-                            : "OFF"}
+                          {dbStorage?.googleSignInEnabled !== false ? "ON" : "OFF"}
                         </span>
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-3.5">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-900">
-                          <span>MongoDB Atlas Live Sync</span>
+                    {/* MongoDB Atlas Live Sync */}
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                          <span>Atlas Live Sync</span>
                           <span
-                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase ${
                               !isAtlasSyncDisabled
-                                ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border border-slate-300 bg-white text-slate-600"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-slate-200 text-slate-600"
                             }`}
                           >
                             {!isAtlasSyncDisabled ? "Atlas" : "Local"}
                           </span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
-                          {!isAtlasSyncDisabled
-                            ? "ON · Syncs quota from Atlas API (turn OFF for local server)"
-                            : "OFF · Local / Self-Hosted Mode (no Atlas API calls)"}
+                          Auto-sync DB quota from Atlas (keep OFF for local MongoDB).
                         </div>
                       </div>
                       <button
@@ -3824,26 +3021,22 @@ export default function AdminPanel({
                         role="switch"
                         aria-checked={!isAtlasSyncDisabled}
                         disabled={!onUpdateStorageSettings || togglingFlag === "atlas"}
-                        onClick={() =>
-                          handleToggleAtlasSync(isAtlasSyncDisabled)
-                        }
-                        className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                        onClick={() => handleToggleAtlasSync(isAtlasSyncDisabled)}
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition disabled:opacity-50 ${
                           !isAtlasSyncDisabled
-                            ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                            : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                            ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                            : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
                         }`}
                       >
                         <span
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                            !isAtlasSyncDisabled
-                              ? "bg-white/30"
-                              : "bg-slate-300"
+                          className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                            !isAtlasSyncDisabled ? "bg-white/30" : "bg-slate-300"
                           }`}
                         >
                           <span
-                            className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                            className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
                               !isAtlasSyncDisabled
-                                ? "translate-x-4"
+                                ? "translate-x-3"
                                 : "translate-x-0"
                             }`}
                           />
@@ -3852,24 +3045,14 @@ export default function AdminPanel({
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-3.5 md:col-span-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-900">
-                          <span>Local Excel Auto-Log (.xlsx)</span>
-                          <span
-                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${
-                              dbStorage?.localExcelEnabled !== false
-                                ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border border-slate-300 bg-white text-slate-600"
-                            }`}
-                          >
-                            {dbStorage?.localExcelEnabled !== false ? "Visible" : "Hidden"}
-                          </span>
+                    {/* Local Excel Auto-Log */}
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900">
+                          Local Excel Auto-Log (.xlsx)
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
-                          {dbStorage?.localExcelEnabled !== false
-                            ? "ON · Local Excel sync & export buttons visible across portal"
-                            : "OFF · Hidden from Export modal & Admin toolbar (no auto-write)"}
+                          Show or hide local Excel sync &amp; linking across the portal.
                         </div>
                       </div>
                       <button
@@ -3890,23 +3073,23 @@ export default function AdminPanel({
                             setTogglingFlag("");
                           }
                         }}
-                        className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition disabled:opacity-50 ${
                           dbStorage?.localExcelEnabled !== false
-                            ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                            : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                            ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                            : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
                         }`}
                       >
                         <span
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                             dbStorage?.localExcelEnabled !== false
                               ? "bg-white/30"
                               : "bg-slate-300"
                           }`}
                         >
                           <span
-                            className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                            className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
                               dbStorage?.localExcelEnabled !== false
-                                ? "translate-x-4"
+                                ? "translate-x-3"
                                 : "translate-x-0"
                             }`}
                           />
@@ -3916,44 +3099,413 @@ export default function AdminPanel({
                         </span>
                       </button>
                     </div>
+
+                    {/* Account Managers Directory Access */}
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900">
+                          Account Managers Directory
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          Allow System Admins to add or remove managers (OFF = Super Admin only).
+                        </div>
+                      </div>
+                      {onToggleAllowNormalUsersAddAm && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(allowNormalUsersAddAm)}
+                          onClick={() =>
+                            onToggleAllowNormalUsersAddAm(!allowNormalUsersAddAm)
+                          }
+                          className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition ${
+                            allowNormalUsersAddAm
+                              ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                              : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >
+                          <span
+                            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                              allowNormalUsersAddAm ? "bg-white/30" : "bg-slate-300"
+                            }`}
+                          >
+                            <span
+                              className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                                allowNormalUsersAddAm
+                                  ? "translate-x-3"
+                                  : "translate-x-0"
+                              }`}
+                            />
+                          </span>
+                          <span>{allowNormalUsersAddAm ? "ON" : "OFF"}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                {/* Section 0.75: Centralized Google Sheet (100% Free) & Sheet Deletion Behavior */}
+                {/* 2. DATABASE STORAGE & DELIVERY LOCK */}
                 <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-2xs">
-                        <svg
-                          className="h-4 w-4"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.1"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <rect x="3" y="3" width="18" height="18" rx="2" />
-                          <line x1="3" y1="9" x2="21" y2="9" />
-                          <line x1="3" y1="15" x2="21" y2="15" />
-                          <line x1="9" y1="3" x2="9" y2="21" />
-                        </svg>
-                      </span>
-                      <div>
-                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
-                          Centralized Google Sheet &amp; Sheet Delete Behavior
-                        </h3>
-                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
-                          Sync all team VM deliveries automatically to one free Google Sheet (new or existing) alongside Local Excel (.xlsx).
-                        </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-5 py-3">
+                    <div>
+                      <h3 className="m-0 text-[13.5px] font-extrabold text-slate-900">
+                        Database Storage &amp; Delivery Lock
+                      </h3>
+                      <p className="mt-0.5 mb-0 text-[11px] text-slate-500">
+                        Blocks new VM deliveries automatically when DB usage crosses your alert threshold.
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-extrabold ${
+                        isStorageFull
+                          ? "border-red-300 bg-red-50 text-red-700 animate-pulse"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isStorageFull ? "bg-red-600" : "bg-emerald-500"
+                        }`}
+                      />
+                      <span>{isStorageFull ? "Alert Active" : "Healthy"}</span>
+                    </span>
+                  </div>
+
+                  <div className="space-y-3.5 p-4">
+                    {/* Compact Telemetry + Quick Sync/Test Actions */}
+                    {dbStorage && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-3.5 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                          <span className="font-extrabold text-slate-900">
+                            {formatStorageBytes(dbStorage.totalUsedBytes)} / {dbStorage.limitMb} MB
+                          </span>
+                          <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200">
+                            {Number(dbStorage.usedPercent || 0).toFixed(2)}% used
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            Alert @ {storageAlertThreshold}% · {Number(dbStorage.recordCount || 0).toLocaleString()} sheets
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isLiveSyncActive && onSyncStorageCapacity && (
+                            <button
+                              type="button"
+                              disabled={syncingCapacity}
+                              onClick={async () => {
+                                if (syncingCapacity) return;
+                                setSyncingCapacity(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  const res = await onSyncStorageCapacity({});
+                                  if (res?.syncStatus === "synced") {
+                                    setStorageCfgFeedback(
+                                      `Live capacity synced: ${res.syncedLimitMb ?? res.limitMb} MB.`,
+                                    );
+                                  } else if (res?.syncError) {
+                                    setStorageCfgFeedback(res.syncError);
+                                  }
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Live sync failed.");
+                                } finally {
+                                  setSyncingCapacity(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                            >
+                              {syncingCapacity && <Spinner className="h-3 w-3" />}
+                              <span>{syncingCapacity ? "Syncing..." : "↻ Sync Live"}</span>
+                            </button>
+                          )}
+                          {isManualOverrideWithSync && onSyncStorageCapacity && (
+                            <button
+                              type="button"
+                              disabled={syncingCapacity}
+                              onClick={async () => {
+                                if (syncingCapacity) return;
+                                setSyncingCapacity(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  await onSyncStorageCapacity({ resumeAuto: true });
+                                  setStorageCfgFeedback("Resumed Live Auto-Sync.");
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Failed to resume live sync.");
+                                } finally {
+                                  setSyncingCapacity(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              {syncingCapacity && <Spinner className="h-3 w-3" />}
+                              <span>↻ Resume Auto</span>
+                            </button>
+                          )}
+                          {!isAtlasSyncDisabled && !isLiveSyncActive && !isManualOverrideWithSync && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const tpl = [
+                                    "ATLAS_PROJECT_ID=your_atlas_project_id",
+                                    "ATLAS_CLUSTER_NAME=your_cluster_name",
+                                    "ATLAS_PUBLIC_KEY=your_atlas_public_key",
+                                    "ATLAS_PRIVATE_KEY=your_atlas_private_key",
+                                  ].join("\n");
+                                  try {
+                                    await navigator.clipboard.writeText(tpl);
+                                    setCopiedAtlasEnv(true);
+                                    setTimeout(() => setCopiedAtlasEnv(false), 2000);
+                                  } catch {
+                                    setStorageCfgFeedback("Copy ATLAS_* keys into backend/.env.");
+                                  }
+                                }}
+                                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-50"
+                              >
+                                {copiedAtlasEnv ? "✓ Copied .env" : "Copy Atlas .env"}
+                              </button>
+                              {onSyncStorageCapacity && (
+                                <button
+                                  type="button"
+                                  disabled={syncingCapacity}
+                                  onClick={async () => {
+                                    if (syncingCapacity) return;
+                                    setSyncingCapacity(true);
+                                    try {
+                                      await onSyncStorageCapacity({});
+                                    } finally {
+                                      setSyncingCapacity(false);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                                >
+                                  {syncingCapacity && <Spinner className="h-3 w-3" />}
+                                  <span>↻ Check Sync</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {effectiveTestEnabled && (
+                            <button
+                              type="button"
+                              disabled={savingStorageCfg || !onUpdateStorageSettings}
+                              onClick={async () => {
+                                if (!onUpdateStorageSettings || !dbStorage) return;
+                                if ((dbStorage.recordCount || 0) === 0) {
+                                  setStorageCfgFeedback("Save at least 1 VM sheet first to test the alert.");
+                                  return;
+                                }
+                                const totalUsed = Number(dbStorage.totalUsedBytes || 0);
+                                const avgDoc = Math.max(512, Number(dbStorage.avgRecordBytes || 2048));
+                                const targetPct = Math.max(1, Math.min(99, Number(storageThresholdInput) || 85));
+                                const overMargin = Math.max(350, Math.min(2048, Math.round(avgDoc * 0.45)));
+                                const targetThresholdBytes = Math.max(1024, totalUsed - overMargin);
+                                const testLimitMb = Number(
+                                  Math.max(0.005, (targetThresholdBytes / (targetPct / 100)) / (1024 * 1024)).toFixed(4),
+                                );
+                                setSavingStorageCfg(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  await onUpdateStorageSettings({
+                                    limitMb: testLimitMb,
+                                    syncMode: "manual",
+                                    alertThresholdPercent: targetPct,
+                                    warningMessage: storageMsgInput,
+                                  });
+                                  setStorageCfgFeedback(`Test alert active (${testLimitMb} MB · ${targetPct}%).`);
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Failed to apply test limit.");
+                                } finally {
+                                  setSavingStorageCfg(false);
+                                }
+                              }}
+                              className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              ⚡ Test Alert
+                            </button>
+                          )}
+                          {(effectiveTestEnabled || dbStorage.isCustomConfig || isStorageCfgDirty) && (
+                            <button
+                              type="button"
+                              disabled={savingStorageCfg || !onUpdateStorageSettings}
+                              onClick={async () => {
+                                if (!onUpdateStorageSettings) return;
+                                setSavingStorageCfg(true);
+                                setStorageCfgFeedback("");
+                                try {
+                                  await onUpdateStorageSettings(
+                                    isAtlasSyncDisabled
+                                      ? { reset: true, liveStorageSyncEnabled: false, syncMode: "manual" }
+                                      : { reset: true },
+                                  );
+                                  setStorageCfgFeedback(`Reset to ${resetTargetLimitMb} MB · 85%.`);
+                                } catch (err) {
+                                  setStorageCfgFeedback(err.message || "Failed to reset.");
+                                } finally {
+                                  setSavingStorageCfg(false);
+                                }
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                            >
+                              {resetBtnLabel}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Limit + Threshold 2-Col */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200/80 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                            Capacity Limit (MB)
+                          </label>
+                          <span className="text-[10.5px] font-bold text-slate-600 tabular-nums">
+                            {hasValidPreviewLimit ? `Alert @ ${formatStorageBytes(previewAlertBytes)}` : "Invalid MB"}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0.001"
+                            max="1048576"
+                            value={storageLimitInput}
+                            onChange={(e) => setStorageLimitInput(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                            placeholder="512"
+                          />
+                          <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-extrabold text-slate-600">
+                            MB
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200/80 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                            Alert Threshold (%)
+                          </label>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-extrabold tabular-nums ${
+                              previewWillTriggerAlert
+                                ? "bg-red-100 text-red-700"
+                                : "bg-emerald-100 text-emerald-700"
+                            }`}
+                          >
+                            {previewWillTriggerAlert
+                              ? `Triggers (${previewUsedPct}%)`
+                              : `${formatStorageBytes(previewRemainingBeforeAlertBytes)} left`}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2.5">
+                          <input
+                            type="range"
+                            min={1}
+                            max={99}
+                            value={storageThresholdInput}
+                            onChange={(e) => setStorageThresholdInput(Number(e.target.value))}
+                            className="h-2 flex-1 cursor-pointer accent-dhs-red"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={storageThresholdInput}
+                            onChange={(e) => {
+                              const n = Math.max(1, Math.min(99, Number(e.target.value) || 1));
+                              setStorageThresholdInput(n);
+                            }}
+                            className="w-14 rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-center text-xs font-extrabold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                          />
+                        </div>
                       </div>
                     </div>
 
+                    {/* Warning Message + Save Row */}
+                    <div className="rounded-xl border border-slate-200/80 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          Storage Full Warning Message
+                        </label>
+                        {dbStorage?.defaultWarningMessage &&
+                          storageMsgInput !== dbStorage.defaultWarningMessage && (
+                            <button
+                              type="button"
+                              onClick={() => setStorageMsgInput(dbStorage.defaultWarningMessage)}
+                              className="text-[11px] font-bold text-dhs-red hover:underline"
+                            >
+                              Restore default
+                            </button>
+                          )}
+                      </div>
+                      <input
+                        type="text"
+                        value={storageMsgInput}
+                        onChange={(e) => setStorageMsgInput(e.target.value)}
+                        placeholder="Database storage is full. Export Excel (.xlsx) and delete old VMs."
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-dhs-red focus:bg-white"
+                      />
+                    </div>
+
+                    {storageCfgFeedback && (
+                      <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11.5px] font-semibold text-blue-900">
+                        {storageCfgFeedback}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">
+                        {isStorageCfgDirty ? (
+                          <b className="text-amber-700">Unsaved storage changes</b>
+                        ) : (
+                          "Applies to all users across the portal."
+                        )}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {isStorageCfgDirty && (
+                          <button
+                            type="button"
+                            disabled={savingStorageCfg}
+                            onClick={resetStorageCfgInputs}
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingStorageCfg || !onUpdateStorageSettings}
+                          onClick={saveStorageCfgNow}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
+                            isStorageCfgDirty
+                              ? "bg-dhs-red hover:bg-dhs-redHover"
+                              : "bg-slate-900 hover:bg-black"
+                          }`}
+                        >
+                          {savingStorageCfg && <Spinner className="h-3 w-3" />}
+                          <span>{savingStorageCfg ? "Saving..." : "Save Storage"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. CENTRALIZED GOOGLE SHEET & DELETE BEHAVIOR */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-5 py-3">
+                    <div>
+                      <h3 className="m-0 text-[13.5px] font-extrabold text-slate-900">
+                        Google Sheet Auto-Sync &amp; Delete Rules
+                      </h3>
+                      <p className="mt-0.5 mb-0 text-[11px] text-slate-500">
+                        Sync every team VM delivery to one central Google Sheet and control what happens when a VM is deleted.
+                      </p>
+                    </div>
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-extrabold ${
                         googleSheetConfig?.enabled && googleSheetConfig?.configured
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                           : "border-slate-200 bg-slate-100 text-slate-600"
                       }`}
                     >
@@ -3966,157 +3518,138 @@ export default function AdminPanel({
                       />
                       <span>
                         {googleSheetConfig?.enabled && googleSheetConfig?.configured
-                          ? `Auto-Sync Active · ${Number(googleSheetConfig?.lastRowCount || 0)} rows`
+                          ? "Live"
                           : googleSheetConfig?.configured
-                          ? "Connected · Paused"
+                          ? "Paused"
                           : "Not Connected"}
                       </span>
                     </span>
                   </div>
 
-                  <div className="space-y-4 p-5">
-                    {/* Shared Deletion Behavior Toggle (Applies to BOTH Local Excel .xlsx & Centralized Google Sheet — Default OFF) */}
-                    <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-4 sm:flex-row sm:items-center">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-extrabold text-slate-900">
-                          <span>Remove Deleted VMs from Excel &amp; Google Sheet</span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wide ${
-                              removeDeletedFromSheets
-                                ? "border-rose-200 bg-rose-50 text-rose-700"
-                                : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            }`}
-                          >
-                            {removeDeletedFromSheets ? "Remove Row" : "Keep · IP Free"}
-                          </span>
-                        </div>
-                        <p className="m-0 text-xs leading-relaxed text-slate-600">
-                          {removeDeletedFromSheets ? (
-                            <>
-                              <b className="text-rose-700">ON:</b> Deleting a VM removes it from MongoDB <b>and</b> deletes its row from Local Excel &amp; Google Sheet.
-                            </>
-                          ) : (
-                            <>
-                              <b className="text-emerald-700">OFF (Default &amp; Recommended):</b> Deleting a VM removes it from MongoDB (so you can immediately reuse the IP), while keeping its row in Local Excel &amp; Google Sheet marked{" "}
-                              <b>DELETED (IP Free)</b>.
-                            </>
-                          )}
-                        </p>
-                      </div>
-
-                      {onUpdateGoogleSheetSettings && (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={removeDeletedFromSheets}
-                          disabled={savingGsCfg}
-                          onClick={async () => {
-                            setSavingGsCfg(true);
-                            setGsFeedback("");
-                            try {
-                              await onUpdateGoogleSheetSettings({
-                                removeDeletedFromSheets: !removeDeletedFromSheets,
-                              });
-                            } catch (err) {
-                              setGsFeedback(err.message || "Failed to update sheet delete setting.");
-                            } finally {
-                              setSavingGsCfg(false);
-                            }
-                          }}
-                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 sm:self-center ${
-                            removeDeletedFromSheets
-                              ? "border-rose-300 bg-rose-600 text-white shadow-xs hover:bg-rose-700"
-                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
-                          }`}
-                        >
-                          <span
-                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                              removeDeletedFromSheets ? "bg-white/30" : "bg-slate-300"
-                            }`}
-                          >
-                            <span
-                              className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                                removeDeletedFromSheets ? "translate-x-4" : "translate-x-0"
-                              }`}
-                            />
-                          </span>
-                          <span>{removeDeletedFromSheets ? "ON · Delete Row" : "OFF · Mark Status"}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Centralized Google Sheet Enable Toggle */}
-                    <div className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 sm:flex-row sm:items-center">
-                      <div className="min-w-0 space-y-1">
-                        <div className="text-[13px] font-extrabold text-slate-900">
-                          Centralized Google Sheet Auto-Sync (100% Free · Team-Wide)
-                        </div>
-                        <p className="m-0 text-xs leading-relaxed text-slate-600">
-                          When ON, every VM delivery or deletion by any team member automatically updates your central Google Sheet with the exact same 24 columns as Excel. Your existing Local Excel (.xlsx) feature continues working untouched.
-                        </p>
-                      </div>
-
-                      {onUpdateGoogleSheetSettings && (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={Boolean(googleSheetConfig?.enabled)}
-                          disabled={savingGsCfg}
-                          onClick={async () => {
-                            setSavingGsCfg(true);
-                            setGsFeedback("");
-                            try {
-                              await onUpdateGoogleSheetSettings({
-                                enabled: !googleSheetConfig?.enabled,
-                              });
-                            } catch (err) {
-                              setGsFeedback(err.message || "Failed to toggle Google Sheet sync.");
-                            } finally {
-                              setSavingGsCfg(false);
-                            }
-                          }}
-                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 sm:self-center ${
-                            googleSheetConfig?.enabled
-                              ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
-                          }`}
-                        >
-                          <span
-                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                              googleSheetConfig?.enabled ? "bg-white/30" : "bg-slate-300"
-                            }`}
-                          >
-                            <span
-                              className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                                googleSheetConfig?.enabled ? "translate-x-4" : "translate-x-0"
-                              }`}
-                            />
-                          </span>
-                          <span>{googleSheetConfig?.enabled ? "ON · Live" : "OFF"}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Configuration Inputs */}
+                  <div className="space-y-3.5 p-4">
+                    {/* Two clean switches side-by-side */}
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 md:col-span-2">
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900">
+                            Google Sheet Auto-Sync
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            Auto-push delivered VMs to your shared Google Sheet.
+                          </div>
+                        </div>
+                        {onUpdateGoogleSheetSettings && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(googleSheetConfig?.enabled)}
+                            disabled={savingGsCfg}
+                            onClick={async () => {
+                              setSavingGsCfg(true);
+                              setGsFeedback("");
+                              try {
+                                await onUpdateGoogleSheetSettings({
+                                  enabled: !googleSheetConfig?.enabled,
+                                });
+                              } catch (err) {
+                                setGsFeedback(err.message || "Failed to toggle Google Sheet sync.");
+                              } finally {
+                                setSavingGsCfg(false);
+                              }
+                            }}
+                            className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition disabled:opacity-50 ${
+                              googleSheetConfig?.enabled
+                                ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                                : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            <span
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                                googleSheetConfig?.enabled ? "bg-white/30" : "bg-slate-300"
+                              }`}
+                            >
+                              <span
+                                className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                                  googleSheetConfig?.enabled ? "translate-x-3" : "translate-x-0"
+                                }`}
+                              />
+                            </span>
+                            <span>{googleSheetConfig?.enabled ? "ON" : "OFF"}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-4 py-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900">
+                            Remove Deleted VMs from Sheets
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            OFF: marks row <b className="text-slate-700">DELETED (IP Free)</b>. ON: deletes row.
+                          </div>
+                        </div>
+                        {onUpdateGoogleSheetSettings && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={removeDeletedFromSheets}
+                            disabled={savingGsCfg}
+                            onClick={async () => {
+                              setSavingGsCfg(true);
+                              setGsFeedback("");
+                              try {
+                                await onUpdateGoogleSheetSettings({
+                                  removeDeletedFromSheets: !removeDeletedFromSheets,
+                                });
+                              } catch (err) {
+                                setGsFeedback(err.message || "Failed to update setting.");
+                              } finally {
+                                setSavingGsCfg(false);
+                              }
+                            }}
+                            className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition disabled:opacity-50 ${
+                              removeDeletedFromSheets
+                                ? "border-rose-300 bg-rose-600 text-white hover:bg-rose-700"
+                                : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            <span
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                                removeDeletedFromSheets ? "bg-white/30" : "bg-slate-300"
+                              }`}
+                            >
+                              <span
+                                className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                                  removeDeletedFromSheets ? "translate-x-3" : "translate-x-0"
+                                }`}
+                              />
+                            </span>
+                            <span>{removeDeletedFromSheets ? "ON" : "OFF"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Compact Config Inputs */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                      <div className="md:col-span-3">
                         <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                          Google Apps Script Web App URL (ends with /exec)
+                          Apps Script Web App URL (/exec)
                         </label>
                         <input
                           type="url"
                           value={gsWebhookInput}
                           onChange={(e) => setGsWebhookInput(e.target.value)}
                           placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                          className="mt-1.5 w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
                         />
                       </div>
 
-                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                      <div className="md:col-span-2">
                         <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                          Secret Token (Matches SECRET_TOKEN in Apps Script)
+                          Secret Token
                         </label>
-                        <div className="relative mt-1.5 flex items-center">
+                        <div className="relative mt-1 flex items-center">
                           <input
                             type={showGsSecret ? "text" : "password"}
                             value={gsSecretInput}
@@ -4124,62 +3657,51 @@ export default function AdminPanel({
                             placeholder={
                               googleSheetConfig?.hasSecret
                                 ? "•••••••• (saved — leave blank to keep)"
-                                : "Enter secret token"
+                                : "Matches SECRET_TOKEN in Apps Script"
                             }
-                            className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 pr-14 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 pr-12 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
                           />
                           <button
                             type="button"
                             onClick={() => setShowGsSecret((v) => !v)}
-                            className="absolute right-2 rounded px-1.5 py-0.5 text-[10.5px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                            className="absolute right-2 rounded px-1.5 py-0.5 text-[10.5px] font-bold text-slate-500 hover:bg-slate-200 hover:text-slate-900"
                           >
                             {showGsSecret ? "Hide" : "Show"}
                           </button>
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                      <div>
                         <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                          Sheet Tab Name (Safe for Existing Sheets)
+                          Sheet Tab Name
                         </label>
                         <input
                           type="text"
                           value={gsTabInput}
                           onChange={(e) => setGsTabInput(e.target.value)}
                           placeholder="VM Delivery Records"
-                          className="mt-1.5 w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
                         />
-                        <p className="mt-1 mb-0 text-[10.5px] text-slate-500">
-                          Uses this tab inside your existing Google Sheet — other tabs &amp; manual rows stay untouched.
-                        </p>
                       </div>
                     </div>
 
-                    {/* Last Sync Telemetry / Error */}
                     {(googleSheetConfig?.lastSyncedAt || googleSheetConfig?.lastError || gsFeedback) && (
                       <div
-                        className={`rounded-xl border px-3.5 py-2 text-[11.5px] font-semibold ${
+                        className={`rounded-lg border px-3 py-1.5 text-[11.5px] font-semibold ${
                           googleSheetConfig?.lastError && !gsFeedback
                             ? "border-rose-200 bg-rose-50 text-rose-800"
                             : "border-emerald-200 bg-emerald-50/80 text-emerald-900"
                         }`}
                       >
-                        {gsFeedback ? (
-                          <div>{gsFeedback}</div>
-                        ) : googleSheetConfig?.lastError ? (
-                          <div>Last Sync Error: {googleSheetConfig.lastError}</div>
-                        ) : (
-                          <div>
-                            Last Synced: {new Date(googleSheetConfig.lastSyncedAt).toLocaleString()} ·{" "}
-                            <b>{Number(googleSheetConfig.lastRowCount || 0)}</b> rows in tab{" "}
-                            <b>{googleSheetConfig.tabName || "VM Delivery Records"}</b>
-                          </div>
-                        )}
+                        {gsFeedback
+                          ? gsFeedback
+                          : googleSheetConfig?.lastError
+                          ? `Last Sync Error: ${googleSheetConfig.lastError}`
+                          : `Last Synced: ${new Date(googleSheetConfig.lastSyncedAt).toLocaleString()} (${googleSheetConfig.tabName || "VM Delivery Records"})`}
                       </div>
                     )}
 
-                    {/* Action Buttons */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         {onTestGoogleSheet && (
                           <button
@@ -4195,7 +3717,7 @@ export default function AdminPanel({
                                   tabName: gsTabInput.trim() || "VM Delivery Records",
                                 });
                                 setGsFeedback(
-                                  `Connected! Spreadsheet "${res?.ping?.spreadsheetTitle || "Google Sheet"}" · Tab "${res?.ping?.sheetName || gsTabInput}" (${res?.ping?.rowCount ?? 0} rows).`
+                                  `Connected to "${res?.ping?.spreadsheetTitle || "Google Sheet"}" · Tab "${res?.ping?.sheetName || gsTabInput}" (${res?.ping?.rowCount ?? 0} rows).`,
                                 );
                               } catch (err) {
                                 setGsFeedback(`Connection failed: ${err.message}`);
@@ -4203,10 +3725,10 @@ export default function AdminPanel({
                                 setTestingGs(false);
                               }
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
                           >
-                            {testingGs && <Spinner className="h-3.5 w-3.5" />}
-                            <span>{testingGs ? "Testing..." : "Test Connection"}</span>
+                            {testingGs && <Spinner className="h-3 w-3" />}
+                            <span>{testingGs ? "Testing..." : "Test"}</span>
                           </button>
                         )}
                         {onSyncGoogleSheetNow && (
@@ -4219,9 +3741,7 @@ export default function AdminPanel({
                               try {
                                 const res = await onSyncGoogleSheetNow();
                                 setGsFeedback(
-                                  `Full sync complete! ${res?.sync?.inserted ?? 0} added, ${res?.sync?.updated ?? 0} updated${
-                                    res?.sync?.markedDeleted ? `, ${res.sync.markedDeleted} marked DELETED (IP Free)` : ""
-                                  }${res?.sync?.removed ? `, ${res.sync.removed} removed` : ""}.`
+                                  `Synced! ${res?.sync?.inserted ?? 0} added, ${res?.sync?.updated ?? 0} updated.`,
                                 );
                               } catch (err) {
                                 setGsFeedback(`Sync failed: ${err.message}`);
@@ -4229,10 +3749,10 @@ export default function AdminPanel({
                                 setSyncingGs(false);
                               }
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
                           >
-                            {syncingGs && <Spinner className="h-3.5 w-3.5" />}
-                            <span>{syncingGs ? "Syncing..." : "↻ Sync Google Sheet Now"}</span>
+                            {syncingGs && <Spinner className="h-3 w-3" />}
+                            <span>{syncingGs ? "Syncing..." : "↻ Sync Now"}</span>
                           </button>
                         )}
                         {(gsUrlInput || googleSheetConfig?.sheetUrl) && (
@@ -4240,9 +3760,9 @@ export default function AdminPanel({
                             href={gsUrlInput || googleSheetConfig?.sheetUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-extrabold text-blue-800 transition hover:bg-blue-100"
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100"
                           >
-                            <span>Open Google Sheet ↗</span>
+                            <span>Open Sheet ↗</span>
                           </a>
                         )}
                       </div>
@@ -4262,183 +3782,40 @@ export default function AdminPanel({
                                 sheetUrl: gsUrlInput.trim(),
                               });
                               setGsSecretInput("");
-                              setGsFeedback("Google Sheet settings saved! Click Test Connection to verify.");
+                              setGsFeedback("Google Sheet settings saved.");
                             } catch (err) {
-                              setGsFeedback(err.message || "Failed to save Google Sheet settings.");
+                              setGsFeedback(err.message || "Failed to save settings.");
                             } finally {
                               setSavingGsCfg(false);
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-black disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-black disabled:opacity-50"
                         >
-                          {savingGsCfg && <Spinner className="h-3.5 w-3.5" />}
-                          <span>{savingGsCfg ? "Saving..." : "Save Google Sheet Settings"}</span>
+                          {savingGsCfg && <Spinner className="h-3 w-3" />}
+                          <span>{savingGsCfg ? "Saving..." : "Save Sheet"}</span>
                         </button>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Section 1: Account Manager Directory Access */}
+                {/* 4. SYSTEM ADMIN — VM DELETE PERMISSIONS */}
                 <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-amber-300 shadow-2xs">
-                        <svg
-                          className="h-4 w-4"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.1"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                          <circle cx="9" cy="7" r="4" />
-                          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                        </svg>
-                      </span>
-                      <div>
-                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
-                          Account Manager Directory Access
-                        </h3>
-                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
-                          Control who can add new Account Managers or remove
-                          entries in the Account Managers tab.
-                        </p>
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-5 py-3">
+                    <div>
+                      <h3 className="m-0 text-[13.5px] font-extrabold text-slate-900">
+                        System Admin — VM Delete Access ({deletePermEligibleUsers.length})
+                      </h3>
+                      <p className="mt-0.5 mb-0 text-[11px] text-slate-500">
+                        OFF = can delete Saved drafts only. ON = can also delete Delivered VMs &amp; use Delete All.
+                      </p>
                     </div>
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${
-                        allowNormalUsersAddAm
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                          : "border-amber-200 bg-amber-50 text-amber-900"
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          allowNormalUsersAddAm
-                            ? "bg-emerald-500"
-                            : "bg-amber-500"
-                        }`}
-                      />
-                      <span>
-                        {allowNormalUsersAddAm
-                          ? "System Admins Allowed"
-                          : "Super Admin Only"}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="p-5">
-                    <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200/80 bg-[#f8f9fb] p-4 sm:flex-row sm:items-center">
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="text-[13px] font-extrabold text-slate-900">
-                          Allow System Admins to Add &amp; Remove Account
-                          Managers
-                        </div>
-                        <p className="m-0 text-xs leading-relaxed text-slate-600">
-                          {allowNormalUsersAddAm ? (
-                            <>
-                              <b className="text-emerald-700">Currently ON:</b>{" "}
-                              Both <b>Super Admins</b> and <b>System Admins</b>{" "}
-                              can link new Account Managers and remove managers
-                              from the shared directory.
-                            </>
-                          ) : (
-                            <>
-                              <b className="text-amber-800">
-                                Currently OFF (Restricted):
-                              </b>{" "}
-                              Only <b>Super Admins</b> can add or remove Account
-                              Managers. System Admins and Sales users can still
-                              pick existing managers on delivery sheets.
-                            </>
-                          )}
-                        </p>
-                      </div>
-
-                      {onToggleAllowNormalUsersAddAm && (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={Boolean(allowNormalUsersAddAm)}
-                          onClick={() =>
-                            onToggleAllowNormalUsersAddAm(
-                              !allowNormalUsersAddAm,
-                            )
-                          }
-                          className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition ${
-                            allowNormalUsersAddAm
-                              ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
-                          }`}
-                        >
-                          <span
-                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                              allowNormalUsersAddAm
-                                ? "bg-white/30"
-                                : "bg-slate-300"
-                            }`}
-                          >
-                            <span
-                              className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                                allowNormalUsersAddAm
-                                  ? "translate-x-4"
-                                  : "translate-x-0"
-                              }`}
-                            />
-                          </span>
-                          <span>
-                            {allowNormalUsersAddAm
-                              ? "ON · Allowed"
-                              : "OFF · Restricted"}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 2: Per-User VM Record Deletion Permissions */}
-                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white shadow-2xs">
-                        <svg
-                          className="h-4 w-4"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.1"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                          <path d="M9 12l2 2 4-4" />
-                        </svg>
-                      </span>
-                      <div>
-                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
-                          VM Record Deletion Permissions (
-                          {deletePermEligibleUsers.length})
-                        </h3>
-                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
-                          Decide which System Admins are allowed to delete
-                          finalized Delivered VMs or clear all records.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-2">
                       {deletePermEligibleUsers.length > 0 && (
                         <input
                           type="text"
-                          placeholder="Search System Admin..."
-                          className="w-full rounded-lg border border-[#d9d2d0] bg-white px-3 py-1.5 text-xs outline-none focus:border-dhs-red sm:w-48"
+                          placeholder="Search admin..."
+                          className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs outline-none focus:border-dhs-red"
                           value={permSearch}
                           onChange={(e) => setPermSearch(e.target.value)}
                         />
@@ -4457,137 +3834,62 @@ export default function AdminPanel({
                               setRefreshingUsers(false);
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                         >
                           {refreshingUsers && <Spinner className="h-3 w-3" />}
-                          <span>
-                            {refreshingUsers ? "Refreshing..." : "↻ Refresh"}
-                          </span>
+                          <span>↻</span>
                         </button>
                       )}
                     </div>
                   </div>
 
-                  <div className="space-y-4 p-5">
-                    {/* Clear 2-State Explanation Cards */}
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
-                        <div className="flex items-center gap-2">
-                          <span className="h-2 w-2 rounded-full bg-slate-500" />
-                          <span className="text-xs font-extrabold text-slate-800">
-                            OFF · Saved / Draft Only (Default &amp; Recommended)
-                          </span>
-                        </div>
-                        <p className="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-slate-600">
-                          User can only delete unfinished <b>Saved</b> VM
-                          sheets. Finalized <b>Delivered</b> VM records and the{" "}
-                          <b>Delete All</b> button stay locked to prevent
-                          accidental data loss.
-                        </p>
-                      </div>
-                      <div className="rounded-xl border border-rose-200 bg-rose-50/65 p-3.5">
-                        <div className="flex items-center gap-2">
-                          <span className="h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.7)]" />
-                          <span className="text-xs font-extrabold text-rose-900">
-                            ON · Full Delete Access (Delivered VMs + Delete All)
-                          </span>
-                        </div>
-                        <p className="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-rose-900/85">
-                          Grants elevated permission to permanently delete{" "}
-                          <b>Delivered</b> VM records and use the{" "}
-                          <b>Delete All</b> button inside VM Records. Enable
-                          only for trusted admins.
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Per-User Toggle List */}
+                  <div className="p-4">
                     {filteredPermUsers.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-5 py-8 text-center">
-                        <div className="text-xs font-extrabold text-slate-800">
-                          {deletePermEligibleUsers.length === 0
-                            ? "No System Admin Accounts Found"
-                            : "No Matching System Admins"}
-                        </div>
-                        <p className="mx-auto mt-1 mb-0 max-w-md text-[11.5px] text-slate-500">
-                          {deletePermEligibleUsers.length === 0
-                            ? "Approve or assign a user as System Admin in the Users & Approvals tab to configure their VM record deletion access here."
-                            : "Try clearing your search filter."}
-                        </p>
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center text-xs text-slate-500">
+                        {deletePermEligibleUsers.length === 0
+                          ? "No System Admin accounts yet. Approve users in Users & Approvals first."
+                          : "No matching System Admins found."}
                       </div>
                     ) : (
-                      <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+                      <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200/90">
                         {filteredPermUsers.map((u) => {
                           const hasFullDelete = Boolean(
                             u.canDeleteAll || u.canDeleteDelivered,
                           );
                           const displayName =
-                            u.name ||
-                            u.fullName ||
-                            u.username ||
-                            u.email ||
-                            "User";
+                            u.name || u.fullName || u.username || u.email || "User";
                           const initial =
-                            String(displayName)
-                              .trim()
-                              .slice(0, 1)
-                              .toUpperCase() || "U";
+                            String(displayName).trim().slice(0, 1).toUpperCase() || "U";
                           return (
                             <div
                               key={u.id}
-                              className={`flex flex-col justify-between gap-3 p-4 transition sm:flex-row sm:items-center ${
-                                hasFullDelete
-                                  ? "bg-rose-50/35"
-                                  : "bg-white hover:bg-slate-50/70"
+                              className={`flex items-center justify-between gap-3 px-4 py-2.5 transition ${
+                                hasFullDelete ? "bg-rose-50/35" : "bg-white hover:bg-slate-50/70"
                               }`}
                             >
                               <div className="flex min-w-0 items-center gap-3">
                                 <div
-                                  className={`flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-full text-xs font-black leading-none text-white ${
+                                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-black text-white ${
                                     u.status === "DISABLED"
                                       ? "bg-slate-300 text-slate-600"
-                                      : u.role === "SALES"
-                                        ? "bg-gradient-to-br from-emerald-500 to-teal-600"
-                                        : "bg-gradient-to-br from-sky-500 to-indigo-600"
+                                      : "bg-gradient-to-br from-sky-500 to-indigo-600"
                                   }`}
                                 >
                                   {initial}
                                 </div>
                                 <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="flex items-center gap-1.5">
                                     <span className="truncate text-xs font-extrabold text-slate-900">
                                       {displayName}
                                     </span>
-                                    <span
-                                      className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
-                                        u.role === "SALES"
-                                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                          : "border-sky-200 bg-sky-50 text-sky-800"
-                                      }`}
-                                    >
-                                      {u.role === "SALES"
-                                        ? "Sales View"
-                                        : "System Admin"}
-                                    </span>
                                     {u.status === "DISABLED" && (
-                                      <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[9.5px] font-extrabold uppercase text-rose-700">
+                                      <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-rose-700">
                                         Disabled
                                       </span>
                                     )}
                                   </div>
-                                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                  <div className="truncate text-[11px] text-slate-500">
                                     {u.email}
-                                  </div>
-                                  <div
-                                    className={`mt-1 text-[11px] font-semibold ${
-                                      hasFullDelete
-                                        ? "text-rose-700"
-                                        : "text-slate-500"
-                                    }`}
-                                  >
-                                    {hasFullDelete
-                                      ? "Can delete Saved VMs, Delivered VMs, and use Delete All."
-                                      : "Protected: can only delete unfinished Saved / Draft VM sheets."}
                                   </div>
                                 </div>
                               </div>
@@ -4597,60 +3899,30 @@ export default function AdminPanel({
                                 role="switch"
                                 aria-checked={hasFullDelete}
                                 onClick={() => toggleUserDeletePerm(u)}
-                                className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-xl border px-3.5 py-2 text-xs font-extrabold transition sm:self-center ${
+                                className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${
                                   hasFullDelete
-                                    ? "border-rose-300 bg-rose-600 text-white shadow-xs hover:bg-rose-700"
-                                    : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                                    ? "border-rose-300 bg-rose-600 text-white hover:bg-rose-700"
+                                    : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
                                 }`}
                               >
                                 <span
-                                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                                    hasFullDelete
-                                      ? "bg-white/30"
-                                      : "bg-slate-300"
+                                  className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                                    hasFullDelete ? "bg-white/30" : "bg-slate-300"
                                   }`}
                                 >
                                   <span
-                                    className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
-                                      hasFullDelete
-                                        ? "translate-x-4"
-                                        : "translate-x-0"
+                                    className={`h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                                      hasFullDelete ? "translate-x-3" : "translate-x-0"
                                     }`}
                                   />
                                 </span>
-                                <span>
-                                  {hasFullDelete
-                                    ? "Full Delete · ON"
-                                    : "Saved Only · OFF"}
-                                </span>
+                                <span>{hasFullDelete ? "Full Delete" : "Saved Only"}</span>
                               </button>
                             </div>
                           );
                         })}
                       </div>
                     )}
-
-                    {/* Helpful Policy Note */}
-                    <div className="flex items-start gap-2 rounded-xl border border-slate-200/80 bg-[#faf8f7] px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
-                      <svg
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                        aria-hidden="true"
-                      >
-                        <path
-                          fillRule="evenodd"
-                          d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                      <span>
-                        <b>Role Policy:</b> Primary Owner and Super Admins
-                        automatically have full VM deletion permissions. Sales
-                        Team users only submit new VM creation requests and do
-                        not have access to delete VM records.
-                      </span>
-                    </div>
                   </div>
                 </div>
               </div>

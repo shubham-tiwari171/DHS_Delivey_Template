@@ -1657,10 +1657,6 @@ export default function VmPortal({
 
   const isSalesMode = false;
   const totalPages = useMemo(() => 4 + report.vms.length, [report.vms.length]);
-  const totalSavedVms = useMemo(
-    () => records.reduce((acc, r) => acc + (r.vms?.length || 1), 0),
-    [records],
-  );
 
   // Keep every Sales VM request visible in ALL Support & Super Admin panels until DELIVERED or cleared by Super Admin (Mark All Read).
   // Note: Mark All Read only clears notifications (notificationRead = true); pending deliveries stay in Admin Panel until actually DELIVERED.
@@ -6878,15 +6874,6 @@ export default function VmPortal({
                   }}
                 >
                   <span>Admin</span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                      showAdminModal && adminInitialTab !== "users"
-                        ? "bg-black/25 text-white"
-                        : "bg-white/10 text-gray-200"
-                    }`}
-                  >
-                    {totalSavedVms}
-                  </span>
                 </button>
                 {isSuperUser && (
                   <button
@@ -8536,7 +8523,7 @@ export default function VmPortal({
                   if (isSuperUser) refreshUsers().catch(() => {});
                 }}
               >
-                🗂 Admin ({totalSavedVms})
+                🗂 Admin
               </button>
               {isSuperUser && (
                 <button
