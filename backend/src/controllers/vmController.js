@@ -5,6 +5,16 @@ import bcrypt from "bcryptjs";
 import { PortalUser } from "../models/PortalUser.js";
 import PortalSettings from "../models/PortalSettings.js";
 import { getAtlasEnvConfig, resolveLiveCapacity } from "../utils/atlasStorageSync.js";
+import {
+  DEFAULT_GOOGLE_SHEET_TAB,
+  GOOGLE_SHEET_SETTINGS_KEY,
+  getGoogleSheetConfig,
+  pingGoogleSheet,
+  syncAllDeliveredToGoogleSheet,
+  syncDeletedVmsToGoogleSheet,
+  syncDeliveredRecordToGoogleSheet,
+  syncRevertedVmStatusToGoogleSheet,
+} from "../utils/googleSheetSync.js";
 import { verifySuperPasswordCredentials } from "../utils/authTokens.js";
 import { getOwnerConfig, isOwnerIdentifier } from "../utils/ownerBootstrap.js";
 
@@ -96,6 +106,7 @@ async function getPortalFeatureFlags() {
   return {
     googleSignInEnabled: doc?.googleSignInEnabled !== false,
     liveStorageSyncEnabled: doc?.liveStorageSyncEnabled !== false,
+    removeDeletedFromSheets: doc?.removeDeletedFromSheets === true,
   };
 }
 const DEFAULT_STORAGE_LIMIT_MB = Number(process.env.DB_STORAGE_LIMIT_MB || 512) || 512;
@@ -332,6 +343,7 @@ export async function computeStorageSnapshot({ forceSync = false } = {}) {
     syncIntervalMinutes: live.syncIntervalMinutes || 5,
     googleSignInEnabled: flags.googleSignInEnabled,
     liveStorageSyncEnabled: flags.liveStorageSyncEnabled,
+    removeDeletedFromSheets: flags.removeDeletedFromSheets === true,
     checkedAt: new Date().toISOString(),
   };
 }
@@ -387,7 +399,8 @@ export async function updateStorageSettings(req, res) {
 
     if (
       typeof body.googleSignInEnabled === "boolean" ||
-      typeof body.liveStorageSyncEnabled === "boolean"
+      typeof body.liveStorageSyncEnabled === "boolean" ||
+      typeof body.removeDeletedFromSheets === "boolean"
     ) {
       const flagPatch = {};
       if (typeof body.googleSignInEnabled === "boolean") {
@@ -395,6 +408,9 @@ export async function updateStorageSettings(req, res) {
       }
       if (typeof body.liveStorageSyncEnabled === "boolean") {
         flagPatch.liveStorageSyncEnabled = body.liveStorageSyncEnabled;
+      }
+      if (typeof body.removeDeletedFromSheets === "boolean") {
+        flagPatch.removeDeletedFromSheets = body.removeDeletedFromSheets;
       }
       await PortalSettings.findOneAndUpdate(
         { key: FEATURE_FLAGS_KEY },
@@ -667,7 +683,16 @@ export async function saveVm(req, res) {
       saved = await VmRecord.create(updatePayload);
     }
 
-    res.status(200).json({ data: serializeRecord(saved) });
+    const serializedSaved = serializeRecord(saved);
+    const hasDeliveredVm =
+      serializedSaved?.status === "DELIVERED" ||
+      (Array.isArray(serializedSaved?.vms) &&
+        serializedSaved.vms.some((v) => String(v?.status || "").toUpperCase() === "DELIVERED"));
+    if (hasDeliveredVm) {
+      syncDeliveredRecordToGoogleSheet(serializedSaved).catch(() => {});
+    }
+
+    res.status(200).json({ data: serializedSaved });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -771,7 +796,13 @@ export async function updateStatus(req, res) {
     }
 
     await doc.save();
-    res.json({ data: serializeRecord(doc) });
+    const serializedStatus = serializeRecord(doc);
+    if (nextStatus === "DELIVERED") {
+      syncDeliveredRecordToGoogleSheet(serializedStatus).catch(() => {});
+    } else if (prevDocStatus === "DELIVERED" || (hasVmIdx && String(vms[vmIndex]?.status || "").toUpperCase() === "DELIVERED")) {
+      syncRevertedVmStatusToGoogleSheet(serializedStatus, hasVmIdx ? vmIndex : null).catch(() => {});
+    }
+    res.json({ data: serializedStatus });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -825,6 +856,22 @@ export async function deleteVm(req, res) {
           { $set: { vms: nextVms, ...summaryFields } },
           { returnDocument: "after" }
         );
+        const removedVm = currentVms[vmIdx] || {};
+        const removedWasDelivered =
+          String(removedVm?.status || doc.status || "").toUpperCase() === "DELIVERED";
+        if (removedWasDelivered) {
+          syncDeletedVmsToGoogleSheet({
+            targets: [
+              {
+                recordId: doc.recordId || rawId,
+                publicIp: removedVm.publicIp || "",
+                hostName: removedVm.hostName || "",
+                privateIp: removedVm.privateIp || "",
+                matchWholeRecord: false,
+              },
+            ],
+          }).catch(() => {});
+        }
         return res.json({
           data: {
             deleted: rawId,
@@ -836,9 +883,23 @@ export async function deleteVm(req, res) {
     }
 
     // Delete full record (matches by recordId OR MongoDB _id, and removes any duplicates with same recordId)
+    const hadDeliveredInFullRec =
+      String(existingDoc.status || "").toUpperCase() === "DELIVERED" ||
+      (Array.isArray(existingDoc.vms) &&
+        existingDoc.vms.some((v) => String(v?.status || "").toUpperCase() === "DELIVERED"));
     const result = await VmRecord.deleteMany(lookup);
     if (!result || result.deletedCount === 0) {
       return res.status(404).json({ error: "Record not found" });
+    }
+    if (hadDeliveredInFullRec) {
+      syncDeletedVmsToGoogleSheet({
+        targets: [
+          {
+            recordId: existingDoc.recordId || rawId,
+            matchWholeRecord: true,
+          },
+        ],
+      }).catch(() => {});
     }
     return res.json({
       data: {
@@ -938,12 +999,14 @@ export async function bulkDeleteVms(req, res) {
         }
       }
 
+      const removedVms = currentVms.filter((_, idx) => removeIndices.has(idx));
       const nextVms = currentVms.filter((_, idx) => !removeIndices.has(idx));
       plans.push({
         doc,
         recId,
         deleteFullRecord: nextVms.length === 0,
         removeCount: removeIndices.size,
+        removedVms,
         nextVms,
       });
     }
@@ -976,6 +1039,35 @@ export async function bulkDeleteVms(req, res) {
       }
     }
 
+    const gsDeleteTargets = [];
+    for (const plan of plans) {
+      const targetRecId = plan.doc?.recordId || plan.recId;
+      if (plan.deleteFullRecord) {
+        const hadDel =
+          String(plan.doc?.status || "").toUpperCase() === "DELIVERED" ||
+          (Array.isArray(plan.doc?.vms) &&
+            plan.doc.vms.some((v) => String(v?.status || "").toUpperCase() === "DELIVERED"));
+        if (hadDel) {
+          gsDeleteTargets.push({ recordId: targetRecId, matchWholeRecord: true });
+        }
+      } else {
+        for (const rv of plan.removedVms || []) {
+          if (String(rv?.status || plan.doc?.status || "").toUpperCase() === "DELIVERED") {
+            gsDeleteTargets.push({
+              recordId: targetRecId,
+              publicIp: rv?.publicIp || "",
+              hostName: rv?.hostName || "",
+              privateIp: rv?.privateIp || "",
+              matchWholeRecord: false,
+            });
+          }
+        }
+      }
+    }
+    if (gsDeleteTargets.length > 0) {
+      syncDeletedVmsToGoogleSheet({ targets: gsDeleteTargets }).catch(() => {});
+    }
+
     const storage = await computeStorageSnapshot();
     res.json({
       data: {
@@ -996,6 +1088,7 @@ export async function deleteAllVms(req, res) {
       return res.status(403).json({ error: "Delete All permission is required." });
     }
     await VmRecord.deleteMany({});
+    syncDeletedVmsToGoogleSheet({ deleteAll: true }).catch(() => {});
     res.json({ data: { cleared: true } });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1142,5 +1235,101 @@ export async function markAllNotificationsRead(req, res) {
     res.json({ data: { markedRead: result.modifiedCount || 0 } });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+}
+
+export async function getGoogleSheetSettings(req, res) {
+  try {
+    const cfg = await getGoogleSheetConfig({ includeSecret: false });
+    res.json({ data: cfg });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "Failed to load Google Sheet settings." });
+  }
+}
+
+export async function updateGoogleSheetSettings(req, res) {
+  try {
+    const body = req.body || {};
+    const patch = {};
+
+    if (typeof body.enabled === "boolean") {
+      patch.googleSheetEnabled = body.enabled;
+    }
+    if (typeof body.webhookUrl === "string") {
+      const cleanUrl = body.webhookUrl.trim();
+      if (cleanUrl && !/^https:\/\/script\.google\.com\//i.test(cleanUrl)) {
+        return res.status(400).json({
+          error: "Webhook URL must be a valid Google Apps Script Web App URL (https://script.google.com/.../exec).",
+        });
+      }
+      patch.googleSheetWebhookUrl = cleanUrl;
+    }
+    if (typeof body.secret === "string" && body.secret.trim()) {
+      patch.googleSheetSecret = body.secret.trim();
+    }
+    if (typeof body.sheetUrl === "string") {
+      patch.googleSheetUrl = body.sheetUrl.trim();
+    }
+    if (typeof body.tabName === "string") {
+      patch.googleSheetTabName = body.tabName.trim() || DEFAULT_GOOGLE_SHEET_TAB;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      await PortalSettings.findOneAndUpdate(
+        { key: GOOGLE_SHEET_SETTINGS_KEY },
+        { $set: patch },
+        { upsert: true, returnDocument: "after" }
+      );
+    }
+
+    if (typeof body.removeDeletedFromSheets === "boolean") {
+      await PortalSettings.findOneAndUpdate(
+        { key: FEATURE_FLAGS_KEY },
+        { $set: { removeDeletedFromSheets: body.removeDeletedFromSheets } },
+        { upsert: true, returnDocument: "after" }
+      );
+    }
+
+    const cfg = await getGoogleSheetConfig({ includeSecret: false });
+    res.json({ data: cfg });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "Failed to save Google Sheet settings." });
+  }
+}
+
+export async function testGoogleSheetConnection(req, res) {
+  try {
+    const body = req.body || {};
+    const pingRes = await pingGoogleSheet({
+      webhookUrl: typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "",
+      secret: typeof body.secret === "string" ? body.secret.trim() : "",
+      tabName: typeof body.tabName === "string" ? body.tabName.trim() : "",
+    });
+    const cfg = await getGoogleSheetConfig({ includeSecret: false });
+    res.json({
+      data: {
+        ...cfg,
+        ping: pingRes,
+      },
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Google Sheet connection test failed." });
+  }
+}
+
+export async function syncGoogleSheetNow(req, res) {
+  try {
+    const docs = await VmRecord.find().sort({ updatedAt: -1 }).lean();
+    const serialized = docs.map(serializeRecord);
+    const syncRes = await syncAllDeliveredToGoogleSheet(serialized);
+    const cfg = await getGoogleSheetConfig({ includeSecret: false });
+    res.json({
+      data: {
+        ...cfg,
+        sync: syncRes,
+      },
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Google Sheet sync failed." });
   }
 }

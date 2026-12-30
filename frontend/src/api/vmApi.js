@@ -218,4 +218,20 @@ export const vmApi = {
       auth: true,
       data: { allowNormalUsersAdd: Boolean(allowNormalUsersAdd) },
     }),
+
+  // Centralized Google Sheet Auto-Sync endpoints
+  getGoogleSheetSettings: () =>
+    request("get", "/google-sheet/settings", { auth: true }),
+  updateGoogleSheetSettings: (payload) =>
+    request("patch", "/google-sheet/settings", {
+      auth: true,
+      data: payload,
+    }),
+  testGoogleSheetConnection: (payload = {}) =>
+    request("post", "/google-sheet/test", {
+      auth: true,
+      data: payload,
+    }),
+  syncGoogleSheetNow: () =>
+    request("post", "/google-sheet/sync", { auth: true }),
 };

@@ -23,13 +23,17 @@ import {
   createSalesRequest,
   deleteAllVms,
   deleteVm,
+  getGoogleSheetSettings,
   getStorage,
   getVm,
   listVms,
   markAllNotificationsRead,
   markNotificationRead,
   saveVm,
+  syncGoogleSheetNow,
   syncStorageCapacity,
+  testGoogleSheetConnection,
+  updateGoogleSheetSettings,
   updateStatus,
   updateStorageSettings,
 } from "../controllers/vmController.js";
@@ -70,6 +74,12 @@ router.post("/sales-request", authenticateSession, requireApproved, createSalesR
 router.get("/storage", authenticateSession, requireApproved, getStorage);
 router.patch("/storage/settings", authenticateSession, requireSuperAdmin, updateStorageSettings);
 router.post("/storage/sync", authenticateSession, requireSystemAdmin, syncStorageCapacity);
+
+// Centralized Google Sheet Auto-Sync routes (100% Free Apps Script Webhook)
+router.get("/google-sheet/settings", authenticateSession, requireSystemAdmin, getGoogleSheetSettings);
+router.patch("/google-sheet/settings", authenticateSession, requireSuperAdmin, updateGoogleSheetSettings);
+router.post("/google-sheet/test", authenticateSession, requireSuperAdmin, testGoogleSheetConnection);
+router.post("/google-sheet/sync", authenticateSession, requireSystemAdmin, syncGoogleSheetNow);
 router.get("/vms", authenticateSession, requireSystemAdmin, listVms);
 router.post("/vms/bulk-delete", authenticateSession, requireSystemAdmin, bulkDeleteVms);
 router.get("/vms/:id", authenticateSession, requireSystemAdmin, getVm);

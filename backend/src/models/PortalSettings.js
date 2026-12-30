@@ -27,6 +27,17 @@ const portalSettingsSchema = new mongoose.Schema(
     // Portal Feature Flags (key: "portal_feature_flags")
     googleSignInEnabled: { type: Boolean, default: true },
     liveStorageSyncEnabled: { type: Boolean, default: true },
+    // Sheet Deletion Behavior (Default FALSE = keep row in Excel & Google Sheet with Status "DELETED (IP Free)")
+    removeDeletedFromSheets: { type: Boolean, default: false },
+    // Centralized Google Sheet Sync settings (key: "google_sheet_config")
+    googleSheetEnabled: { type: Boolean, default: false },
+    googleSheetWebhookUrl: { type: String, trim: true, default: "" },
+    googleSheetSecret: { type: String, trim: true, default: "" },
+    googleSheetUrl: { type: String, trim: true, default: "" },
+    googleSheetTabName: { type: String, trim: true, default: "VM Delivery Records" },
+    googleSheetLastSyncedAt: { type: Date, default: null },
+    googleSheetLastError: { type: String, trim: true, default: "" },
+    googleSheetLastRowCount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

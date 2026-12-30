@@ -470,6 +470,11 @@ export default function AdminPanel({
   excelFileName = "",
   onSyncExcel = null,
   onLinkExcel = null,
+  googleSheetConfig = null,
+  onRefreshGoogleSheet = null,
+  onUpdateGoogleSheetSettings = null,
+  onTestGoogleSheet = null,
+  onSyncGoogleSheetNow = null,
   exporting = false,
   loadingRecords = false,
   isClosing = false,
@@ -519,6 +524,28 @@ export default function AdminPanel({
   const [syncingCapacity, setSyncingCapacity] = useState(false);
   const [copiedAtlasEnv, setCopiedAtlasEnv] = useState(false);
   const [storageCfgFeedback, setStorageCfgFeedback] = useState("");
+
+  // Centralized Google Sheet Auto-Sync & Sheet Deletion Behavior state
+  const [gsWebhookInput, setGsWebhookInput] = useState("");
+  const [gsSecretInput, setGsSecretInput] = useState("");
+  const [showGsSecret, setShowGsSecret] = useState(false);
+  const [gsTabInput, setGsTabInput] = useState("VM Delivery Records");
+  const [gsUrlInput, setGsUrlInput] = useState("");
+  const [savingGsCfg, setSavingGsCfg] = useState(false);
+  const [testingGs, setTestingGs] = useState(false);
+  const [syncingGs, setSyncingGs] = useState(false);
+  const [gsFeedback, setGsFeedback] = useState("");
+
+  useEffect(() => {
+    if (!googleSheetConfig) return;
+    setGsWebhookInput(String(googleSheetConfig.webhookUrl || ""));
+    setGsTabInput(String(googleSheetConfig.tabName || "VM Delivery Records"));
+    setGsUrlInput(String(googleSheetConfig.sheetUrl || ""));
+  }, [googleSheetConfig?.webhookUrl, googleSheetConfig?.tabName, googleSheetConfig?.sheetUrl]);
+
+  const removeDeletedFromSheets = Boolean(
+    googleSheetConfig?.removeDeletedFromSheets ?? dbStorage?.removeDeletedFromSheets ?? false
+  );
 
   useEffect(() => {
     if (!dbStorage) return;
@@ -1539,6 +1566,7 @@ export default function AdminPanel({
                   setActiveTab("permissions");
                   if (onRefreshUsers) onRefreshUsers();
                   if (onRefreshAccountManagers) onRefreshAccountManagers();
+                  if (onRefreshGoogleSheet) onRefreshGoogleSheet();
                 }}
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
                   activeTab === "permissions"
@@ -3825,6 +3853,366 @@ export default function AdminPanel({
                   </div>
                 </div>
 
+                {/* Section 0.75: Centralized Google Sheet (100% Free) & Sheet Deletion Behavior */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-2xs">
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="3" y="3" width="18" height="18" rx="2" />
+                          <line x1="3" y1="9" x2="21" y2="9" />
+                          <line x1="3" y1="15" x2="21" y2="15" />
+                          <line x1="9" y1="3" x2="9" y2="21" />
+                        </svg>
+                      </span>
+                      <div>
+                        <h3 className="m-0 text-sm font-extrabold text-slate-900">
+                          Centralized Google Sheet &amp; Sheet Delete Behavior
+                        </h3>
+                        <p className="mt-0.5 mb-0 text-[11.5px] text-slate-500">
+                          Sync all team VM deliveries automatically to one free Google Sheet (new or existing) alongside Local Excel (.xlsx).
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wide ${
+                        googleSheetConfig?.enabled && googleSheetConfig?.configured
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-slate-200 bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          googleSheetConfig?.enabled && googleSheetConfig?.configured
+                            ? "bg-emerald-500"
+                            : "bg-slate-400"
+                        }`}
+                      />
+                      <span>
+                        {googleSheetConfig?.enabled && googleSheetConfig?.configured
+                          ? `Auto-Sync Active · ${Number(googleSheetConfig?.lastRowCount || 0)} rows`
+                          : googleSheetConfig?.configured
+                          ? "Connected · Paused"
+                          : "Not Connected"}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="space-y-4 p-5">
+                    {/* Shared Deletion Behavior Toggle (Applies to BOTH Local Excel .xlsx & Centralized Google Sheet — Default OFF) */}
+                    <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-4 sm:flex-row sm:items-center">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-extrabold text-slate-900">
+                          <span>Remove Deleted VMs from Excel &amp; Google Sheet</span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wide ${
+                              removeDeletedFromSheets
+                                ? "border-rose-200 bg-rose-50 text-rose-700"
+                                : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {removeDeletedFromSheets ? "Remove Row" : "Keep · IP Free"}
+                          </span>
+                        </div>
+                        <p className="m-0 text-xs leading-relaxed text-slate-600">
+                          {removeDeletedFromSheets ? (
+                            <>
+                              <b className="text-rose-700">ON:</b> Deleting a VM removes it from MongoDB <b>and</b> deletes its row from Local Excel &amp; Google Sheet.
+                            </>
+                          ) : (
+                            <>
+                              <b className="text-emerald-700">OFF (Default &amp; Recommended):</b> Deleting a VM removes it from MongoDB (so you can immediately reuse the IP), while keeping its row in Local Excel &amp; Google Sheet marked{" "}
+                              <b>DELETED (IP Free)</b>.
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      {onUpdateGoogleSheetSettings && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={removeDeletedFromSheets}
+                          disabled={savingGsCfg}
+                          onClick={async () => {
+                            setSavingGsCfg(true);
+                            setGsFeedback("");
+                            try {
+                              await onUpdateGoogleSheetSettings({
+                                removeDeletedFromSheets: !removeDeletedFromSheets,
+                              });
+                            } catch (err) {
+                              setGsFeedback(err.message || "Failed to update sheet delete setting.");
+                            } finally {
+                              setSavingGsCfg(false);
+                            }
+                          }}
+                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 sm:self-center ${
+                            removeDeletedFromSheets
+                              ? "border-rose-300 bg-rose-600 text-white shadow-xs hover:bg-rose-700"
+                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span
+                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                              removeDeletedFromSheets ? "bg-white/30" : "bg-slate-300"
+                            }`}
+                          >
+                            <span
+                              className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                                removeDeletedFromSheets ? "translate-x-4" : "translate-x-0"
+                              }`}
+                            />
+                          </span>
+                          <span>{removeDeletedFromSheets ? "ON · Delete Row" : "OFF · Mark Status"}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Centralized Google Sheet Enable Toggle */}
+                    <div className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4 sm:flex-row sm:items-center">
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-[13px] font-extrabold text-slate-900">
+                          Centralized Google Sheet Auto-Sync (100% Free · Team-Wide)
+                        </div>
+                        <p className="m-0 text-xs leading-relaxed text-slate-600">
+                          When ON, every VM delivery or deletion by any team member automatically updates your central Google Sheet with the exact same 24 columns as Excel. Your existing Local Excel (.xlsx) feature continues working untouched.
+                        </p>
+                      </div>
+
+                      {onUpdateGoogleSheetSettings && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(googleSheetConfig?.enabled)}
+                          disabled={savingGsCfg}
+                          onClick={async () => {
+                            setSavingGsCfg(true);
+                            setGsFeedback("");
+                            try {
+                              await onUpdateGoogleSheetSettings({
+                                enabled: !googleSheetConfig?.enabled,
+                              });
+                            } catch (err) {
+                              setGsFeedback(err.message || "Failed to toggle Google Sheet sync.");
+                            } finally {
+                              setSavingGsCfg(false);
+                            }
+                          }}
+                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 sm:self-center ${
+                            googleSheetConfig?.enabled
+                              ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                              : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span
+                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                              googleSheetConfig?.enabled ? "bg-white/30" : "bg-slate-300"
+                            }`}
+                          >
+                            <span
+                              className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                                googleSheetConfig?.enabled ? "translate-x-4" : "translate-x-0"
+                              }`}
+                            />
+                          </span>
+                          <span>{googleSheetConfig?.enabled ? "ON · Live" : "OFF"}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Configuration Inputs */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 md:col-span-2">
+                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          Google Apps Script Web App URL (ends with /exec)
+                        </label>
+                        <input
+                          type="url"
+                          value={gsWebhookInput}
+                          onChange={(e) => setGsWebhookInput(e.target.value)}
+                          placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                          className="mt-1.5 w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                        />
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          Secret Token (Matches SECRET_TOKEN in Apps Script)
+                        </label>
+                        <div className="relative mt-1.5 flex items-center">
+                          <input
+                            type={showGsSecret ? "text" : "password"}
+                            value={gsSecretInput}
+                            onChange={(e) => setGsSecretInput(e.target.value)}
+                            placeholder={
+                              googleSheetConfig?.hasSecret
+                                ? "•••••••• (saved — leave blank to keep)"
+                                : "Enter secret token"
+                            }
+                            className="w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 pr-14 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowGsSecret((v) => !v)}
+                            className="absolute right-2 rounded px-1.5 py-0.5 text-[10.5px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                          >
+                            {showGsSecret ? "Hide" : "Show"}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200/80 bg-white p-3.5">
+                        <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          Sheet Tab Name (Safe for Existing Sheets)
+                        </label>
+                        <input
+                          type="text"
+                          value={gsTabInput}
+                          onChange={(e) => setGsTabInput(e.target.value)}
+                          placeholder="VM Delivery Records"
+                          className="mt-1.5 w-full rounded-lg border border-[#d9d2d0] bg-[#faf8f7] px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-dhs-red focus:bg-white"
+                        />
+                        <p className="mt-1 mb-0 text-[10.5px] text-slate-500">
+                          Uses this tab inside your existing Google Sheet — other tabs &amp; manual rows stay untouched.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Last Sync Telemetry / Error */}
+                    {(googleSheetConfig?.lastSyncedAt || googleSheetConfig?.lastError || gsFeedback) && (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2 text-[11.5px] font-semibold ${
+                          googleSheetConfig?.lastError && !gsFeedback
+                            ? "border-rose-200 bg-rose-50 text-rose-800"
+                            : "border-emerald-200 bg-emerald-50/80 text-emerald-900"
+                        }`}
+                      >
+                        {gsFeedback ? (
+                          <div>{gsFeedback}</div>
+                        ) : googleSheetConfig?.lastError ? (
+                          <div>Last Sync Error: {googleSheetConfig.lastError}</div>
+                        ) : (
+                          <div>
+                            Last Synced: {new Date(googleSheetConfig.lastSyncedAt).toLocaleString()} ·{" "}
+                            <b>{Number(googleSheetConfig.lastRowCount || 0)}</b> rows in tab{" "}
+                            <b>{googleSheetConfig.tabName || "VM Delivery Records"}</b>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onTestGoogleSheet && (
+                          <button
+                            type="button"
+                            disabled={testingGs || savingGsCfg}
+                            onClick={async () => {
+                              setTestingGs(true);
+                              setGsFeedback("");
+                              try {
+                                const res = await onTestGoogleSheet({
+                                  webhookUrl: gsWebhookInput.trim(),
+                                  secret: gsSecretInput.trim(),
+                                  tabName: gsTabInput.trim() || "VM Delivery Records",
+                                });
+                                setGsFeedback(
+                                  `Connected! Spreadsheet "${res?.ping?.spreadsheetTitle || "Google Sheet"}" · Tab "${res?.ping?.sheetName || gsTabInput}" (${res?.ping?.rowCount ?? 0} rows).`
+                                );
+                              } catch (err) {
+                                setGsFeedback(`Connection failed: ${err.message}`);
+                              } finally {
+                                setTestingGs(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-800 transition hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            {testingGs && <Spinner className="h-3.5 w-3.5" />}
+                            <span>{testingGs ? "Testing..." : "Test Connection"}</span>
+                          </button>
+                        )}
+                        {onSyncGoogleSheetNow && (
+                          <button
+                            type="button"
+                            disabled={syncingGs || !googleSheetConfig?.configured}
+                            onClick={async () => {
+                              setSyncingGs(true);
+                              setGsFeedback("");
+                              try {
+                                const res = await onSyncGoogleSheetNow();
+                                setGsFeedback(
+                                  `Full sync complete! ${res?.sync?.inserted ?? 0} added, ${res?.sync?.updated ?? 0} updated${
+                                    res?.sync?.markedDeleted ? `, ${res.sync.markedDeleted} marked DELETED (IP Free)` : ""
+                                  }${res?.sync?.removed ? `, ${res.sync.removed} removed` : ""}.`
+                                );
+                              } catch (err) {
+                                setGsFeedback(`Sync failed: ${err.message}`);
+                              } finally {
+                                setSyncingGs(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            {syncingGs && <Spinner className="h-3.5 w-3.5" />}
+                            <span>{syncingGs ? "Syncing..." : "↻ Sync Google Sheet Now"}</span>
+                          </button>
+                        )}
+                        {(gsUrlInput || googleSheetConfig?.sheetUrl) && (
+                          <a
+                            href={gsUrlInput || googleSheetConfig?.sheetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-extrabold text-blue-800 transition hover:bg-blue-100"
+                          >
+                            <span>Open Google Sheet ↗</span>
+                          </a>
+                        )}
+                      </div>
+
+                      {onUpdateGoogleSheetSettings && (
+                        <button
+                          type="button"
+                          disabled={savingGsCfg}
+                          onClick={async () => {
+                            setSavingGsCfg(true);
+                            setGsFeedback("");
+                            try {
+                              await onUpdateGoogleSheetSettings({
+                                webhookUrl: gsWebhookInput.trim(),
+                                ...(gsSecretInput.trim() ? { secret: gsSecretInput.trim() } : {}),
+                                tabName: gsTabInput.trim() || "VM Delivery Records",
+                                sheetUrl: gsUrlInput.trim(),
+                              });
+                              setGsSecretInput("");
+                              setGsFeedback("Google Sheet settings saved! Click Test Connection to verify.");
+                            } catch (err) {
+                              setGsFeedback(err.message || "Failed to save Google Sheet settings.");
+                            } finally {
+                              setSavingGsCfg(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-black disabled:opacity-50"
+                        >
+                          {savingGsCfg && <Spinner className="h-3.5 w-3.5" />}
+                          <span>{savingGsCfg ? "Saving..." : "Save Google Sheet Settings"}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Section 1: Account Manager Directory Access */}
                 <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#faf8f7] px-5 py-3.5">
@@ -4703,6 +5091,43 @@ export default function AdminPanel({
                             Link Excel (.xlsx)
                           </button>
                         )}
+                    {googleSheetConfig?.enabled && googleSheetConfig?.configured && onSyncGoogleSheetNow && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={syncingGs}
+                          title={`Centralized Google Sheet (Tab: ${googleSheetConfig.tabName || "VM Delivery Records"})`}
+                          className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
+                          onClick={async () => {
+                            if (syncingGs) return;
+                            const startedAt = Date.now();
+                            setSyncingGs(true);
+                            try {
+                              await waitMinLoader(startedAt, 600);
+                              await onSyncGoogleSheetNow();
+                            } finally {
+                              setSyncingGs(false);
+                            }
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            {syncingGs && <Spinner className="h-3 w-3" />}
+                            <span>{syncingGs ? "Syncing..." : "✓ Sync Google Sheet"}</span>
+                          </span>
+                        </button>
+                        {googleSheetConfig.sheetUrl && (
+                          <a
+                            href={googleSheetConfig.sheetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open Centralized Google Sheet"
+                            className="rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-50"
+                          >
+                            ↗
+                          </a>
+                        )}
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="rounded-lg border border-[#d9d2d0] bg-white px-3.5 py-2 text-xs font-bold text-dhs-dark hover:bg-gray-50"

@@ -22,6 +22,8 @@ export const EXCEL_PICKER_TYPES = [
   },
 ];
 
+export const DELETED_VM_STATUS_LABEL = "DELETED (IP Free)";
+
 export const MASTER_EXCEL_HEADERS = [
   "Record ID",
   "Status",
@@ -50,9 +52,11 @@ export const MASTER_EXCEL_HEADERS = [
 ];
 
 const COL_RECORD_ID = 0;
+const COL_STATUS = 1;
 const COL_CUSTOMER_NAME = 2;
 const COL_HOST_NAME = 11;
 const COL_PUBLIC_IP = 13;
+const COL_PRIVATE_IP = 14;
 
 function formatDrivesList(drives = []) {
   return (drives || [])
@@ -138,38 +142,52 @@ function recordToExcelRows(rec) {
       drivesText || "",
       vm.username || "",
       vm.password || "",
-      rec?.acceptance?.representativeName || "",
+      rec?.acceptance?.representativeName || rec?.dhsRepresentative || "",
       deliveredAt,
     ];
   });
 }
 
-function buildDeduplicatedRows(records = []) {
-  const rowsList = [];
-  const ipIndexMap = new Map();
-  const noIpKeyMap = new Map();
-  const norm = (v) => String(v || "").trim().toLowerCase();
+function normVal(v) {
+  return String(v ?? "").trim().toLowerCase();
+}
 
-  const upsertRow = (arr, vmIdx) => {
-    const recId = norm(arr[COL_RECORD_ID]);
-    const pubIp = norm(arr[COL_PUBLIC_IP]);
-
-    if (pubIp) {
-      if (ipIndexMap.has(pubIp)) {
-        rowsList[ipIndexMap.get(pubIp)] = arr.slice();
-      } else {
-        ipIndexMap.set(pubIp, rowsList.length);
-        rowsList.push(arr.slice());
-      }
-      return;
+function normalizeRowLen(row) {
+  const out = new Array(MASTER_EXCEL_HEADERS.length).fill("");
+  if (Array.isArray(row)) {
+    for (let i = 0; i < MASTER_EXCEL_HEADERS.length; i++) {
+      out[i] = row[i] !== undefined && row[i] !== null ? String(row[i]) : "";
     }
+  }
+  return out;
+}
 
-    const fallbackKey = recId ? `${recId}::${vmIdx}` : "";
-    if (fallbackKey && noIpKeyMap.has(fallbackKey)) {
-      rowsList[noIpKeyMap.get(fallbackKey)] = arr.slice();
+// Key by (Record ID + Public IP / Hostname / Private IP) so reusing a freed IP for a new Record ID
+// keeps the old "DELETED (IP Free)" history row AND adds the new "DELIVERED" row cleanly.
+function makeRowIdentityKey(row, fallbackIdx = 0) {
+  const recId = normVal(row[COL_RECORD_ID]);
+  const pubIp = normVal(row[COL_PUBLIC_IP]);
+  const host = normVal(row[COL_HOST_NAME]);
+  const privIp = normVal(row[COL_PRIVATE_IP]);
+  if (recId) {
+    return `${recId}::${pubIp || host || privIp || `vm${fallbackIdx}`}`;
+  }
+  if (pubIp) return `ip::${pubIp}`;
+  return `row::${fallbackIdx}`;
+}
+
+function buildDeduplicatedRows(records = [], { existingRows = [], removeDeletedRows = false } = {}) {
+  const activeRows = [];
+  const activeKeyMap = new Map();
+
+  const upsertActive = (arr, vmIdx) => {
+    const clean = normalizeRowLen(arr);
+    const key = makeRowIdentityKey(clean, vmIdx);
+    if (activeKeyMap.has(key)) {
+      activeRows[activeKeyMap.get(key)] = clean;
     } else {
-      if (fallbackKey) noIpKeyMap.set(fallbackKey, rowsList.length);
-      rowsList.push(arr.slice());
+      activeKeyMap.set(key, activeRows.length);
+      activeRows.push(clean);
     }
   };
 
@@ -178,11 +196,74 @@ function buildDeduplicatedRows(records = []) {
     if (!recId || recId.startsWith("LOCAL-")) return;
     recordToExcelRows(rec).forEach((row, vmIdx) => {
       const hasAnyData = row[COL_CUSTOMER_NAME] || row[COL_HOST_NAME] || row[COL_PUBLIC_IP];
-      if (hasAnyData) upsertRow(row, vmIdx);
+      if (hasAnyData) upsertActive(row, vmIdx);
     });
   });
 
-  return rowsList;
+  // If toggle is ON (removeDeletedRows = true) or no previous rows exist, strictly mirror active records
+  if (removeDeletedRows || !Array.isArray(existingRows) || existingRows.length === 0) {
+    return activeRows;
+  }
+
+  // Default behavior (removeDeletedRows = false):
+  // Preserve existing Excel rows order, update active rows in-place, append new active rows,
+  // and mark any DHS row missing from active MongoDB records as "DELETED (IP Free)" so IP history is never lost.
+  const merged = [];
+  const seenKeys = new Set();
+
+  // Build secondary map by (recordId + hostName) in case Public IP was edited on the same active VM
+  const activeByRecHost = new Map();
+  activeRows.forEach((row, idx) => {
+    const rid = normVal(row[COL_RECORD_ID]);
+    const host = normVal(row[COL_HOST_NAME]);
+    if (rid && host) activeByRecHost.set(`${rid}::${host}`, idx);
+  });
+
+  existingRows.forEach((rawEx, exIdx) => {
+    const ex = normalizeRowLen(rawEx);
+    const hasAnyData = ex[COL_RECORD_ID] || ex[COL_CUSTOMER_NAME] || ex[COL_HOST_NAME] || ex[COL_PUBLIC_IP];
+    if (!hasAnyData) return;
+
+    const exKey = makeRowIdentityKey(ex, exIdx);
+    if (activeKeyMap.has(exKey)) {
+      const freshRow = activeRows[activeKeyMap.get(exKey)];
+      merged.push(freshRow);
+      seenKeys.add(exKey);
+      return;
+    }
+
+    const exRid = normVal(ex[COL_RECORD_ID]);
+    const exHost = normVal(ex[COL_HOST_NAME]);
+    if (exRid && exHost && activeByRecHost.has(`${exRid}::${exHost}`)) {
+      const matchedActive = activeRows[activeByRecHost.get(`${exRid}::${exHost}`)];
+      const matchedKey = makeRowIdentityKey(matchedActive, 0);
+      if (!seenKeys.has(matchedKey)) {
+        merged.push(matchedActive);
+        seenKeys.add(matchedKey);
+        return;
+      }
+    }
+
+    // Row was deleted from MongoDB: keep it in Excel and mark Status as "DELETED (IP Free)"
+    const isPortalRow = exRid.startsWith("dhs-");
+    const curStatusUpper = String(ex[COL_STATUS] || "").trim().toUpperCase();
+    if (isPortalRow && !curStatusUpper.startsWith("DELETED")) {
+      ex[COL_STATUS] = DELETED_VM_STATUS_LABEL;
+    }
+    merged.push(ex);
+    seenKeys.add(exKey);
+  });
+
+  // Append newly delivered VMs that weren't in the Excel file yet
+  activeRows.forEach((row, idx) => {
+    const key = makeRowIdentityKey(row, idx);
+    if (!seenKeys.has(key)) {
+      merged.push(row);
+      seenKeys.add(key);
+    }
+  });
+
+  return merged;
 }
 
 function escapeXml(val) {
@@ -206,9 +287,99 @@ function colIndexToLetter(idx) {
   return out;
 }
 
-// Build a genuine, styled Microsoft Excel (.xlsx) workbook strictly mirroring MongoDB records
-export async function buildMasterExcelBlob(records = []) {
-  const dataRows = buildDeduplicatedRows(records);
+function colLetterToIndex(letters) {
+  let idx = 0;
+  const clean = String(letters || "").toUpperCase();
+  for (let i = 0; i < clean.length; i++) {
+    idx = idx * 26 + (clean.charCodeAt(i) - 64);
+  }
+  return idx - 1;
+}
+
+// Read existing data rows (excluding header row 1) from a linked local .xlsx file
+export async function readExcelRowsFromFile(file) {
+  if (!file || file.size === 0) return [];
+  try {
+    const buffer = await file.arrayBuffer();
+    if (!buffer || buffer.byteLength === 0) return [];
+
+    const zip = await JSZip.loadAsync(buffer);
+    const parser = new DOMParser();
+
+    const sharedStrings = [];
+    const ssEntry = zip.file("xl/sharedStrings.xml");
+    if (ssEntry) {
+      const ssXml = await ssEntry.async("string");
+      const ssDoc = parser.parseFromString(ssXml, "application/xml");
+      const siNodes = ssDoc.getElementsByTagName("si");
+      for (let i = 0; i < siNodes.length; i++) {
+        sharedStrings.push(String(siNodes[i].textContent || ""));
+      }
+    }
+
+    const sheetEntry = zip.file("xl/worksheets/sheet1.xml");
+    if (!sheetEntry) return [];
+
+    const xml = await sheetEntry.async("string");
+    const doc = parser.parseFromString(xml, "application/xml");
+    const rowNodes = doc.getElementsByTagName("row");
+    const dataRows = [];
+
+    for (let r = 0; r < rowNodes.length; r++) {
+      const rowEl = rowNodes[r];
+      const rAttr = Number(rowEl.getAttribute("r") || r + 1);
+      if (rAttr === 1) continue; // Skip header row
+
+      const rowArr = new Array(MASTER_EXCEL_HEADERS.length).fill("");
+      const cells = rowEl.getElementsByTagName("c");
+      let hasContent = false;
+
+      for (let c = 0; c < cells.length; c++) {
+        const cell = cells[c];
+        const ref = cell.getAttribute("r") || "";
+        const m = /^([A-Z]+)\d+$/i.exec(ref);
+        const colIdx = m ? colLetterToIndex(m[1]) : c;
+        if (colIdx < 0 || colIdx >= MASTER_EXCEL_HEADERS.length) continue;
+
+        const cellType = cell.getAttribute("t") || "";
+        let val = "";
+        const isNodes = cell.getElementsByTagName("is");
+        if (isNodes.length > 0) {
+          val = String(isNodes[0].textContent || "");
+        } else {
+          const vNodes = cell.getElementsByTagName("v");
+          if (vNodes.length > 0) {
+            const rawV = String(vNodes[0].textContent || "");
+            if (cellType === "s") {
+              const sIdx = Number(rawV);
+              val = Number.isInteger(sIdx) ? sharedStrings[sIdx] || "" : "";
+            } else {
+              val = rawV;
+            }
+          }
+        }
+        if (String(val).trim()) hasContent = true;
+        rowArr[colIdx] = val;
+      }
+
+      if (hasContent) {
+        dataRows.push(rowArr);
+      }
+    }
+
+    return dataRows;
+  } catch {
+    return [];
+  }
+}
+
+// Build a genuine, styled Microsoft Excel (.xlsx) workbook.
+// When existingRows is passed and removeDeletedRows is false (default), deleted VMs remain in the sheet with Status "DELETED (IP Free)".
+export async function buildMasterExcelBlob(
+  records = [],
+  { existingRows = [], removeDeletedRows = false } = {}
+) {
+  const dataRows = buildDeduplicatedRows(records, { existingRows, removeDeletedRows });
   const allRows = [MASTER_EXCEL_HEADERS, ...dataRows];
   const colCount = MASTER_EXCEL_HEADERS.length;
   const rowCount = allRows.length;
@@ -231,11 +402,14 @@ export async function buildMasterExcelBlob(records = []) {
     .map((row, rIdx) => {
       const rNum = rIdx + 1;
       const ht = rIdx === 0 ? 26 : 21;
-      const styleId = rIdx === 0 ? 1 : rIdx % 2 === 1 ? 2 : 3;
+      const isDeletedRow =
+        rIdx > 0 && String(row[COL_STATUS] || "").trim().toUpperCase().startsWith("DELETED");
+      const baseStyleId = rIdx === 0 ? 1 : isDeletedRow ? 4 : rIdx % 2 === 1 ? 2 : 3;
       const cellsXml = row
         .map((val, cIdx) => {
           const ref = `${colIndexToLetter(cIdx)}${rNum}`;
-          return `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+          const cellStyleId = isDeletedRow && cIdx === COL_STATUS ? 5 : baseStyleId;
+          return `<c r="${ref}" s="${cellStyleId}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
         })
         .join("");
       return `<row r="${rNum}" ht="${ht}" customHeight="1">${cellsXml}</row>`;
@@ -255,18 +429,24 @@ export async function buildMasterExcelBlob(records = []) {
     `<autoFilter ref="A1:${lastCol}${rowCount}"/>` +
     "</worksheet>";
 
+  // Style IDs:
+  // 0: default | 1: dark header | 2: white row | 3: light alt row
+  // 4: soft red row (DELETED IP Free) | 5: bold dark red Status cell (DELETED IP Free)
   const stylesXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    '<fonts count="2">' +
+    '<fonts count="4">' +
     '<font><sz val="10.5"/><color rgb="FF141414"/><name val="Calibri"/></font>' +
     '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>' +
+    '<font><sz val="10.5"/><color rgb="FF991B1B"/><name val="Calibri"/></font>' +
+    '<font><b/><sz val="10.5"/><color rgb="FF991B1B"/><name val="Calibri"/></font>' +
     "</fonts>" +
-    '<fills count="4">' +
+    '<fills count="5">' +
     '<fill><patternFill patternType="none"/></fill>' +
     '<fill><patternFill patternType="gray125"/></fill>' +
     '<fill><patternFill patternType="solid"><fgColor rgb="FF141414"/><bgColor indexed="64"/></patternFill></fill>' +
     '<fill><patternFill patternType="solid"><fgColor rgb="FFFAF8F7"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/><bgColor indexed="64"/></patternFill></fill>' +
     "</fills>" +
     '<borders count="2">' +
     "<border><left/><right/><top/><bottom/><diagonal/></border>" +
@@ -279,11 +459,13 @@ export async function buildMasterExcelBlob(records = []) {
     "</border>" +
     "</borders>" +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="4">' +
+    '<cellXfs count="6">' +
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
     '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
+    '<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
+    '<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>' +
     "</cellXfs>" +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     "</styleSheet>";
@@ -402,8 +584,8 @@ export async function isExcelFileBlank(file) {
   }
 }
 
-export async function exportRecordsToExcel(records, filename = "") {
-  const { blob, count } = await buildMasterExcelBlob(records);
+export async function exportRecordsToExcel(records, filename = "", opts = {}) {
+  const { blob, count } = await buildMasterExcelBlob(records, opts);
   const outName =
     filename || `DHS-VM-Delivery-Records-${new Date().toISOString().slice(0, 10)}.xlsx`;
   const url = URL.createObjectURL(blob);

@@ -33,6 +33,7 @@ import {
   exportRecordsToExcel,
   isExcelFileBlank,
   loadExcelHandleFromDb,
+  readExcelRowsFromFile,
   saveExcelHandleToDb,
 } from "../utils/storage";
 import { validateReport, validateSalesRequest } from "../utils/validation";
@@ -687,6 +688,8 @@ export default function VmPortal({
   const [portalUsers, setPortalUsers] = useState([]);
   const [adminInitialTab, setAdminInitialTab] = useState("records");
   const [dbStorage, setDbStorage] = useState(null);
+  const [googleSheetConfig, setGoogleSheetConfig] = useState(null);
+  const [gsSyncingQuick, setGsSyncingQuick] = useState(false);
   const seenPendingUserIdsRef = useRef(new Set());
   const [salesSubmittedResult, setSalesSubmittedResult] = useState(null);
   const [validationAlert, setValidationAlert] = useState(null);
@@ -811,6 +814,7 @@ export default function VmPortal({
   useEffect(() => {
     if (isAuthenticated && activeModal === "admin") {
       refreshAccountManagers();
+      refreshGoogleSheetConfig();
     }
   }, [isAuthenticated, activeModal]);
   const [isClosingModal, setIsClosingModal] = useState(false);
@@ -1124,6 +1128,81 @@ export default function VmPortal({
       return stats;
     } catch {
       return null;
+    }
+  };
+
+  const refreshGoogleSheetConfig = async () => {
+    if (isSalesCreateMode) return null;
+    try {
+      const cfg = await vmApi.getGoogleSheetSettings();
+      setGoogleSheetConfig(cfg || null);
+      return cfg;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleUpdateGoogleSheetSettings = async (payload) => {
+    const updated = await vmApi.updateGoogleSheetSettings(payload);
+    if (updated) {
+      setGoogleSheetConfig(updated);
+      if (typeof updated.removeDeletedFromSheets === "boolean") {
+        setDbStorage((prev) =>
+          prev ? { ...prev, removeDeletedFromSheets: updated.removeDeletedFromSheets } : prev
+        );
+      }
+    }
+    if (
+      typeof payload?.removeDeletedFromSheets === "boolean" &&
+      payload.enabled === undefined &&
+      payload.webhookUrl === undefined &&
+      payload.secret === undefined &&
+      payload.tabName === undefined
+    ) {
+      notify(
+        payload.removeDeletedFromSheets
+          ? "Sheet delete mode ON: Deleted VMs will also be removed from Excel & Google Sheet."
+          : "Sheet delete mode OFF (default): Deleted VMs stay in Excel & Google Sheet as 'DELETED (IP Free)'.",
+        payload.removeDeletedFromSheets ? "warn" : "ok"
+      );
+    } else if (typeof payload?.enabled === "boolean" && payload.webhookUrl === undefined && payload.secret === undefined) {
+      notify(
+        payload.enabled
+          ? "Centralized Google Sheet Auto-Sync turned ON."
+          : "Centralized Google Sheet Auto-Sync turned OFF.",
+        payload.enabled ? "ok" : "warn"
+      );
+    } else {
+      notify("Centralized Google Sheet settings saved.");
+    }
+    return updated;
+  };
+
+  const handleTestGoogleSheet = async (payload = {}) => {
+    const res = await vmApi.testGoogleSheetConnection(payload);
+    if (res) setGoogleSheetConfig(res);
+    notify(
+      `Connected to Google Sheet tab "${res?.ping?.sheetName || res?.tabName || "VM Delivery Records"}" (${res?.ping?.rowCount ?? 0} rows).`
+    );
+    return res;
+  };
+
+  const handleSyncGoogleSheetNow = async () => {
+    if (gsSyncingQuick) return null;
+    const startedAt = Date.now();
+    setGsSyncingQuick(true);
+    try {
+      const res = await vmApi.syncGoogleSheetNow();
+      await waitMinLoader(startedAt, 550);
+      if (res) setGoogleSheetConfig(res);
+      const count = res?.sync?.rowCount ?? res?.lastRowCount ?? 0;
+      notify(`Centralized Google Sheet synced (${count} rows).`);
+      return res;
+    } catch (err) {
+      notify(err.message || "Google Sheet sync failed.", "err");
+      throw err;
+    } finally {
+      setGsSyncingQuick(false);
     }
   };
 
@@ -1484,6 +1563,8 @@ export default function VmPortal({
       .catch((err) => {
         notify(`Connection error: ${err.message}`, "err");
       });
+
+    refreshGoogleSheetConfig().catch(() => {});
 
     if (isSuperUser) {
       refreshUsers().then((uList) => {
@@ -2585,7 +2666,22 @@ export default function VmPortal({
       }
 
       const deliveredOnly = filterDeliveredForExcel(list);
-      const { blob, count } = await buildMasterExcelBlob(deliveredOnly);
+      const removeDeletedRows = Boolean(
+        dbStorage?.removeDeletedFromSheets ?? googleSheetConfig?.removeDeletedFromSheets
+      );
+      let existingRows = [];
+      if (!removeDeletedRows && typeof handle.getFile === "function") {
+        try {
+          const currentFile = await handle.getFile();
+          existingRows = await readExcelRowsFromFile(currentFile);
+        } catch {
+          existingRows = [];
+        }
+      }
+      const { blob, count } = await buildMasterExcelBlob(deliveredOnly, {
+        existingRows,
+        removeDeletedRows,
+      });
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -7445,6 +7541,11 @@ export default function VmPortal({
           excelFileName={excelFileName}
           onSyncExcel={handleSyncLinkedExcelNow}
           onLinkExcel={() => handleLinkExistingExcel({ resumePending: false })}
+          googleSheetConfig={googleSheetConfig}
+          onRefreshGoogleSheet={refreshGoogleSheetConfig}
+          onUpdateGoogleSheetSettings={handleUpdateGoogleSheetSettings}
+          onTestGoogleSheet={handleTestGoogleSheet}
+          onSyncGoogleSheetNow={handleSyncGoogleSheetNow}
           exporting={exporting}
           loadingRecords={loadingRecords}
           isClosing={isClosingModal}
@@ -7994,6 +8095,53 @@ export default function VmPortal({
                     Create Master Excel (.xlsx)
                   </button>
                 </div>
+
+                {/* Centralized Google Sheet Quick Status (Team-Wide) */}
+                {googleSheetConfig?.configured && (
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 font-extrabold text-emerald-950">
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              googleSheetConfig.enabled ? "bg-emerald-500" : "bg-slate-400"
+                            }`}
+                          />
+                          <span>
+                            Centralized Google Sheet ({googleSheetConfig.enabled ? "Auto-Sync ON" : "Paused"})
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-emerald-800">
+                          Tab: <b>{googleSheetConfig.tabName || "VM Delivery Records"}</b>
+                          {googleSheetConfig.lastSyncedAt
+                            ? ` · Last synced ${new Date(googleSheetConfig.lastSyncedAt).toLocaleTimeString()}`
+                            : ""}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={gsSyncingQuick}
+                          onClick={() => handleSyncGoogleSheetNow().catch(() => {})}
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                        >
+                          {gsSyncingQuick && <Spinner className="h-3 w-3" />}
+                          <span>{gsSyncingQuick ? "Syncing..." : "Sync Sheet"}</span>
+                        </button>
+                        {googleSheetConfig.sheetUrl && (
+                          <a
+                            href={googleSheetConfig.sheetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+                          >
+                            Open ↗
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
