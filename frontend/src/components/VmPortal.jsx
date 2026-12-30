@@ -688,6 +688,7 @@ export default function VmPortal({
   const [portalUsers, setPortalUsers] = useState([]);
   const [adminInitialTab, setAdminInitialTab] = useState("records");
   const [dbStorage, setDbStorage] = useState(null);
+  const localExcelEnabled = dbStorage?.localExcelEnabled !== false;
   const [googleSheetConfig, setGoogleSheetConfig] = useState(null);
   const [gsSyncingQuick, setGsSyncingQuick] = useState(false);
   const seenPendingUserIdsRef = useRef(new Set());
@@ -1221,6 +1222,12 @@ export default function VmPortal({
       payload?.limitMb === undefined &&
       payload?.alertThresholdPercent === undefined &&
       payload?.warningMessage === undefined;
+    const isLocalExcelToggleOnly =
+      typeof payload?.localExcelEnabled === "boolean" &&
+      !payload?.reset &&
+      payload?.limitMb === undefined &&
+      payload?.alertThresholdPercent === undefined &&
+      payload?.warningMessage === undefined;
 
     if (payload?.reset) {
       const resetMb = updated?.limitMb || updated?.defaultLimitMb || 512;
@@ -1244,6 +1251,13 @@ export default function VmPortal({
         payload.googleSignInEnabled
           ? "Google Sign-In enabled on Login screen."
           : "Google Sign-In hidden from Login screen.",
+      );
+    } else if (isLocalExcelToggleOnly) {
+      notify(
+        payload.localExcelEnabled
+          ? "Local Excel Auto-Log turned ON."
+          : "Local Excel Auto-Log turned OFF & hidden.",
+        payload.localExcelEnabled ? "ok" : "warn",
       );
     } else {
       notify(
@@ -2647,6 +2661,7 @@ export default function VmPortal({
   };
 
   const writeExcelToLinkedFile = async (list, { requestPerm = false } = {}) => {
+    if (!localExcelEnabled) return { ok: false, reason: "disabled" };
     const handle = excelHandleRef.current;
     if (!handle) return { ok: false, reason: "no-handle" };
     try {
@@ -3119,8 +3134,8 @@ export default function VmPortal({
       return;
     }
 
-    // First-time / Unlinked Excel Prompt Modal: if auto-update Excel is ON and no sheet is linked yet, prompt user cleanly
-    if (options.autoExcelOnPdf && !excelHandleRef.current) {
+    // First-time / Unlinked Excel Prompt Modal: only when Local Excel feature is ON
+    if (localExcelEnabled && options.autoExcelOnPdf && !excelHandleRef.current) {
       setPendingDownload({ source: "sheet", format, passwordProtected });
       setActiveModal("excel-setup");
       return;
@@ -3360,7 +3375,7 @@ export default function VmPortal({
       );
       return;
     }
-    if (options.autoExcelOnPdf && !excelHandleRef.current) {
+    if (localExcelEnabled && options.autoExcelOnPdf && !excelHandleRef.current) {
       setPendingDownload({
         source: "admin",
         rec,
@@ -8015,6 +8030,7 @@ export default function VmPortal({
               <div className="h-px bg-dhs-border" />
 
               {/* LOCAL EXCEL AUTO-LOG SECTION */}
+              {localExcelEnabled && (
               <div>
                 <div className="mb-2.5 text-[11px] font-extrabold uppercase tracking-wider text-[#6b6b6b]">
                   Local Excel Auto-Log
@@ -8096,8 +8112,11 @@ export default function VmPortal({
                   </button>
                 </div>
 
-                {/* Centralized Google Sheet Quick Status (Team-Wide) */}
-                {googleSheetConfig?.configured && (
+              </div>
+              )}
+
+              {/* Centralized Google Sheet Quick Status (Team-Wide) */}
+              {googleSheetConfig?.configured && (
                   <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -8142,7 +8161,6 @@ export default function VmPortal({
                     </div>
                   </div>
                 )}
-              </div>
             </div>
 
             <div className="flex justify-end border-t border-dhs-border bg-dhs-label px-5 py-3">

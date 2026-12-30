@@ -106,6 +106,7 @@ async function getPortalFeatureFlags() {
   return {
     googleSignInEnabled: doc?.googleSignInEnabled !== false,
     liveStorageSyncEnabled: doc?.liveStorageSyncEnabled !== false,
+    localExcelEnabled: doc?.localExcelEnabled !== false,
     removeDeletedFromSheets: doc?.removeDeletedFromSheets === true,
   };
 }
@@ -343,6 +344,7 @@ export async function computeStorageSnapshot({ forceSync = false } = {}) {
     syncIntervalMinutes: live.syncIntervalMinutes || 5,
     googleSignInEnabled: flags.googleSignInEnabled,
     liveStorageSyncEnabled: flags.liveStorageSyncEnabled,
+    localExcelEnabled: flags.localExcelEnabled,
     removeDeletedFromSheets: flags.removeDeletedFromSheets === true,
     checkedAt: new Date().toISOString(),
   };
@@ -400,6 +402,7 @@ export async function updateStorageSettings(req, res) {
     if (
       typeof body.googleSignInEnabled === "boolean" ||
       typeof body.liveStorageSyncEnabled === "boolean" ||
+      typeof body.localExcelEnabled === "boolean" ||
       typeof body.removeDeletedFromSheets === "boolean"
     ) {
       const flagPatch = {};
@@ -408,6 +411,9 @@ export async function updateStorageSettings(req, res) {
       }
       if (typeof body.liveStorageSyncEnabled === "boolean") {
         flagPatch.liveStorageSyncEnabled = body.liveStorageSyncEnabled;
+      }
+      if (typeof body.localExcelEnabled === "boolean") {
+        flagPatch.localExcelEnabled = body.localExcelEnabled;
       }
       if (typeof body.removeDeletedFromSheets === "boolean") {
         flagPatch.removeDeletedFromSheets = body.removeDeletedFromSheets;

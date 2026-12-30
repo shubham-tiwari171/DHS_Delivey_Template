@@ -165,14 +165,11 @@ function normalizeRowLen(row) {
 // Key by (Record ID + Public IP / Hostname / Private IP) so reusing a freed IP for a new Record ID
 // keeps the old "DELETED (IP Free)" history row AND adds the new "DELIVERED" row cleanly.
 function makeRowIdentityKey(row, fallbackIdx = 0) {
-  const recId = normVal(row[COL_RECORD_ID]);
   const pubIp = normVal(row[COL_PUBLIC_IP]);
+  const recId = normVal(row[COL_RECORD_ID]);
   const host = normVal(row[COL_HOST_NAME]);
-  const privIp = normVal(row[COL_PRIVATE_IP]);
-  if (recId) {
-    return `${recId}::${pubIp || host || privIp || `vm${fallbackIdx}`}`;
-  }
   if (pubIp) return `ip::${pubIp}`;
+  if (recId) return `${recId}::${host || `vm${fallbackIdx}`}`;
   return `row::${fallbackIdx}`;
 }
 
@@ -404,7 +401,7 @@ export async function buildMasterExcelBlob(
       const ht = rIdx === 0 ? 26 : 21;
       const isDeletedRow =
         rIdx > 0 && String(row[COL_STATUS] || "").trim().toUpperCase().startsWith("DELETED");
-      const baseStyleId = rIdx === 0 ? 1 : isDeletedRow ? 4 : rIdx % 2 === 1 ? 2 : 3;
+      const baseStyleId = rIdx === 0 ? 1 : rIdx % 2 === 1 ? 2 : 3;
       const cellsXml = row
         .map((val, cIdx) => {
           const ref = `${colIndexToLetter(cIdx)}${rNum}`;

@@ -521,6 +521,7 @@ export default function AdminPanel({
   const [storageThresholdInput, setStorageThresholdInput] = useState(85);
   const [storageMsgInput, setStorageMsgInput] = useState("");
   const [savingStorageCfg, setSavingStorageCfg] = useState(false);
+  const [togglingFlag, setTogglingFlag] = useState(""); // "" | "google" | "atlas" | "excel"
   const [syncingCapacity, setSyncingCapacity] = useState(false);
   const [copiedAtlasEnv, setCopiedAtlasEnv] = useState(false);
   const [storageCfgFeedback, setStorageCfgFeedback] = useState("");
@@ -694,8 +695,8 @@ export default function AdminPanel({
   };
 
   const handleToggleAtlasSync = async (enableAtlas) => {
-    if (!onUpdateStorageSettings || savingStorageCfg) return;
-    setSavingStorageCfg(true);
+    if (!onUpdateStorageSettings || togglingFlag === "atlas") return;
+    setTogglingFlag("atlas");
     setStorageCfgFeedback("");
     try {
       await onUpdateStorageSettings({
@@ -712,7 +713,7 @@ export default function AdminPanel({
         err?.message || "Failed to update Atlas sync mode.",
       );
     } finally {
-      setSavingStorageCfg(false);
+      setTogglingFlag("");
     }
   };
 
@@ -3755,10 +3756,10 @@ export default function AdminPanel({
                         type="button"
                         role="switch"
                         aria-checked={dbStorage?.googleSignInEnabled !== false}
-                        disabled={!onUpdateStorageSettings || savingStorageCfg}
+                        disabled={!onUpdateStorageSettings || togglingFlag === "google"}
                         onClick={async () => {
-                          if (!onUpdateStorageSettings) return;
-                          setSavingStorageCfg(true);
+                          if (!onUpdateStorageSettings || togglingFlag === "google") return;
+                          setTogglingFlag("google");
                           try {
                             await onUpdateStorageSettings({
                               googleSignInEnabled: !(
@@ -3766,7 +3767,7 @@ export default function AdminPanel({
                               ),
                             });
                           } finally {
-                            setSavingStorageCfg(false);
+                            setTogglingFlag("");
                           }
                         }}
                         className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
@@ -3822,7 +3823,7 @@ export default function AdminPanel({
                         type="button"
                         role="switch"
                         aria-checked={!isAtlasSyncDisabled}
-                        disabled={!onUpdateStorageSettings || savingStorageCfg}
+                        disabled={!onUpdateStorageSettings || togglingFlag === "atlas"}
                         onClick={() =>
                           handleToggleAtlasSync(isAtlasSyncDisabled)
                         }
@@ -3848,6 +3849,71 @@ export default function AdminPanel({
                           />
                         </span>
                         <span>{!isAtlasSyncDisabled ? "ON" : "OFF"}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#f8f9fb] p-3.5 md:col-span-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                          <span>Local Excel Auto-Log (.xlsx)</span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${
+                              dbStorage?.localExcelEnabled !== false
+                                ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border border-slate-300 bg-white text-slate-600"
+                            }`}
+                          >
+                            {dbStorage?.localExcelEnabled !== false ? "Visible" : "Hidden"}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {dbStorage?.localExcelEnabled !== false
+                            ? "ON · Local Excel sync & export buttons visible across portal"
+                            : "OFF · Hidden from Export modal & Admin toolbar (no auto-write)"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={dbStorage?.localExcelEnabled !== false}
+                        disabled={!onUpdateStorageSettings || togglingFlag === "excel"}
+                        onClick={async () => {
+                          if (!onUpdateStorageSettings || togglingFlag === "excel") return;
+                          setTogglingFlag("excel");
+                          try {
+                            await onUpdateStorageSettings({
+                              localExcelEnabled: !(
+                                dbStorage?.localExcelEnabled !== false
+                              ),
+                            });
+                          } finally {
+                            setTogglingFlag("");
+                          }
+                        }}
+                        className={`inline-flex shrink-0 items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                          dbStorage?.localExcelEnabled !== false
+                            ? "border-emerald-300 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                            : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                            dbStorage?.localExcelEnabled !== false
+                              ? "bg-white/30"
+                              : "bg-slate-300"
+                          }`}
+                        >
+                          <span
+                            className={`h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                              dbStorage?.localExcelEnabled !== false
+                                ? "translate-x-4"
+                                : "translate-x-0"
+                            }`}
+                          />
+                        </span>
+                        <span>
+                          {dbStorage?.localExcelEnabled !== false ? "ON" : "OFF"}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -5054,7 +5120,7 @@ export default function AdminPanel({
                   />
 
                   <div className="flex flex-wrap items-center gap-2 md:ml-auto">
-                    {excelFileName
+                    {dbStorage?.localExcelEnabled !== false && (excelFileName
                       ? onSyncExcel && (
                           <button
                             type="button"
@@ -5090,7 +5156,8 @@ export default function AdminPanel({
                           >
                             Link Excel (.xlsx)
                           </button>
-                        )}
+                        )
+                    )}
                     {googleSheetConfig?.enabled && googleSheetConfig?.configured && onSyncGoogleSheetNow && (
                       <div className="inline-flex items-center gap-1">
                         <button
