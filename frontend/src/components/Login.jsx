@@ -421,7 +421,7 @@ export default function Login({ onLoginSuccess }) {
             id="dhsLoginModalTitle"
             className="m-0 text-lg font-extrabold tracking-wide text-white"
           >
-            DHS DELIVERY PORTALA
+            DHS DELIVERY PORTAL
           </h1>
           <p className="mt-1 text-xs text-gray-400">
             {mode === "login"
