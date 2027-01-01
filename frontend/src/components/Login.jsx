@@ -29,12 +29,30 @@ const Spinner = ({ className = "h-3.5 w-3.5" }) => (
 
 const EyeToggleIcon = ({ open }) =>
   open ? (
-    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      className="h-4 w-4"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
   ) : (
-    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      className="h-4 w-4"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
       <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
       <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
@@ -76,8 +94,8 @@ export default function Login({ onLoginSuccess }) {
   // Pending Approval Dialog state (with 5-sec auto-refresh polling)
   const [pendingInfo, setPendingInfo] = useState(null);
 
-  const [googleClientId, setGoogleClientId] = useState(
-    () => String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim()
+  const [googleClientId, setGoogleClientId] = useState(() =>
+    String(import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim(),
   );
   const [googleSignInEnabled, setGoogleSignInEnabled] = useState(true);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -123,7 +141,10 @@ export default function Login({ onLoginSuccess }) {
         }
         if (cfg?.googleSignInEnabled === false) {
           setGoogleClientId("");
-        } else if (cfg?.googleClientId && !import.meta.env.VITE_GOOGLE_CLIENT_ID) {
+        } else if (
+          cfg?.googleClientId &&
+          !import.meta.env.VITE_GOOGLE_CLIENT_ID
+        ) {
           setGoogleClientId(String(cfg.googleClientId).trim());
         }
       })
@@ -143,7 +164,9 @@ export default function Login({ onLoginSuccess }) {
       if (cancelled) return;
       const credential = response?.credential;
       if (!credential) {
-        setError("Google sign-in did not return a credential. Please try again.");
+        setError(
+          "Google sign-in did not return a credential. Please try again.",
+        );
         return;
       }
       setError("");
@@ -188,7 +211,7 @@ export default function Login({ onLoginSuccess }) {
 
       const targetWidth = Math.min(
         400,
-        Math.max(260, Math.floor(googleBtnRef.current.offsetWidth || 384))
+        Math.max(260, Math.floor(googleBtnRef.current.offsetWidth || 384)),
       );
       googleBtnRef.current.innerHTML = "";
       gsi.renderButton(googleBtnRef.current, {
@@ -249,7 +272,9 @@ export default function Login({ onLoginSuccess }) {
         setError("Invalid username or password. Please try again.");
       }
     } catch (err) {
-      setError(err.message || "Invalid username or password. Please try again.");
+      setError(
+        err.message || "Invalid username or password. Please try again.",
+      );
     } finally {
       await waitMinLoader(startedAt);
       setLoading(false);
@@ -260,7 +285,12 @@ export default function Login({ onLoginSuccess }) {
     e.preventDefault();
     setError("");
 
-    if (!fullName.trim() || !signupUsername.trim() || !signupEmail.trim() || !signupPassword.trim()) {
+    if (
+      !fullName.trim() ||
+      !signupUsername.trim() ||
+      !signupEmail.trim() ||
+      !signupPassword.trim()
+    ) {
       setError("Please fill all fields and select your team.");
       return;
     }
@@ -294,7 +324,11 @@ export default function Login({ onLoginSuccess }) {
     e.preventDefault();
     setError("");
     setForgotSuccess("");
-    if (!forgotEmail.trim() || !forgotUsername.trim() || !forgotNewPassword.trim()) {
+    if (
+      !forgotEmail.trim() ||
+      !forgotUsername.trim() ||
+      !forgotNewPassword.trim()
+    ) {
       setError("Please fill email, username, and new password.");
       return;
     }
@@ -306,7 +340,9 @@ export default function Login({ onLoginSuccess }) {
         username: forgotUsername.trim(),
         newPassword: forgotNewPassword.trim(),
       });
-      setForgotSuccess(data?.message || "Password reset successfully! You can now sign in.");
+      setForgotSuccess(
+        data?.message || "Password reset successfully! You can now sign in.",
+      );
       setForgotNewPassword("");
     } catch (err) {
       setError(err.message || "Could not reset password.");
@@ -385,19 +421,23 @@ export default function Login({ onLoginSuccess }) {
             id="dhsLoginModalTitle"
             className="m-0 text-lg font-extrabold tracking-wide text-white"
           >
-            DHS DELIVERY PORTAL
+            DHS DELIVERY PORTALA
           </h1>
           <p className="mt-1 text-xs text-gray-400">
             {mode === "login"
               ? "Admin, Super Admin & Sales Team Sign In · VM Hosting Services"
               : mode === "forgot"
-              ? "Reset Your Account Password"
-              : "Create New Employee Account · Approval Required"}
+                ? "Reset Your Account Password"
+                : "Create New Employee Account · Approval Required"}
           </p>
         </div>
 
         {mode === "login" ? (
-          <form key="login" onSubmit={handleSubmit} className="dhs-login-form space-y-4 p-6">
+          <form
+            key="login"
+            onSubmit={handleSubmit}
+            className="dhs-login-form space-y-4 p-6"
+          >
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Username or Email
@@ -515,7 +555,7 @@ export default function Login({ onLoginSuccess }) {
                     type="button"
                     onClick={() =>
                       setError(
-                        "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In."
+                        "Add GOOGLE_CLIENT_ID in backend/.env and restart backend to enable Google Sign-In.",
                       )
                     }
                     className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-[#d9d2d0] bg-white py-2.5 text-xs font-bold text-dhs-dark shadow-xs transition hover:bg-[#faf8f7]"
@@ -527,7 +567,11 @@ export default function Login({ onLoginSuccess }) {
             )}
           </form>
         ) : mode === "forgot" ? (
-          <form key="forgot" onSubmit={handleForgotSubmit} className="dhs-login-form space-y-3.5 p-6">
+          <form
+            key="forgot"
+            onSubmit={handleForgotSubmit}
+            className="dhs-login-form space-y-3.5 p-6"
+          >
             <div>
               <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Registered Email
@@ -625,7 +669,11 @@ export default function Login({ onLoginSuccess }) {
             </div>
           </form>
         ) : (
-          <form key="signup" onSubmit={handleSignupSubmit} className="dhs-login-form space-y-3 p-6">
+          <form
+            key="signup"
+            onSubmit={handleSignupSubmit}
+            className="dhs-login-form space-y-3 p-6"
+          >
             <div>
               <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#4a4a4a]">
                 Full Name
